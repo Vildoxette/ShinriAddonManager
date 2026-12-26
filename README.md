@@ -67,10 +67,6 @@ cochés. Décochez ce que vous ne voulez pas, puis cliquez sur **Tout installer 
 
 ## Remplacer un personnage
 
-![Remplacer un personnage](docs/apercu-remplacer.png)
-
-*(Les dessins de cette capture sont inventés : ce ne sont pas ceux du jeu.)*
-
 Choisissez le personnage dans la liste (noms affichés en jeu), puis ce que vous voulez changer.
 
 **Modèle 3D.** Collez le lien d'un playermodel et cliquez sur **Analyser**. Si Steam ne l'a pas encore téléchargé, le
@@ -100,11 +96,7 @@ Les images sont mises à la taille et à l'emplacement du sprite d'origine, sans
 conservée. PNG, JPG, WebP, BMP, GIF et VTF acceptés. Les images que vous ne touchez pas ne changent pas. En jeu, les
 expressions sont numérotées : elles n'ont pas de nom.
 
-![Comparer deux expressions](docs/apercu-comparer.png)
-
 **Revenir en arrière.** L'onglet **Remplacements** propose de restaurer le modèle, une seule image, ou tout le personnage.
-
-![Remplacements](docs/apercu-remplacements.png)
 
 ### Comment ça marche
 
