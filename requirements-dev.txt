@@ -1,0 +1,11 @@
+-r requirements.txt
+
+# Tests et qualité
+pytest>=8
+pyflakes>=3
+
+# Compilation de l'exécutable Windows
+pyinstaller==6.22.3
+
+# Seulement pour régénérer l'icône (tools/make_icon.py)
+pillow>=10

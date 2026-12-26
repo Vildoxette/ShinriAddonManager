@@ -1,0 +1,10 @@
+# Versions exactes : celles avec lesquelles les .exe ont été essayés. Elles existent pour Python 3.10 à 3.13.
+
+# Dépendance d'exécution : l'interface graphique.
+# PySide6-Essentials = QtCore/QtGui/QtWidgets/QtNetwork (tout ce dont l'application a besoin) ;
+# c'est le même code que « PySide6 » mais sans les modules additionnels : exécutable plus léger.
+PySide6-Essentials==6.9.3
+# Suppression du fond des images importées.
+numpy==2.2.6
+# Compression des textures du jeu (sprites). Version exacte, car le logiciel utilise directement son compresseur.
+srctools==2.7.0

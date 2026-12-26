@@ -1,0 +1,225 @@
+; Installateur de Shinri Addon Manager (NSIS 3, encodage UTF-8).
+;
+;   makensis -DVERSION=1.5.0 -DSRC=..\dist\ShinriAddonManager -DOUTFILE=..\dist\ShinriAddonManager-Setup.exe ShinriAddonManager.nsi
+;
+; Installation pour le compte Windows courant uniquement : aucun droit administrateur.
+
+Unicode true
+SetCompressor /SOLID lzma
+RequestExecutionLevel user
+ManifestDPIAware true
+ManifestSupportedOS all
+
+!include "MUI2.nsh"
+!include "FileFunc.nsh"
+!include "LogicLib.nsh"
+
+!define APP "Shinri Addon Manager"
+!define ID "ShinriAddonManager"
+!define EXE "ShinriAddonManager.exe"
+!define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${ID}"
+
+Name "${APP}"
+Caption "Installation de ${APP}"
+UninstallCaption "Désinstallation de ${APP}"
+BrandingText "${APP} ${VERSION}"
+OutFile "${OUTFILE}"
+InstallDir "$LOCALAPPDATA\Programs\${ID}"
+
+VIProductVersion "${VERSION}.0"
+VIAddVersionKey /LANG=1036 "ProductName" "${APP}"
+VIAddVersionKey /LANG=1036 "FileDescription" "Installateur de ${APP}"
+VIAddVersionKey /LANG=1036 "FileVersion" "${VERSION}"
+VIAddVersionKey /LANG=1036 "ProductVersion" "${VERSION}"
+VIAddVersionKey /LANG=1036 "LegalCopyright" "Outil communautaire non officiel"
+
+!define MUI_ICON "..\assets\icon.ico"
+!define MUI_UNICON "..\assets\icon.ico"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "bandeau.bmp"
+
+!define MUI_WELCOMEPAGE_TITLE "Installer ${APP}"
+!define MUI_WELCOMEPAGE_TEXT "Installez des addons et des collections du Workshop dans Shinri Trial, et changez l'apparence de ses personnages.$\r$\n$\r$\nAucun droit administrateur n'est nécessaire. Un raccourci sera créé sur le Bureau.$\r$\n$\r$\nCliquez sur Installer pour commencer."
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfUpdate
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_TITLE "C'est installé !"
+!define MUI_FINISHPAGE_TEXT "Vous retrouverez ${APP} sur le Bureau et dans le menu Démarrer."
+!define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
+!define MUI_FINISHPAGE_RUN_TEXT "Lancer ${APP} maintenant"
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfUpdate
+!insertmacro MUI_PAGE_FINISH
+
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+
+!insertmacro MUI_LANGUAGE "French"
+
+; « /MAJ=1.5.0 » : lancé par le logiciel lui-même, qui se ferme et veut être mis à jour puis relancé. L'argument est la
+; version remplacée. Il n'y a alors ni page d'accueil ni page de fin : seule la progression s'affiche.
+Var Update
+Var Parts
+Var Tries
+
+Function .onInit
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/MAJ=" $Update
+  IfErrors 0 +2
+    StrCpy $Update ""
+  ClearErrors
+  StrCmp $Update "" +2
+    SetAutoClose true
+FunctionEnd
+
+Function SkipIfUpdate
+  StrCmp $Update "" +2
+    Abort
+FunctionEnd
+
+; Un programme ouvert ne peut pas être remplacé : on demande de le fermer plutôt que d'échouer à moitié.
+; Pendant une mise à jour, on lui laisse d'abord une minute pour se fermer tout seul.
+!macro WaitForClose un
+Function ${un}WaitForClose
+  StrCpy $Tries 0
+  retry:
+    IfFileExists "$INSTDIR\${EXE}" 0 done
+    ClearErrors
+    FileOpen $0 "$INSTDIR\${EXE}" a
+    IfErrors 0 closed
+    StrCmp $Update "" ask
+    IntOp $Tries $Tries + 1
+    Sleep 250
+    IntCmp $Tries 240 ask retry ask
+  ask:
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${APP} est ouvert.$\r$\n$\r$\nFermez-le, puis cliquez sur Réessayer." /SD IDCANCEL IDRETRY retry
+    Abort "Annulé : ${APP} est encore ouvert."
+  closed:
+    FileClose $0
+  done:
+FunctionEnd
+!macroend
+!insertmacro WaitForClose ""
+!insertmacro WaitForClose "un."
+
+; Renomme, en insistant quelques secondes : un antivirus garde parfois un fichier ouvert un instant.
+!macro PatientRename from to
+  StrCpy $Tries 0
+  ${Do}
+    ClearErrors
+    Rename "${from}" "${to}"
+    ${IfNot} ${Errors}
+      ${ExitDo}
+    ${EndIf}
+    IntOp $Tries $Tries + 1
+    Sleep 250
+    SetErrors
+  ${LoopUntil} $Tries >= 40
+!macroend
+
+Function Relaunch ; $1 : ce que le logiciel doit annoncer
+  StrCmp $Update "" +2
+    Exec '"$INSTDIR\${EXE}" $1'
+FunctionEnd
+
+Section "Programme"
+  Call WaitForClose
+  ; La nouvelle version est d'abord écrite à part. L'ancienne n'est touchée qu'une fois tout copié : si le disque est plein
+  ; ou si l'ordinateur s'éteint, elle fonctionne toujours.
+  StrCpy $Parts "$INSTDIR\maj_en_cours"
+  RMDir /r "$Parts"
+  ClearErrors
+  SetOutPath "$Parts"
+  File "${SRC}\${EXE}"
+  SetOutPath "$Parts\_internal"
+  File /r "${SRC}\_internal\*.*"
+  SetOutPath "$INSTDIR"
+  IfErrors failed
+
+  RMDir /r "$INSTDIR\_internal.ancien"
+  Delete "$INSTDIR\${EXE}.ancien"
+  ${If} ${FileExists} "$INSTDIR\_internal\*.*"
+    !insertmacro PatientRename "$INSTDIR\_internal" "$INSTDIR\_internal.ancien"
+    IfErrors failed
+  ${EndIf}
+  ${If} ${FileExists} "$INSTDIR\${EXE}"
+    !insertmacro PatientRename "$INSTDIR\${EXE}" "$INSTDIR\${EXE}.ancien"
+    IfErrors restore
+  ${EndIf}
+  !insertmacro PatientRename "$Parts\_internal" "$INSTDIR\_internal"
+  IfErrors restore
+  !insertmacro PatientRename "$Parts\${EXE}" "$INSTDIR\${EXE}"
+  IfErrors restore
+  RMDir /r "$INSTDIR\_internal.ancien"
+  Delete "$INSTDIR\${EXE}.ancien"
+  RMDir /r "$Parts"
+  Goto installed
+
+  restore:
+    ${If} ${FileExists} "$INSTDIR\_internal.ancien\*.*"
+      RMDir /r "$INSTDIR\_internal"
+      Rename "$INSTDIR\_internal.ancien" "$INSTDIR\_internal"
+    ${EndIf}
+    ${If} ${FileExists} "$INSTDIR\${EXE}.ancien"
+      Delete "$INSTDIR\${EXE}"
+      Rename "$INSTDIR\${EXE}.ancien" "$INSTDIR\${EXE}"
+    ${EndIf}
+  failed:
+    RMDir /r "$Parts"
+    ${If} $Update != ""
+    ${AndIf} ${FileExists} "$INSTDIR\${EXE}"
+      StrCpy $1 "--maj-echouee"
+      Call Relaunch
+      Quit
+    ${EndIf}
+    Abort "L'installation a échoué : vérifiez l'espace disque et votre antivirus, puis réessayez."
+
+  installed:
+  WriteUninstaller "$INSTDIR\Desinstaller.exe"
+  ${If} $Update == "" ; une mise à jour ne recrée pas un raccourci que le joueur a retiré
+    CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\${EXE}"
+    CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${EXE}"
+  ${EndIf}
+
+  ; Entrée dans Paramètres Windows > Applications
+  WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "${APP}"
+  WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\${EXE}"
+  WriteRegStr HKCU "${UNINST_KEY}" "Publisher" "Outil communautaire non officiel"
+  WriteRegStr HKCU "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "${UNINST_KEY}" "UninstallString" '"$INSTDIR\Desinstaller.exe"'
+  WriteRegStr HKCU "${UNINST_KEY}" "QuietUninstallString" '"$INSTDIR\Desinstaller.exe" /S'
+  WriteRegDWORD HKCU "${UNINST_KEY}" "NoModify" 1
+  WriteRegDWORD HKCU "${UNINST_KEY}" "NoRepair" 1
+  ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
+  WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" $0
+SectionEnd
+
+Function .onInstSuccess
+  StrCpy $1 "--apres-maj $Update"
+  Call Relaunch
+FunctionEnd
+
+Section "Uninstall"
+  Call un.WaitForClose
+  RMDir /r "$INSTDIR\_internal"
+  RMDir /r "$INSTDIR\maj_en_cours"
+  Delete "$INSTDIR\${EXE}"
+  Delete "$INSTDIR\Desinstaller.exe"
+  RMDir "$INSTDIR" ; seulement s'il est vide
+  Delete "$DESKTOP\${APP}.lnk"
+  Delete "$SMPROGRAMS\${APP}.lnk"
+  DeleteRegKey HKCU "${UNINST_KEY}"
+
+  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Effacer aussi les réglages et la liste des addons installés par le logiciel ?$\r$\n$\r$\nLes addons déjà présents dans Shinri Trial restent en place dans tous les cas." /SD IDNO IDNO keep
+    ; uniquement nos fichiers : « recovered » peut contenir d'anciennes versions mises à l'abri
+    Delete "$LOCALAPPDATA\${ID}\settings.json"
+    Delete "$LOCALAPPDATA\${ID}\installed.json"
+    Delete "$LOCALAPPDATA\${ID}\app.lock"
+    Delete "$LOCALAPPDATA\${ID}\steam_pages.json"
+    RMDir /r "$LOCALAPPDATA\${ID}\manifests"
+    RMDir /r "$LOCALAPPDATA\${ID}\logs"
+    RMDir /r "$LOCALAPPDATA\${ID}\apercus"
+    RMDir /r "$LOCALAPPDATA\${ID}\maj"
+    RMDir "$LOCALAPPDATA\${ID}"
+  keep:
+SectionEnd

@@ -1,0 +1,4 @@
+# Les fichiers .bat doivent garder leurs fins de ligne Windows, même dans l'archive « Source code » de GitHub.
+*.bat -text
+*.py text eol=lf
+*.md text eol=lf

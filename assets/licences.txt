@@ -1,0 +1,79 @@
+Shinri Addon Manager est un outil communautaire non officiel, sans lien avec Valve, Facepunch ou Shinri Trial.
+Il contient les logiciels libres suivants, dont voici les auteurs et les licences.
+
+Qt 6 et PySide6 — interface graphique
+    Copyright (C) The Qt Company Ltd. et ses contributeurs. Licence GNU LGPL version 3.
+    Texte : https://www.gnu.org/licenses/lgpl-3.0.html — Code source : https://download.qt.io/official_releases/
+    Ces bibliothèques sont fournies telles quelles, dans des fichiers séparés que vous pouvez remplacer par les vôtres.
+
+Python 3 — langage
+    Copyright (c) 2001 Python Software Foundation. Licence PSF : https://docs.python.org/3/license.html
+
+typing_extensions — Copyright (c) Python Software Foundation. Licence PSF.
+
+srctools — textures du moteur Source
+    Copyright (c) 2021 Spencer Brown. Licence MIT, reproduite plus bas.
+
+libsquish — compression des textures (inclus dans srctools)
+    Copyright (c) 2006 Simon Brown <si@sjbrown.co.uk>. Licence MIT, reproduite plus bas.
+
+attrs — Copyright (c) 2015 Hynek Schlawack and the attrs contributors. Licence MIT, reproduite plus bas.
+
+useful_types — Copyright (c) 2023 The Python typing community. Licence MIT, reproduite plus bas.
+
+NumPy — calculs sur les images (suppression du fond)
+    Copyright (c) 2005-2024, NumPy Developers. Licence BSD, reproduite plus bas.
+    Inclut : OpenBLAS, Copyright (c) 2011-2014, The OpenBLAS Project (licence BSD) ; LAPACK, Copyright (c) 1992-2013 The
+    University of Tennessee et al. (licence BSD) ; libdivide (licence zlib) ; dragon4, Copyright (c) 2014 Ryan Juckett
+    (licence MIT) ; la bibliothèque d'exécution de GCC, Copyright (C) 2002-2017 Free Software Foundation, Inc. (GPL
+    version 3 avec l'exception « GCC Runtime Library »).
+    Textes complets : https://github.com/numpy/numpy/blob/v2.2.6/LICENSES_bundled.txt
+
+----------------------------------------------------------------------------------------------------
+The MIT License (MIT)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+----------------------------------------------------------------------------------------------------
+BSD 3-Clause License
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+    * Redistributions of source code must retain the above copyright notice,
+      this list of conditions and the following disclaimer.
+
+    * Redistributions in binary form must reproduce the above copyright notice,
+      this list of conditions and the following disclaimer in the documentation
+      and/or other materials provided with the distribution.
+
+    * Neither the name of the copyright holders nor the names of any
+      contributors may be used to endorse or promote products derived from this
+      software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

@@ -1,0 +1,1314 @@
+{
+ "version": 1,
+ "characters": [
+  {
+   "id": "character1_1",
+   "name": "Makoto Naegi",
+   "title": "Espoir Ultime",
+   "series": "Danganronpa 1",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters1/char1/char1.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_1/makoto naegi"
+    },
+    {
+     "id": "skin1_1_1",
+     "name": "Majordome",
+     "model": "models/dro/player/characters1/makoto_butler/makoto_butler.mdl",
+     "arms": "models/dro/player/characters1/makoto_butler/makoto_butler_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_1/makoto_naegi_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character1_2",
+   "name": "Byakuya Togami",
+   "title": "Héritier Ultime",
+   "series": "Danganronpa 1",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters1/char2/char2.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_1/byakuya togami"
+    },
+    {
+     "id": "skin1_2_1",
+     "name": "Héritier de l'Ordre Ultime",
+     "model": "models/dro/player/characters1/char2/char2_white.mdl",
+     "arms": "models/dro/player/characters1/char2/c_arms/char2_white_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_1/byakuya_togami_skin_1"
+    },
+    {
+     "id": "skin_1_2_2",
+     "name": "Héritière Ultime",
+     "model": "models/dro/player/characters1/byakuya_female/byakuya_female.mdl",
+     "arms": "models/dro/player/characters1/byakuya_female/byakuya_female_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_1/byakuya_togami_skin_2"
+    },
+    {
+     "id": "skin_1_2_3",
+     "name": "Бордовый шик",
+     "model": "models/dro/player/characters1/byakuya_female/byakuya_female_red.mdl",
+     "arms": "models/dro/player/characters1/byakuya_female/byakuya_female_red_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_1/byakuya_togami_skin_3"
+    },
+    {
+     "id": "skin_1_2_4",
+     "name": "Оттенок власти",
+     "model": "models/dro/player/characters1/byakuya_female/byakuya_female_black.mdl",
+     "arms": "models/dro/player/characters1/byakuya_female/byakuya_female_black_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_1/byakuya_togami_skin_4"
+    }
+   ]
+  },
+  {
+   "id": "character1_3",
+   "name": "Kiyotaka Ishimaru",
+   "title": "Préfet Ultime",
+   "series": "Danganronpa 1",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters1/char3/char3.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_1/kiyotaka ishimaru"
+    },
+    {
+     "id": "skin_1_3_1",
+     "name": "Gardien de l'Ordre",
+     "model": "models/dro/player/characters1/kiyotaka_ishimaru_blackguard/kiyotaka_ishimaru_blackguard.mdl",
+     "arms": "models/dro/player/characters1/kiyotaka_ishimaru_blackguard/kiyotaka_ishimaru_blackguard_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_1/kiyotaka_ishimaru_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character1_4",
+   "name": "Mondo Owada",
+   "title": "Biker Ultime",
+   "series": "Danganronpa 1",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters1/char4/char4.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_1/mondo owada"
+    },
+    {
+     "id": "skin1_4_1",
+     "name": "Moteur flamboyant",
+     "model": "models/dro/player/characters1/mondo_biker/mondo_biker.mdl",
+     "arms": "models/dro/player/characters1/mondo_biker/mondo_biker_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_1/mondo_owada_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character1_5",
+   "name": "Chihiro Fujisaki",
+   "title": "Programmeur Ultime",
+   "series": "Danganronpa 1",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters1/char5/char5.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_1/chihiro fujisaki"
+    },
+    {
+     "id": "skin1_5_1",
+     "name": "Ciel Dégage",
+     "model": "models/dro/player/characters1/chihiro_blueform/chihiro_blueform.mdl",
+     "arms": "models/dro/player/characters1/chihiro_blueform/chihiro_blueform_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_1/chihiro_fujisaki_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character1_6",
+   "name": "Kyoko Kirigiri",
+   "title": "Détective Ultime",
+   "series": "Danganronpa 1",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters1/char6/char6.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_1/kyoko kirigiri"
+    }
+   ]
+  },
+  {
+   "id": "character1_7",
+   "name": "Sayaka Maizono",
+   "title": "Idole Ultime",
+   "series": "Danganronpa 1",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters1/char7/char7.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_1/sayaka maizono"
+    }
+   ]
+  },
+  {
+   "id": "character1_8",
+   "name": "Celestia Ludenberg",
+   "title": "Parieuse Ultime",
+   "series": "Danganronpa 1",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters1/char8/char8.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_1/celestia ludenberg"
+    },
+    {
+     "id": "skin1_8_1",
+     "name": "La Dame Pâle",
+     "model": "models/dro/player/characters1/celestia_crypt/celestia_crypt.mdl",
+     "arms": "models/dro/player/characters1/celestia_crypt/celestia_crypt_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_1/celestia_ludenberg_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character1_9",
+   "name": "Junko Enoshima",
+   "title": "Fashionista Ultime",
+   "series": "Danganronpa 1",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters1/char9/char9_fake.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_1/junko enoshima (fake)"
+    }
+   ]
+  },
+  {
+   "id": "character1_10",
+   "name": "Toko Fukawa",
+   "title": "Écrivaine Ultime",
+   "series": "Danganronpa 1",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters1/toko_fukawa/toko_fukawa.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_1/toko fukawa"
+    },
+    {
+     "id": "skin1_10_1",
+     "name": "Automne Silencieux",
+     "model": "models/dro/player/characters1/toko_autumn/toko_autumn.mdl",
+     "arms": "models/dro/player/characters1/toko_autumn/toko_autumn_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_1/toko_fukawa_skin_1"
+    },
+    {
+     "id": "skin1_10_1:jack",
+     "name": "Automne Silencieux (Genocide Jack)",
+     "model": "models/dro/player/characters1/toko_autumn/toko_autumn_jack.mdl",
+     "arms": "models/dro/player/characters1/toko_autumn/toko_autumn_arms.mdl",
+     "sprites": ""
+    }
+   ]
+  },
+  {
+   "id": "character1_11",
+   "name": "Aoi Asahina",
+   "title": "Nageuse Ultime",
+   "series": "Danganronpa 1",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters1/char11/char11.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_1/aoi asahina"
+    },
+    {
+     "id": "skin1_11_1",
+     "name": "Vague déferlante",
+     "model": "models/dro/player/characters1/aoi_seawaves/aoi_seawaves.mdl",
+     "arms": "models/dro/player/characters1/aoi_seawaves/aoi_seawaves_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_1/aoi_asahina_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character1_12",
+   "name": "Sakura Ogami",
+   "title": "Combattante Ultime",
+   "series": "Danganronpa 1",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters1/char12/char12.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_1/sakura ogami"
+    }
+   ]
+  },
+  {
+   "id": "character1_13",
+   "name": "Hifumi Yamada",
+   "title": "Auteur de Doujin Ultime",
+   "series": "Danganronpa 1",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters1/char13/char13.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_1/hifumi yamada"
+    }
+   ]
+  },
+  {
+   "id": "character1_14",
+   "name": "Leon Kuwata",
+   "title": "Baseballeur Ultime",
+   "series": "Danganronpa 1",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters1/char14/char14.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_1/leon kuwata"
+    },
+    {
+     "id": "skin1_14_1",
+     "name": "Tête Brûlée",
+     "model": "models/dro/player/characters1/leon_blazer/leon_blazer.mdl",
+     "arms": "models/dro/player/characters1/leon_blazer/leon_blazer_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_1/leon_kuwata_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character1_15",
+   "name": "Yasuhiro Hagakure",
+   "title": "Voyant Ultime",
+   "series": "Danganronpa 1",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters1/char15/char15.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_1/yasuhiro hagakure"
+    },
+    {
+     "id": "skin1_15_1",
+     "name": "Guide du Destin",
+     "model": "models/dro/player/characters1/yasuhiro_fateguide/yasuhiro_fateguide.mdl",
+     "arms": "models/dro/player/characters1/yasuhiro_fateguide/yasuhiro_fateguide_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_1/yasuhiro_hagakure_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character1_16",
+   "name": "Mukuro Ikusaba",
+   "title": "Soldate Ultime",
+   "series": "Danganronpa 1",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters1/char16/char16.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_1/mukuro ikusaba"
+    }
+   ]
+  },
+  {
+   "id": "character1_17",
+   "name": "Junko Enoshima",
+   "title": "Désespoir Ultime",
+   "series": "Danganronpa 1",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters1/char9/char9.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_1/junko enoshima"
+    },
+    {
+     "id": "skin_1_17_1",
+     "name": "Gura Désespérée",
+     "model": "models/dro/player/characters1/junko_enoshima_gyaru/junko_enoshima_gyaru.mdl",
+     "arms": "models/dro/player/characters1/junko_enoshima_gyaru/junko_enoshima_gyaru_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_1/junko_enoshima_skin_2"
+    }
+   ]
+  },
+  {
+   "id": "character2_1",
+   "name": "Hajime Hinata",
+   "title": "???? Ultime",
+   "series": "Danganronpa 2",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters2/char1/char1.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_2/hajime hinata"
+    }
+   ]
+  },
+  {
+   "id": "character2_2",
+   "name": "Nagito Komaeda",
+   "title": "Chanceux Ultime",
+   "series": "Danganronpa 2",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters2/char2/char2.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_2/nagito komaeda"
+    },
+    {
+     "id": "skin2_2_1",
+     "name": "Étudiant de la Classe 77-B",
+     "model": "models/dro/player/characters2/char2/nagito_suit.mdl",
+     "arms": "models/dro/player/characters2/char2/c_arms/nagito_suit_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_2/nagito_komaeda_skin_1"
+    },
+    {
+     "id": "skin2_2_2",
+     "name": "Serviteur du Désespoir",
+     "model": "models/dro/player/characters3/nagito_komaeda_servant/nagito_komaeda_servant.mdl",
+     "arms": "models/dro/player/characters3/nagito_komaeda_servant/nagito_komaeda_servant_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_2/nagito_komaeda_skin_2"
+    }
+   ]
+  },
+  {
+   "id": "character2_3",
+   "name": "Gundham Tanaka",
+   "title": "Éleveur Ultime",
+   "series": "Danganronpa 2",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters2/char3/char3.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_2/gundham tanaka"
+    }
+   ]
+  },
+  {
+   "id": "character2_4",
+   "name": "Fuyuhiko Kuzuryu",
+   "title": "Yakuza Ultime",
+   "series": "Danganronpa 2",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters2/char4/char4.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_2/fuyuhiko kuzuryu"
+    },
+    {
+     "id": "skin2_4_1",
+     "name": "Absolue Yakuza",
+     "model": "models/dro/player/characters2/fuyuhiko_female/fuyuhiko_female.mdl",
+     "arms": "models/dro/player/characters2/fuyuhiko_female/fuyuhiko_female_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_2/fuyuhiko_kuzuryu_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character2_5",
+   "name": "Ibuki Mioda",
+   "title": "Musicienne Ultime",
+   "series": "Danganronpa 2",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters2/char5/char5.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_2/ibuki mioda"
+    },
+    {
+     "id": "skin2_5_1",
+     "name": "Rock royal",
+     "model": "models/dro/player/characters2/ibuki_yellowire/ibuki_yellowire.mdl",
+     "arms": "models/dro/player/characters2/ibuki_yellowire/ibuki_yellowire_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_2/ibuki_mioda_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character2_6",
+   "name": "Sonia Nevermind",
+   "title": "Princesse Ultime",
+   "series": "Danganronpa 2",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters2/char6/char6.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_2/sonia nevermind"
+    },
+    {
+     "id": "skin2_6_1",
+     "name": "Émeraude",
+     "model": "models/dro/player/characters2/sonia_cyan/sonia_cyan.mdl",
+     "arms": "models/dro/player/characters2/sonia_cyan/sonia_cyan_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_2/sonia_nevermind_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character2_7",
+   "name": "Chiaki Nanami",
+   "title": "Gameuse Ultime",
+   "series": "Danganronpa 2",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters2/char7/char7.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_2/chiaki nanami"
+    },
+    {
+     "id": "skin2_7_1",
+     "name": "Gameuse en Réalité Limite",
+     "model": "models/dro/player/characters2/chiaki_cyberpunk/chiaki_cyberpunk.mdl",
+     "arms": "models/dro/player/characters2/chiaki_cyberpunk/chiaki_cyberpunk_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_2/chiaki_nanami_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character2_8",
+   "name": "Mikan Tsumiki",
+   "title": "Infirmière Ultime",
+   "series": "Danganronpa 2",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters2/char8/char8.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_2/mikan tsumiki"
+    },
+    {
+     "id": "skin2_8_1",
+     "name": "Mikan Tsumiki (Cacao)",
+     "model": "models/dro/player/characters2/tsumiki_farmer/tsumiki_farmer.mdl",
+     "arms": "models/dro/player/characters2/tsumiki_farmer/tsumiki_farmer_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_2/mikan_tsumiki_skin_1"
+    },
+    {
+     "id": "skin_2_8_2",
+     "name": "Murmure de Confession",
+     "model": "models/dro/player/characters2/mikan_tsumiki_nun/mikan_tsumiki_nun.mdl",
+     "arms": "models/dro/player/characters2/mikan_tsumiki_nun/mikan_tsumiki_nun_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_2/mikan_tsumiki_skin_2"
+    }
+   ]
+  },
+  {
+   "id": "character2_9",
+   "name": "Peko Pekoyama",
+   "title": "Kendoka Ultime",
+   "series": "Danganronpa 2",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters2/char9/char9.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_2/peko pekoyama"
+    },
+    {
+     "id": "skin2_9_1",
+     "name": "Épéiste Ultime",
+     "model": "models/dro/player/characters2/peko_pekoyama_male/peko_pekoyama_male.mdl",
+     "arms": "models/dro/player/characters2/peko_pekoyama_male/peko_pekoyama_male_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_2/peko_pekoyama_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character2_10",
+   "name": "Mahiru Koizumi",
+   "title": "Photographe Ultime",
+   "series": "Danganronpa 2",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters2/char10/char10.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_2/mahiru koizumi"
+    },
+    {
+     "id": "skin_2_10_1",
+     "name": "Éclair d'Été",
+     "model": "models/dro/player/characters2/mahiru_koizumi_summercamp/mahiru_koizumi_summercamp.mdl",
+     "arms": "models/dro/player/characters2/mahiru_koizumi_summercamp/mahiru_koizumi_summercamp_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_2/mahiru_koizumi_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character2_11",
+   "name": "Akane Owari",
+   "title": "Gymnaste Ultime",
+   "series": "Danganronpa 2",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters2/char11/char11.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_2/akane owari"
+    }
+   ]
+  },
+  {
+   "id": "character2_12",
+   "name": "Hiyoko Saionji",
+   "title": "Danseuse Traditionnelle Ultime",
+   "series": "Danganronpa 2",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters2/char12/char12.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_2/hiyoko saionji"
+    },
+    {
+     "id": "skin2_12_1",
+     "name": "Floraison",
+     "model": "models/dro/player/characters2/hiyoko_greentea/hiyoko_greentea.mdl",
+     "arms": "models/dro/player/characters2/hiyoko_greentea/hiyoko_greentea_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_2/hiyoko_saionji_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character2_13",
+   "name": "Byakuya Togami",
+   "title": "Imposteur Ultime",
+   "series": "Danganronpa 2",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters2/char13/char13.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_2/byakuya togami"
+    },
+    {
+     "id": "skin_2_13_1",
+     "name": "Festin de Pouvoir",
+     "model": "models/dro/player/characters2/byakuya_imposter_redbaron/byakuya_imposter_redbaron.mdl",
+     "arms": "models/dro/player/characters2/byakuya_imposter_redbaron/byakuya_imposter_redbaron_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_2/imposter_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character2_14",
+   "name": "Nekomaru Nidai",
+   "title": "Coach Ultime",
+   "series": "Danganronpa 2",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters2/char14/char14.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_2/nekomaru nidai"
+    }
+   ]
+  },
+  {
+   "id": "character2_15",
+   "name": "Teruteru Hanamura",
+   "title": "Cuisinier Ultime",
+   "series": "Danganronpa 2",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters2/char15/char15.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_2/teruteru hanamura"
+    },
+    {
+     "id": "skin_2_15_1",
+     "name": "Maître du Goût",
+     "model": "models/dro/player/characters2/teruteru_hanamura_blackcook/teruteru_hanamura_blackcook.mdl",
+     "arms": "models/dro/player/characters2/teruteru_hanamura_blackcook/teruteru_hanamura_blackcook_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_2/teruteru_hanamura_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character2_16",
+   "name": "Kazuichi Soda",
+   "title": "Mécanicien Ultime",
+   "series": "Danganronpa 2",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters2/char16/char16.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_2/kazuichi soda"
+    },
+    {
+     "id": "skin2_16_1",
+     "name": "Équipe de nuit",
+     "model": "models/dro/player/characters2/kazuichi_injector/kazuichi_injector.mdl",
+     "arms": "models/dro/player/characters2/kazuichi_injector/kazuichi_injector_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_2/kazuichi_soda_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character3_1",
+   "name": "Shuichi Saihara",
+   "title": "Détective Ultime",
+   "series": "Danganronpa V3",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters3/char1/char1.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_v3/shuichi saihara"
+    },
+    {
+     "id": "skin3_1_1",
+     "name": "Étudiant de l'Académie",
+     "model": "models/dro/player/characters3/shuichi_uniform/shuichi_uniform.mdl",
+     "arms": "models/dro/player/characters3/shuichi_uniform/shuichi_uniform_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_v3/shuichi_saihara_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character3_2",
+   "name": "Kokichi Oma",
+   "title": "Despote Ultime",
+   "series": "Danganronpa V3",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters3/char2/char2.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_v3/kokichi oma"
+    },
+    {
+     "id": "skin3_2_1",
+     "name": "Bouffon du Chaos : Hystérie",
+     "model": "models/dro/player/characters3/chaos_jester/chaos_jester.mdl",
+     "arms": "models/dro/player/characters3/chaos_jester/chaos_jester_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_v3/kokichi oma skin 1_1"
+    },
+    {
+     "id": "skin3_2_2",
+     "name": "Bouffon du Chaos : Silence",
+     "model": "models/dro/player/characters3/chaos_jester/chaos_jester_mono.mdl",
+     "arms": "models/dro/player/characters3/chaos_jester/chaos_jester_arms_mono.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_v3/kokichi oma skin 1_2"
+    },
+    {
+     "id": "skin_3_2_3",
+     "name": "Pari Écarlate",
+     "model": "models/dro/player/characters3/kokichi_oma_red/kokichi_oma_red.mdl",
+     "arms": "models/dro/player/characters3/kokichi_oma_red/kokichi_oma_red_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_v3/kokichi_oma_skin_2"
+    }
+   ]
+  },
+  {
+   "id": "character3_3",
+   "name": "K1-B0",
+   "title": "Robot Ultime",
+   "series": "Danganronpa V3",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters3/char3/char3.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_v3/k1b0"
+    },
+    {
+     "id": "skin3_3_1",
+     "name": "Parangon",
+     "model": "models/dro/player/characters3/kibo_lightning/kibo_lightning.mdl",
+     "arms": "models/dro/player/characters3/kibo_lightning/kibo_lightning_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_v3/kibo_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character3_4",
+   "name": "Kaito Momota",
+   "title": "Astronaute Ultime",
+   "series": "Danganronpa V3",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters3/char4/char4.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_v3/kaito momota"
+    },
+    {
+     "id": "skin_3_4_1",
+     "name": "Aube Stellaire",
+     "model": "models/dro/player/characters3/kaito_stargaze/kaito_stargaze.mdl",
+     "arms": "models/dro/player/characters3/kaito_stargaze/kaito_stargaze_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_v3/kaito_momota_skin_1"
+    },
+    {
+     "id": "skin3_4_2",
+     "name": "Loup Gris",
+     "model": "models/dro/player/characters3/kaito_werewolf/kaito_werewolf.mdl",
+     "arms": "models/dro/player/characters3/kaito_werewolf/kaito_werewolf_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_v3/kaito_momota_skin_2"
+    },
+    {
+     "id": "skin3_4_3",
+     "name": "Loup Lunaire",
+     "model": "models/dro/player/characters3/kaito_werewolf/kaito_werewolf_purple.mdl",
+     "arms": "models/dro/player/characters3/kaito_werewolf/kaito_werewolf_purple_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_v3/kaito_momota_skin_3"
+    },
+    {
+     "id": "skin3_4_4",
+     "name": "Loup Écarlate",
+     "model": "models/dro/player/characters3/kaito_werewolf/kaito_werewolf_silver.mdl",
+     "arms": "models/dro/player/characters3/kaito_werewolf/kaito_werewolf_silver_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_v3/kaito_momota_skin_4"
+    }
+   ]
+  },
+  {
+   "id": "character3_5",
+   "name": "Rantaro Amami",
+   "title": "Aventurier Ultime",
+   "series": "Danganronpa V3",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters3/char5/char5.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_v3/rantaro amami"
+    },
+    {
+     "id": "skin3_5_1",
+     "name": "Fantôme du Cycle Précédent",
+     "model": "models/dro/player/characters3/amami_punk/amami_punk.mdl",
+     "arms": "models/dro/player/characters3/amami_punk/amami_punk_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_v3/rantaro_amami_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character3_6",
+   "name": "Korekiyo Shinguji",
+   "title": "Anthropologue Ultime",
+   "series": "Danganronpa V3",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters3/korekiyo_shinguji/korekiyo_shinguji.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_v3/korekiyo shinguji"
+    },
+    {
+     "id": "skin3_6_1",
+     "name": "Scolopendre",
+     "model": "models/dro/player/characters3/korekiyo_centipede/korekiyo_centipede.mdl",
+     "arms": "models/dro/player/characters3/korekiyo_centipede/korekiyo_centipede_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_v3/korekiyo_shinguji_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character3_7",
+   "name": "Gonta Gokuhara",
+   "title": "Entomologiste Ultime",
+   "series": "Danganronpa V3",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters3/char7/char7.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_v3/gonta gokuhara"
+    }
+   ]
+  },
+  {
+   "id": "character3_8",
+   "name": "Kaede Akamatsu",
+   "title": "Pianiste Ultime",
+   "series": "Danganronpa V3",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters3/kaede_akamatsu/kaede_akamatsu.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_v3/kaede akamatsu"
+    },
+    {
+     "id": "skin3_8_1",
+     "name": "Pianiste des Ténèbres",
+     "model": "models/dro/player/characters3/kaede_monopurple/kaede_monopurple.mdl",
+     "arms": "models/dro/player/characters3/kaede_monopurple/kaede_monopurple_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_v3/kaede_akamatsu_skin_1_1"
+    },
+    {
+     "id": "skin3_8_2",
+     "name": "Première sonate",
+     "model": "models/dro/player/characters3/kaede_pregame/kaede_pregame.mdl",
+     "arms": "models/dro/player/characters3/kaede_pregame/kaede_pregame_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_v3/kaede_akamatsu_skin_2"
+    }
+   ]
+  },
+  {
+   "id": "character3_9",
+   "name": "Maki Harukawa",
+   "title": "Assassin Ultime",
+   "series": "Danganronpa V3",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters3/char9/char9.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_v3/maki harukawa"
+    },
+    {
+     "id": "skin3_9_1",
+     "name": "Chaperon Rouge",
+     "model": "models/dro/player/characters3/maki_redhat/maki_redhat.mdl",
+     "arms": "models/dro/player/characters3/maki_redhat/maki_redhat_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_v3/maki_harukawa_skin_1_1"
+    },
+    {
+     "id": "skin3_9_2",
+     "name": "Chaperon Sombre",
+     "model": "models/dro/player/characters3/maki_redhat/maki_darkhat.mdl",
+     "arms": "models/dro/player/characters3/maki_redhat/maki_darkhat_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_v3/maki_harukawa_skin_1_2"
+    },
+    {
+     "id": "skin3_9_3",
+     "name": "Chaperon Crépusculaire",
+     "model": "models/dro/player/characters3/maki_redhat/maki_purplehat.mdl",
+     "arms": "models/dro/player/characters3/maki_redhat/maki_purplehat_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_v3/maki_harukawa_skin_1_3"
+    }
+   ]
+  },
+  {
+   "id": "character3_10",
+   "name": "Tenko Chabashira",
+   "title": "Aïkidoka Ultime",
+   "series": "Danganronpa V3",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters3/char10/char10.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_v3/tenko chabashira"
+    },
+    {
+     "id": "skin3_10_1",
+     "name": "Sakura Dorée",
+     "model": "models/dro/player/characters3/tenko_summersun/tenko_summersun.mdl",
+     "arms": "models/dro/player/characters3/tenko_summersun/tenko_summersun_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_v3/tenko_chabashira_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character3_11",
+   "name": "Miu Iruma",
+   "title": "Inventrice Ultime",
+   "series": "Danganronpa V3",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters3/char11/char11.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_v3/miu iruma"
+    },
+    {
+     "id": "skin3_11_1",
+     "name": "Ingénieure du Futur",
+     "model": "models/dro/player/characters3/iruma_cyberpunk/iruma_cyberpunk.mdl",
+     "arms": "models/dro/player/characters3/iruma_cyberpunk/iruma_cyberpunk_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_v3/miu_iruma_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character3_12",
+   "name": "Himiko Yumeno",
+   "title": "Magicienne Ultime",
+   "series": "Danganronpa V3",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters3/char12/char12.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_v3/himiko yumeno"
+    },
+    {
+     "id": "skin3_12_1",
+     "name": "Sorcière Suprême",
+     "model": "models/dro/player/characters3/himiko_halloween/himiko_halloween.mdl",
+     "arms": "models/dro/player/characters3/himiko_halloween/himiko_halloween_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_v3/himiko_yumeno_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character3_13",
+   "name": "Kirumi Tojo",
+   "title": "Gouvernante Ultime",
+   "series": "Danganronpa V3",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters3/char13/char13.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_v3/kirumi tojo"
+    }
+   ]
+  },
+  {
+   "id": "character3_14",
+   "name": "Tsumugi Shirogane",
+   "title": "Cosplayeuse Ultime",
+   "series": "Danganronpa V3",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters3/char14/char14.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_v3/tsumugi shirogane"
+    }
+   ]
+  },
+  {
+   "id": "character3_15",
+   "name": "Angie Yonaga",
+   "title": "Artiste Ultime",
+   "series": "Danganronpa V3",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters3/char15/char15.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_v3/angie yonaga"
+    },
+    {
+     "id": "skin3_15_1",
+     "name": "Tropiques",
+     "model": "models/dro/player/characters3/angie_palmie/angie_palmie.mdl",
+     "arms": "models/dro/player/characters3/angie_palmie/angie_palmie_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_v3/angie_yonaga_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character3_16",
+   "name": "Ryoma Hoshi",
+   "title": "Tennisman Ultime",
+   "series": "Danganronpa V3",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters3/char16/char16.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_v3/ryoma hoshi"
+    }
+   ]
+  },
+  {
+   "id": "character4_1",
+   "name": "Komaru Naegi",
+   "title": "Petite Sœur de l'Espoir Ultime",
+   "series": "Danganronpa Another Episode",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters4/char1/char1.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_ae/komaru naegi"
+    },
+    {
+     "id": "skin4_1_1",
+     "name": "Tumulte d'automne",
+     "model": "models/dro/player/characters4/komaru_jackolantern/komaru_jackolantern.mdl",
+     "arms": "models/dro/player/characters4/komaru_jackolantern/komaru_jackolantern_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_ae/komaru_naegi_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character4_2",
+   "name": "Jataro Kemuri",
+   "title": "P'tit Artiste Ultime",
+   "series": "Danganronpa Another Episode",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters4/char2/char2.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_ae/jataro kemuri"
+    }
+   ]
+  },
+  {
+   "id": "character4_3",
+   "name": "Masaru Daimon",
+   "title": "P'tit Athlète Ultime",
+   "series": "Danganronpa Another Episode",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters4/char3/char3.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_ae/masaru daimon"
+    },
+    {
+     "id": "skin4_3_1",
+     "name": "Requin-marteau",
+     "model": "models/dro/player/characters4/masaru_sailor/masaru_sailor.mdl",
+     "arms": "models/dro/player/characters4/masaru_sailor/masaru_sailor_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_ae/masaru_daimon_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character4_4",
+   "name": "Nagisa Shingetsu",
+   "title": "P'tit Sociologue Ultime",
+   "series": "Danganronpa Another Episode",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters4/char4/char4.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_ae/nagisa shingetsu"
+    },
+    {
+     "id": "skin4_4_1",
+     "name": "Étudiant Parfait",
+     "model": "models/dro/player/characters4/nagisa_scots/nagisa_scots.mdl",
+     "arms": "models/dro/player/characters4/nagisa_scots/nagisa_scots_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_ae/nagisa_shingetsu_skin_1"
+    }
+   ]
+  },
+  {
+   "id": "character4_5",
+   "name": "Kotoko Utsugi",
+   "title": "P'tite Comédienne Ultime",
+   "series": "Danganronpa Another Episode",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters4/char5/char5.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_ae/kotoko utsugi"
+    }
+   ]
+  },
+  {
+   "id": "character4_6",
+   "name": "Monaca Towa",
+   "title": "P'tite Déléguée Ultime",
+   "series": "Danganronpa Another Episode",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters4/char6/char6.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_ae/monaca towa"
+    }
+   ]
+  },
+  {
+   "id": "character5_1",
+   "name": "Ryoko Otonashi",
+   "title": "Analyste Ultime",
+   "series": "Danganronpa Zero",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters5/char1/char1.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_zero/ryoko otonashi"
+    }
+   ]
+  },
+  {
+   "id": "character10_1",
+   "name": "Monokuma",
+   "title": "Directeur de l'Académie",
+   "series": "Hôtes",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters10/char1/char1.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_monokumas/monokuma"
+    }
+   ]
+  },
+  {
+   "id": "character10_2",
+   "name": "Monotaro",
+   "title": "Monokub",
+   "series": "Hôtes",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters10/char7/char7.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_monokumas/monotaro"
+    }
+   ]
+  },
+  {
+   "id": "character10_3",
+   "name": "Monosuke",
+   "title": "Monokub",
+   "series": "Hôtes",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters10/char3/char3.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_monokumas/monosuke"
+    }
+   ]
+  },
+  {
+   "id": "character10_4",
+   "name": "Monodam",
+   "title": "Monokub",
+   "series": "Hôtes",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters10/char5/char5.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_monokumas/monodam"
+    }
+   ]
+  },
+  {
+   "id": "character10_5",
+   "name": "Monokid",
+   "title": "Monokub",
+   "series": "Hôtes",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters10/char6/char6.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_monokumas/monokid"
+    }
+   ]
+  },
+  {
+   "id": "character10_6",
+   "name": "Monophanie",
+   "title": "Monokub",
+   "series": "Hôtes",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters10/char4/char4.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_monokumas/monophanie"
+    }
+   ]
+  },
+  {
+   "id": "character10_7",
+   "name": "Monomi",
+   "title": "Petite Sœur de Monokuma",
+   "series": "Hôtes",
+   "outfits": [
+    {
+     "id": "",
+     "name": "Tenue de base",
+     "model": "models/dro/player/characters10/char2/char2.mdl",
+     "arms": "",
+     "sprites": "materials/dro/sprites/characters/dr_monokumas/monomi"
+    }
+   ]
+  }
+ ]
+}

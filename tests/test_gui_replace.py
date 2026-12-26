@@ -1,0 +1,278 @@
+"""Onglets « Remplacer un personnage » et « Remplacements » : les parcours du joueur, du lien collé à la restauration."""
+
+from __future__ import annotations
+
+import pytest
+
+pytest.importorskip("PySide6")
+
+from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtWidgets import QLabel, QPushButton  # noqa: E402
+
+from shinri_addon_manager.constants import REPLACEMENT_PREFIX  # noqa: E402
+from shinri_addon_manager.core import folder_swap  # noqa: E402
+from shinri_addon_manager.core.replacements import RECORD_FILE  # noqa: E402
+from shinri_addon_manager.core.sprites import Slot  # noqa: E402
+from shinri_addon_manager.gui import replace_widgets, replacements_tab  # noqa: E402
+from shinri_addon_manager.gui.replace_tab import MODEL, SPRITES  # noqa: E402
+from shinri_addon_manager.gui.replacements_tab import ReplacementsTab  # noqa: E402
+from shinri_addon_manager.gui.workers import LatestTask  # noqa: E402
+
+from .gamekit import KOTOKO, KOTOKO_SPRITES, install_game, player_addon, png, snapshot  # noqa: E402
+from .test_gui import dialogs, pump, qapp, ready_window  # noqa: E402,F401
+
+pytestmark = pytest.mark.gui
+
+PACK, SPRITE_PACK = "3800000101", "3800000102"
+PAGE = "https://steamcommunity.com/sharedfiles/filedetails/?id="
+
+
+class Player:
+    """Ce que fait un joueur, et ce qu'il voit."""
+
+    def __init__(self, qapp, window, steam) -> None:
+        self.app, self.window, self.steam, self.ctx = qapp, window, steam, window.ctx
+        self.tab, self.done = window.replace_tab, window.replacements_tab
+        self.model, self.sprites = self.tab.model_panel, self.tab.sprites_panel
+
+    def settle(self) -> None:
+        """Attend que tout soit calculé et affiché."""
+        self.app.processEvents()
+        idle = lambda: not self.ctx.busy and not any(t.running for t in self.window.findChildren(LatestTask))  # noqa: E731
+        assert pump(self.app, idle), "le logiciel ne répond plus"
+
+    def open_tab(self) -> None:
+        self.window.tabs.setCurrentWidget(self.tab)
+        assert pump(self.app, lambda: self.window.game.catalog is not None)
+        self.settle()
+
+    def choose(self, character_id: str) -> None:
+        assert self.tab.characters.select(character_id)
+        self.settle()
+
+    def analyze(self, panel, link: str) -> None:
+        if panel is self.sprites:
+            panel.show_import()
+        panel.link.edit.setText(link)
+        panel.link.button.click()
+        self.settle()
+
+    def import_pack(self, link: str) -> None:
+        """Tout le pack, comme il est proposé."""
+        self.analyze(self.sprites, link)
+        self.sprites.importer.prepare_button.click()
+        self.settle()
+
+    def pick_model(self, name: str) -> None:
+        table = self.model.table
+        row = next(r for r in range(table.rowCount()) if table.item(r, 0).text() == name)
+        table.selectRow(row)
+        self.settle()
+
+    def apply(self, panel) -> None:
+        assert panel.recap.button.isVisible() and panel.recap.button.isEnabled()
+        panel.recap.button.click()
+        self.settle()
+
+    def show_replacements(self) -> None:
+        self.window.tabs.setCurrentWidget(self.done)
+        self.settle()
+
+    def button(self, name: str) -> QPushButton:
+        """Bouton nommé, dans la fiche du seul personnage remplacé."""
+        (card,) = self.done.cards.values()
+        return next(b for b in card.findChildren(QPushButton, name))
+
+    @property
+    def folders(self) -> list[str]:
+        return sorted(p.name.removeprefix(REPLACEMENT_PREFIX) for p in self.steam.addons.iterdir())
+
+
+@pytest.fixture
+def player(qapp, steam, web, ready_window) -> Player:
+    install_game(steam)
+    steam.add_gma(PACK, player_addon("Miku", "Teto"), title="Pack Vocaloid")
+    web.add(PACK, "Pack Vocaloid")
+    steam.add_gma(SPRITE_PACK, {
+        f"{KOTOKO_SPRITES}/ct_sprite_{n}.png": png(60, 120, (0, 40 * n, 0)) for n in (1, 2, 3)
+    }, title="Kotoko sprites")
+    web.add(SPRITE_PACK, "Kotoko sprites")
+    found = Player(qapp, ready_window, steam)
+    found.open_tab()
+    return found
+
+
+# --------------------------------------------------------------------------- personnages
+
+
+def test_characters_are_listed_by_their_name_in_game(player):
+    names = player.tab.characters
+    assert len(names._items()) == 63
+    names.search.setText("kôtoko")
+    assert [i.text() for i in names._items() if not i.isHidden()] == ["Kotoko Utsugi"]
+    names.search.returnPressed.emit()
+    assert names.current.id == KOTOKO and player.tab.title.text() == "Kotoko Utsugi"
+    assert "Danganronpa Another Episode" in player.tab.status.text()
+    names.search.setText("personne")
+    assert names.none.isVisible()
+
+
+# --------------------------------------------------------------------------- modèle 3D
+
+
+def test_replace_a_model_then_restore_it(player):
+    player.analyze(player.model, PAGE + PACK)
+    table = player.model.table
+    shown = [(table.item(r, 0).text(), table.item(r, 1).text()) for r in range(table.rowCount())]
+    assert shown[:2] == [("Miku", "Playermodel"), ("Teto", "Playermodel")] and len(shown) == 7
+    assert not table.item(3, 0).flags() & Qt.ItemFlag.ItemIsSelectable  # bras, ragdolls et accessoires en grisé
+    assert "Choisissez le modèle" in player.model.recap.details.text()
+    player.pick_model("Teto")
+    assert "Choisissez le personnage" in player.model.recap.details.text() and not player.model.recap.button.isVisible()
+    player.choose(KOTOKO)
+    assert player.model.recap.headline.text() == "Remplacer le modèle de Kotoko Utsugi par « Teto »"
+    assert player.folders == []  # rien n'est écrit avant la confirmation
+    player.apply(player.model)
+    assert player.folders == ["4_5_kotoko_utsugi_modele"]
+    recap = player.model.recap
+    assert "Kotoko Utsugi utilise maintenant « Teto »" in recap.headline.text() and not recap.button.isVisible()
+    assert "ne peut pas vérifier l'affichage en jeu" in recap.details.text()
+    assert "Remplacé : modèle 3D" in player.tab.status.text()
+
+    player.tab.btn_restore.click()
+    player.settle()
+    assert player.window.tabs.currentWidget() is player.done
+    player.button("restoreModel").click()
+    player.settle()
+    assert player.folders == [] and not player.done.cards
+    assert "de retour" in player.done.banner.label.text()
+
+
+def test_missing_addon_is_picked_up_when_steam_is_done(player, web, monkeypatch):
+    opened = []
+    monkeypatch.setattr(replace_widgets, "open_workshop_pages", lambda ids: opened.append(ids))
+    web.add("900", "Rin P.M.")
+    player.analyze(player.model, PAGE + "900")
+    banner = player.model.link.banner
+    assert "« Rin P.M. »" in banner.label.text() and banner.action.text() == "Ouvrir la page Workshop"
+    assert banner.dismiss.text() == "Relancer la détection"
+    banner.action.click()
+    assert opened == [["900"]]
+    player.model.link._check_download()
+    assert not player.ctx.busy  # toujours pas là : on attend
+    player.steam.add_gma("900", player_addon("Rin"), title="Rin P.M.")
+    player.model.link._check_download()
+    player.settle()
+    assert player.model.model.name == "Rin" and not banner.isVisible()  # un seul playermodel : déjà choisi
+
+
+def test_links_that_cannot_work(player, web):
+    web.add_collection("901", "Plein de modèles", [PACK])
+    player.steam.add_gma("902", {"models/props/chaise.mdl": b"IDST", "lua/autorun/a.lua": b""}, title="Chaise")
+    web.add("902", "Chaise")
+    for link, expected in (("", "Collez d'abord"), ("bonjour", "ID"), ("901", "collection « Plein de modèles »"),
+                           ("902", "aucun modèle 3D")):
+        player.analyze(player.model, link)
+        assert player.model.link.banner.isVisible() and expected in player.model.link.banner.label.text(), link
+        assert not player.model.recap.button.isVisible()
+
+
+def test_failure_is_explained_and_changes_nothing(player, monkeypatch):
+    player.choose(KOTOKO)
+    player.analyze(player.model, PACK)
+    player.pick_model("Miku")
+    before = snapshot(player.steam.addons)
+
+    def locked(*_args, **_options):
+        raise PermissionError(13, "Accès refusé")
+
+    monkeypatch.setattr(folder_swap, "rename_with_retry", locked)
+    player.apply(player.model)
+    text = player.model.banner.label.text()
+    assert "Si Shinri Trial est ouvert, fermez-le" in text and "Kotoko Utsugi n'a pas été modifié." in text
+    assert snapshot(player.steam.addons) == before and player.model.recap.button.isEnabled()  # on peut réessayer
+
+
+# --------------------------------------------------------------------------- les deux ensemble
+
+
+def test_success_criterion(player, tmp_path, monkeypatch):
+    """Lien d'un playermodel, « Remplacer Kotoko », sprites d'un autre addon et du PC, puis retour à l'origine."""
+    answers = []
+    monkeypatch.setattr(ReplacementsTab, "_confirm", lambda self, name, what: answers.append((name, what)) or True)
+    player.choose(KOTOKO)
+    player.analyze(player.model, PAGE + PACK)
+    player.pick_model("Miku")
+    player.apply(player.model)
+    player.tab.segments.select(SPRITES)
+    player.import_pack(PAGE + SPRITE_PACK)
+    player.apply(player.sprites)
+    drawing = tmp_path / "surprise.png"
+    drawing.write_bytes(png(50, 100, (9, 9, 9)))
+    player.sprites.add_files([drawing], Slot("ct_sprite", 5))
+    player.settle()
+    player.apply(player.sprites)
+    assert player.folders == ["4_5_kotoko_utsugi_modele", "4_5_kotoko_utsugi_sprites"]
+
+    player.show_replacements()
+    text = " ".join(w.text() for w in player.done.cards[KOTOKO].findChildren(replacements_tab.QWidget) if hasattr(w, "text"))
+    assert "Miku" in text and "« Pack Vocaloid » (Workshop)" in text and "« surprise.png » (votre PC)" in text
+    assert "3 images de « Kotoko sprites » (Workshop)" in text and len(player.done._tiles) == 4
+    player.button("restoreModel").click()
+    player.settle()
+    assert player.folders == ["4_5_kotoko_utsugi_sprites"]  # indépendants
+    assert player.done.banner.isVisible()
+    player.done.editRequested.emit(KOTOKO, MODEL)
+    assert player.window.tabs.currentWidget() is player.tab and player.tab.segments.current == MODEL
+    player.show_replacements()
+    assert not player.done.banner.isVisible()  # message d'une restauration passée
+    player.button("restoreAll").click()
+    player.settle()
+    assert answers == [("Kotoko Utsugi", "4 images de procès")] and player.folders == []
+
+
+def test_broken_or_outdated_replacements_are_reported(player):
+    player.choose(KOTOKO)
+    player.analyze(player.model, PACK)
+    player.pick_model("Miku")
+    player.apply(player.model)
+    folder = player.steam.addons / f"{REPLACEMENT_PREFIX}4_5_kotoko_utsugi_modele"
+    next(folder.rglob("*.vvd")).unlink()
+    player.show_replacements()
+
+    def warnings() -> str:
+        return " ".join(w.text() for w in player.done.cards[KOTOKO].findChildren(QLabel) if w.property("role") == "warning")
+
+    assert "1 fichier(s) ont disparu" in warnings() and "n'a plus d'effet" not in warnings()
+    record = folder / RECORD_FILE
+    record.write_text(record.read_text(encoding="utf-8").replace("char5/char5.mdl", "ancien/char5.mdl"), encoding="utf-8")
+    player.done.btn_refresh.click()
+    assert "n'a plus d'effet" in warnings()
+
+
+def test_addon_with_both_is_reused(player, web):
+    both = player_addon("Lina") | {f"{KOTOKO_SPRITES}/ct_sprite_1.png": png(60, 120, (0, 40, 0))}
+    player.steam.add_gma("905", both, title="Lina complète")
+    web.add("905", "Lina complète")
+    player.choose(KOTOKO)
+    player.analyze(player.model, "905")
+    assert player.model.sprites_button.isVisible()
+    player.model.sprites_button.click()
+    player.settle()
+    importer = player.sprites.importer
+    assert player.tab.segments.current == SPRITES and player.sprites.importing
+    assert {s.key for s in importer.pairs} == {"ct_sprite:1"} and importer.models_button.isVisible()
+    importer.models_button.click()
+    assert player.tab.segments.current == MODEL and player.model.model.name == "Lina"
+
+
+def test_game_folder_not_configured(qapp, steam, ready_window):
+    ctx = ready_window.ctx
+    settings = ctx.snapshot_settings()
+    settings.shinri_addons_dir = ""
+    ctx.update_settings(settings)
+    ready_window.tabs.setCurrentWidget(ready_window.replace_tab)
+    assert pump(qapp, lambda: ready_window.replace_tab.banner.isVisible())
+    assert "n'est pas défini" in ready_window.replace_tab.banner.label.text()
+    ready_window.replace_tab.banner.action.click()
+    assert ready_window.tabs.currentWidget() is ready_window.settings_tab
