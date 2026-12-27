@@ -25,6 +25,7 @@ from ..core.links import LinkReport, Requirement
 from ..core.pipeline import AddonPipeline, PriorityResult, UninstallResult
 from ..core.priority import ConflictReport, join_names, split_name
 from ..core.store import InstalledAddon
+from ..i18n import tr
 from .context import AppContext
 from .links import LinksBanner, installed_that_need, needs_text, open_workshop_pages, remember_uninstalled
 from .navigation import page_header
@@ -33,23 +34,25 @@ from .widgets import Banner, hint_label, make_button
 from .workers import JobWorker, conflicts_job, priority_job, start_background, start_job, uninstall_job
 
 STATUS_STYLES = {
-    "ok": ("✓  Installé", COLORS["ok"]),
-    "update": ("↻  Mise à jour disponible", COLORS["amber"]),
-    "missing": ("✕  Fichiers manquants", COLORS["err"]),
-    "source_missing": ("✓  Installé (source Workshop absente)", COLORS["dim"]),
+    "ok": (tr("✓  Installé"), COLORS["ok"]),
+    "update": (tr("↻  Mise à jour disponible"), COLORS["amber"]),
+    "missing": (tr("✕  Fichiers manquants"), COLORS["err"]),
+    "source_missing": (tr("✓  Installé (source Workshop absente)"), COLORS["dim"]),
 }
 COL_FOLDER, COL_PRIORITY, COL_STATUS = 2, 4, 5
 FOLDER_SHARE = 0.36  # part de la place libre laissée au dossier : le nom de l'addon doit rester lisible
 PRIORITY_TIP = (
-    "Équivaut à mettre l'addon « tout en bas » de la liste de chargement dans Steam : quand plusieurs addons "
-    "fournissent le même fichier, le jeu utilise celui de l'addon prioritaire. Le dernier rendu prioritaire passe "
-    "devant les autres."
+    tr(
+        "Équivaut à mettre l'addon « tout en bas » de la liste de chargement dans Steam : quand plusieurs addons "
+        "fournissent le même fichier, le jeu utilise celui de l'addon prioritaire. Le dernier rendu prioritaire passe "
+        "devant les autres."
+    )
 )
 
 
 def format_date(iso_text: str) -> str:
     try:
-        return datetime.fromisoformat(iso_text).strftime("%d/%m/%Y %H:%M")
+        return datetime.fromisoformat(iso_text).strftime(tr("%d/%m/%Y %H:%M"))
     except ValueError:
         return iso_text or "—"
 
@@ -87,9 +90,9 @@ class AddonsTab(QWidget):
         root.setSpacing(10)
 
         top = QHBoxLayout()
-        header, _note = page_header("Mes addons", "Addons du Workshop installés dans Shinri Trial par ce logiciel.")
+        header, _note = page_header(tr("Mes addons"), tr("Addons du Workshop installés dans Shinri Trial par ce logiciel."))
         top.addLayout(header, 1)
-        self.btn_refresh = make_button("Actualiser", "flat")
+        self.btn_refresh = make_button(tr("Actualiser"), "flat")
         top.addWidget(self.btn_refresh, 0, Qt.AlignmentFlag.AlignBottom)
         root.addLayout(top)
 
@@ -100,7 +103,7 @@ class AddonsTab(QWidget):
         root.addWidget(self.banner)
 
         self.table = _AddonsTable(0, 6)
-        self.table.setHorizontalHeaderLabels(["Addon", "ID Workshop", "Dossier", "Installé le", "Priorité", "Statut"])
+        self.table.setHorizontalHeaderLabels([tr("Addon"), tr("ID Workshop"), tr("Dossier"), tr("Installé le"), tr("Priorité"), tr("Statut")])
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(36)
         self.table.setShowGrid(False)
@@ -121,7 +124,7 @@ class AddonsTab(QWidget):
         placeholder.setProperty("role", "empty")
         placeholder_layout = QVBoxLayout(placeholder)
         empty = hint_label(
-            "Aucun addon installé par ce logiciel pour l'instant.\nOuvrez « Installer un addon » pour en ajouter."
+            tr("Aucun addon installé par ce logiciel pour l'instant.\nOuvrez « Installer un addon » pour en ajouter.")
         )
         empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         placeholder_layout.addWidget(empty)
@@ -134,11 +137,11 @@ class AddonsTab(QWidget):
 
         buttons = QHBoxLayout()
         buttons.setSpacing(10)
-        self.btn_open = make_button("Ouvrir le dossier")
-        self.btn_page = make_button("Page Workshop", "flat")
-        self.btn_priority = make_button("Rendre prioritaire", tooltip=PRIORITY_TIP)
-        self.btn_reinstall = make_button("Réinstaller")
-        self.btn_uninstall = make_button("Désinstaller", "danger")
+        self.btn_open = make_button(tr("Ouvrir le dossier"))
+        self.btn_page = make_button(tr("Page Workshop"), "flat")
+        self.btn_priority = make_button(tr("Rendre prioritaire"), tooltip=PRIORITY_TIP)
+        self.btn_reinstall = make_button(tr("Réinstaller"))
+        self.btn_uninstall = make_button(tr("Désinstaller"), "danger")
         buttons.addWidget(self.btn_open)
         buttons.addWidget(self.btn_page)
         buttons.addStretch(1)
@@ -153,9 +156,11 @@ class AddonsTab(QWidget):
         root.addWidget(self.status_label)
         root.addWidget(
             hint_label(
-                "« Rendre prioritaire » remplace le « tout en bas » de la liste de chargement de Steam. La désinstallation "
-                "ne supprime que les fichiers installés par ce logiciel : vos propres fichiers, les dossiers installés à "
-                "la main et ceux du Steam Workshop ne sont jamais touchés."
+                tr(
+                    "« Rendre prioritaire » remplace le « tout en bas » de la liste de chargement de Steam. La désinstallation "
+                    "ne supprime que les fichiers installés par ce logiciel : vos propres fichiers, les dossiers installés à "
+                    "la main et ceux du Steam Workshop ne sont jamais touchés."
+                )
             )
         )
 
@@ -211,7 +216,7 @@ class AddonsTab(QWidget):
 
     @staticmethod
     def _base_tip(record: InstalledAddon) -> str:
-        tip = f"{record.install_dir}\n{record.file_count} fichier(s)"
+        tip = f"{record.install_dir}\n" + tr("{0} fichier(s)", record.file_count)
         if record.warnings:
             tip += "\n⚠ " + "\n⚠ ".join(record.warnings[:5])
         return tip
@@ -230,8 +235,8 @@ class AddonsTab(QWidget):
     def _priority_text(self, record: InstalledAddon, ranks: dict[str, int]) -> str:
         place = ranks.get(self._folder(record))
         if place is None:
-            return "Normale"
-        return "★  Prioritaire" if len(ranks) == 1 else f"★  Priorité {place}"
+            return tr("Normale")
+        return tr("★  Prioritaire") if len(ranks) == 1 else tr("★  Priorité {0}", place)
 
     def _scan_conflicts(self) -> None:
         """Compare les addons en arrière-plan : l'interface reste utilisable pendant la lecture des fichiers."""
@@ -273,17 +278,20 @@ class AddonsTab(QWidget):
         needs = self._needs_of(record)
         unwanted = self._report.unwanted(self._folder(record))
         if code != "missing" and needs:
-            return "⚠  Addon requis manquant", COLORS["warn"], needs_text(needs)
+            return tr("⚠  Addon requis manquant"), COLORS["warn"], needs_text(needs)
         if code != "missing" and unwanted:
             names = join_names([self._report.label(o.winner) for o in unwanted], limit=1)
             other = self._report.label(unwanted[0].winner)
             short = other if len(other) <= 14 else other[:13].rstrip() + "…"  # nom complet : bandeau et infobulle
-            text = f"⚠  Masqué par {short}" if self._report.fully_masked(self._folder(record)) else "⚠  Masqué en partie"
+            text = tr("⚠  Masqué par {0}", short) if self._report.fully_masked(self._folder(record)) else tr("⚠  Masqué en partie")
             examples = "\n".join(f"   {e}" for e in unwanted[0].examples[:4])
             folders = ", ".join(o.winner for o in unwanted[:3])
             return text, COLORS["warn"], (
-                f"{sum(o.different for o in unwanted)} fichier(s) de cet addon ne sont pas utilisés par le jeu, car "
-                f"{names} fournit les mêmes et passe avant lui (dossier : {folders}). Par exemple :\n{examples}"
+                tr(
+                    "{0} fichier(s) de cet addon ne sont pas utilisés par le jeu, car "
+                    "{1} fournit les mêmes et passe avant lui (dossier : {2}). Par exemple :\n{3}",
+                    sum(o.different for o in unwanted), names, folders, examples,
+                )
             )
         text, color = STATUS_STYLES.get(code, STATUS_STYLES["ok"])
         return text, color, self._base_tip(record)
@@ -306,16 +314,22 @@ class AddonsTab(QWidget):
             unwanted = self._report.unwanted(self._folder(record))
             self.banner.show_message(
                 "warn",
-                f"« {record.display_title} » est masqué par {join_names([self._report.label(o.winner) for o in unwanted])} : "
-                f"{sum(o.different for o in unwanted)} fichier(s) en conflit. Rendez-le prioritaire pour que le jeu utilise les siens.",
-                "Rendre prioritaire",
+                tr(
+                    "« {0} » est masqué par {1} : "
+                    "{2} fichier(s) en conflit. Rendez-le prioritaire pour que le jeu utilise les siens.",
+                    record.display_title, join_names([self._report.label(o.winner) for o in unwanted]), sum(o.different for o in unwanted),
+                ),
+                tr("Rendre prioritaire"),
                 lambda: self.set_priority([record.workshop_id], True),
             )
         elif masked:
             self.banner.show_message(
                 "warn",
-                f"{len(masked)} addons sont masqués par d'autres (colonne Statut). Sélectionnez celui que vous voulez voir "
-                "en jeu, puis cliquez sur « Rendre prioritaire ».",
+                tr(
+                    "{0} addons sont masqués par d'autres (colonne Statut). Sélectionnez celui que vous voulez voir "
+                    "en jeu, puis cliquez sur « Rendre prioritaire ».",
+                    len(masked),
+                ),
             )
         else:
             self.banner.hide()
@@ -340,15 +354,21 @@ class AddonsTab(QWidget):
         lost, won = self._report.masked_by(folder), self._report.masks(folder)
         if lost:
             parts.append(
-                f"Le jeu utilise les fichiers de {join_names([self._report.label(o.winner) for o in lost])} à la place de "
-                f"ceux de « {title} » ({sum(o.different for o in lost)} fichier(s))."
+                tr(
+                    "Le jeu utilise les fichiers de {0} à la place de "
+                    "ceux de « {1} » ({2} fichier(s)).",
+                    join_names([self._report.label(o.winner) for o in lost]), title, sum(o.different for o in lost),
+                )
             )
         if won:
             parts.append(
-                f"« {title} » passe devant {join_names([self._report.label(o.loser) for o in won])} "
-                f"pour {sum(o.different for o in won)} fichier(s)."
+                tr(
+                    "« {0} » passe devant {1} "
+                    "pour {2} fichier(s).",
+                    title, join_names([self._report.label(o.loser) for o in won]), sum(o.different for o in won),
+                )
             )
-        self.detail_label.setText(" ".join(parts) or f"« {title} » n'est en conflit avec aucun autre addon.")
+        self.detail_label.setText(" ".join(parts) or tr("« {0} » n'est en conflit avec aucun autre addon.", title))
 
     def _on_busy_changed(self, busy: bool) -> None:
         self._update_buttons()
@@ -376,17 +396,17 @@ class AddonsTab(QWidget):
             on_failed=lambda message: self.status_label.setText(message),
         )
         if started is None:
-            self.status_label.setText("Une autre opération est déjà en cours.")
+            self.status_label.setText(tr("Une autre opération est déjà en cours."))
 
     def _on_priority_done(self, results: list[PriorityResult]) -> None:
         failed = [r for r in results if not r.ok]
         text = " ".join(r.message for r in results if r.ok)
         if text:
-            text += " Si le jeu est ouvert, relancez-le."
+            text += tr(" Si le jeu est ouvert, relancez-le.")
         self.status_label.setText(text)
         self.ctx.historyChanged.emit()
         if failed:
-            QMessageBox.warning(self, "Priorité inchangée", "\n\n".join(r.message for r in failed))
+            QMessageBox.warning(self, tr("Priorité inchangée"), "\n\n".join(r.message for r in failed))
 
     def _selected_records(self) -> list[InstalledAddon]:
         wanted = []
@@ -401,7 +421,7 @@ class AddonsTab(QWidget):
         self.btn_page.setEnabled(count >= 1)
         records = self._selected_records()
         self.btn_priority.setEnabled(count >= 1 and not busy)
-        self.btn_priority.setText("Rendre prioritaire" if not records or self._wants_first(records) else "Retirer la priorité")
+        self.btn_priority.setText(tr("Rendre prioritaire") if not records or self._wants_first(records) else tr("Retirer la priorité"))
         self.banner.action.setEnabled(not busy)
         self.btn_reinstall.setEnabled(count >= 1 and not busy)
         self.btn_uninstall.setEnabled(count >= 1 and not busy)
@@ -418,7 +438,7 @@ class AddonsTab(QWidget):
             QDesktopServices.openUrl(QUrl.fromLocalFile(path))
         else:
             QMessageBox.information(
-                self, "Dossier introuvable", f"Le dossier n'existe plus :\n{path}\n\nVous pouvez réinstaller l'addon."
+                self, tr("Dossier introuvable"), tr("Le dossier n'existe plus :\n{0}\n\nVous pouvez réinstaller l'addon.", path)
             )
 
     def on_open_page(self) -> None:
@@ -435,7 +455,7 @@ class AddonsTab(QWidget):
             box.setDetailedText(details)
         role = QMessageBox.ButtonRole.DestructiveRole if destructive else QMessageBox.ButtonRole.AcceptRole
         confirm = box.addButton(action, role)
-        cancel = box.addButton("Annuler", QMessageBox.ButtonRole.RejectRole)
+        cancel = box.addButton(tr("Annuler"), QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(cancel)
         box.exec()
         return box.clickedButton() is confirm
@@ -446,11 +466,13 @@ class AddonsTab(QWidget):
             return
         names = "\n".join(f"• {r.display_title}" for r in records[:12])
         if self._confirm(
-            "Réinstaller",
-            f"Réinstaller {len(records)} addon(s) depuis les fichiers Steam actuels ?",
-            "L'ancienne version est conservée jusqu'à la fin et restaurée en cas d'échec. "
-            "Les fichiers que vous avez ajoutés dans le dossier de l'addon sont conservés.",
-            "Réinstaller",
+            tr("Réinstaller"),
+            tr("Réinstaller {0} addon(s) depuis les fichiers Steam actuels ?", len(records)),
+            tr(
+                "L'ancienne version est conservée jusqu'à la fin et restaurée en cas d'échec. "
+                "Les fichiers que vous avez ajoutés dans le dossier de l'addon sont conservés."
+            ),
+            tr("Réinstaller"),
             False,
             names,
         ):
@@ -464,19 +486,24 @@ class AddonsTab(QWidget):
         needing = installed_that_need(self.ctx, {r.workshop_id for r in records})
         warning = ""
         if needing:
-            subject = f"{join_names(needing)} {'en ont' if len(needing) > 1 else 'en a'} besoin"
-            warning = f"Attention : {subject}. Le résultat en jeu risque d'être incomplet.\n\n"
+            warning = (
+                tr("Attention : {0} en ont besoin. Le résultat en jeu risque d'être incomplet.", join_names(needing)) if len(needing) > 1
+                else tr("Attention : {0} en a besoin. Le résultat en jeu risque d'être incomplet.", join_names(needing))
+            ) + "\n\n"
         if not self._confirm(
-            "Désinstaller",
-            f"Désinstaller {len(records)} addon(s) de Shinri Trial ?",
-            f"{warning}Seuls les fichiers installés par ce logiciel seront supprimés. Vos propres fichiers, les dossiers "
-            "installés à la main et les fichiers du Steam Workshop ne sont pas touchés.",
-            "Désinstaller",
+            tr("Désinstaller"),
+            tr("Désinstaller {0} addon(s) de Shinri Trial ?", len(records)),
+            tr(
+                "{0}Seuls les fichiers installés par ce logiciel seront supprimés. Vos propres fichiers, les dossiers "
+                "installés à la main et les fichiers du Steam Workshop ne sont pas touchés.",
+                warning,
+            ),
+            tr("Désinstaller"),
             True,
             names,
         ):
             return
-        self.status_label.setText("Désinstallation en cours…")
+        self.status_label.setText(tr("Désinstallation en cours…"))
         worker = start_job(
             self.ctx,
             uninstall_job(self.ctx.snapshot_settings(), self.ctx.store, [r.workshop_id for r in records]),
@@ -485,18 +512,18 @@ class AddonsTab(QWidget):
             on_failed=lambda message: self.status_label.setText(message),
         )
         if worker is None:
-            self.status_label.setText("Une autre opération est déjà en cours.")
+            self.status_label.setText(tr("Une autre opération est déjà en cours."))
 
     def _on_uninstall_done(self, results: list[UninstallResult]) -> None:
         ok = [r for r in results if r.ok]
         failed = [r for r in results if not r.ok]
-        summary = f"{len(ok)} addon(s) désinstallé(s)."
+        summary = tr("{0} addon(s) désinstallé(s).", len(ok))
         if any(r.kept_foreign for r in ok):
-            summary += " Certains dossiers contenaient des fichiers qui ne viennent pas de ce logiciel : ils ont été conservés."
+            summary += tr(" Certains dossiers contenaient des fichiers qui ne viennent pas de ce logiciel : ils ont été conservés.")
         if failed:
-            summary += f" {len(failed)} échec(s) : " + " | ".join(r.message for r in failed[:3])
+            summary += tr(" {0} échec(s) : ", len(failed)) + " | ".join(r.message for r in failed[:3])
         self.status_label.setText(summary)
         remember_uninstalled(self.ctx, {r.workshop_id for r in ok})
         self.ctx.historyChanged.emit()
         if failed:
-            QMessageBox.warning(self, "Désinstallation incomplète", "\n\n".join(r.message for r in failed))
+            QMessageBox.warning(self, tr("Désinstallation incomplète"), "\n\n".join(r.message for r in failed))

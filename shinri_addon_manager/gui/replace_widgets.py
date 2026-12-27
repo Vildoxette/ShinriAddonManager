@@ -11,6 +11,7 @@ from ..core.errors import SamError
 from ..core.models import Issue
 from ..core.pipeline import AddonPipeline
 from ..core.workshop_id import extract_workshop_id
+from ..i18n import tr
 from .context import AppContext
 from .game import GameWatcher
 from .links import open_workshop_pages
@@ -20,7 +21,7 @@ from .widgets import Banner, hint_label, make_button, section_label, text_label
 from .workers import Job, JobWorker, start_job
 
 DOWNLOAD_CHECK_MS = 3000
-SEE_IN_GAME = "Lancez ou relancez Shinri Trial pour le voir. Le logiciel ne peut pas vérifier l'affichage en jeu."
+SEE_IN_GAME = tr("Lancez ou relancez Shinri Trial pour le voir. Le logiciel ne peut pas vérifier l'affichage en jeu.")
 
 
 class JobBar(QWidget):
@@ -37,7 +38,7 @@ class JobBar(QWidget):
         self.progress.setRange(0, 1000)
         self.progress.setTextVisible(False)
         self.label = hint_label("", wrap=False)
-        self.cancel = make_button("Annuler", "small")
+        self.cancel = make_button(tr("Annuler"), "small")
         self.cancel.clicked.connect(self.stop)
         layout.addWidget(self.progress, 2)
         layout.addWidget(self.label, 3)
@@ -66,7 +67,7 @@ class JobBar(QWidget):
             on_failed=lambda message: finish(on_failed, message, worker is not None and worker.cancel_token.cancelled),
         )
         if worker is None:
-            on_failed("Une autre opération est déjà en cours : attendez qu'elle se termine.", True)
+            on_failed(tr("Une autre opération est déjà en cours : attendez qu'elle se termine."), True)
             return False
         self._worker = worker
         self.show()
@@ -82,7 +83,7 @@ class JobBar(QWidget):
         if self._worker is not None:
             self._worker.request_cancel()
             self.cancel.setEnabled(False)
-            self.label.setText("Annulation en cours...")
+            self.label.setText(tr("Annulation en cours..."))
 
 
 class AddonLink(QWidget):
@@ -109,7 +110,7 @@ class AddonLink(QWidget):
         self.edit.setPlaceholderText("https://steamcommunity.com/sharedfiles/filedetails/?id=…")
         self.edit.setClearButtonEnabled(True)
         self.edit.setMinimumWidth(120)
-        self.button = make_button("Analyser")
+        self.button = make_button(tr("Analyser"))
         row.addWidget(self.edit, 1)
         row.addWidget(self.button)
         layout.addLayout(row)
@@ -141,7 +142,7 @@ class AddonLink(QWidget):
         self._stop_waiting()
         text = self.edit.text().strip()
         if not text:
-            self._say("warn", "Collez d'abord le lien Workshop de l'addon.")
+            self._say("warn", tr("Collez d'abord le lien Workshop de l'addon."))
             self.edit.setFocus()
             return
         try:
@@ -152,7 +153,7 @@ class AddonLink(QWidget):
         catalog = self._game.catalog
         if catalog is None:
             self._queued = True
-            self._say("info", "Lecture des fichiers du jeu…")
+            self._say("info", tr("Lecture des fichiers du jeu…"))
             self._game.refresh()
             return
         self.started.emit()
@@ -179,9 +180,9 @@ class AddonLink(QWidget):
         self._waiting = result.missing
         self._say(
             "warn",
-            f"{result.message} Abonnez-vous-y sur sa page : l'analyse reprendra toute seule dès que Steam l'aura téléchargé.",
-            "Ouvrir la page Workshop", lambda: open_workshop_pages([result.missing]),
-            "Relancer la détection", self.analyze,
+            tr("{0} Abonnez-vous-y sur sa page : l'analyse reprendra toute seule dès que Steam l'aura téléchargé.", result.message),
+            tr("Ouvrir la page Workshop"), lambda: open_workshop_pages([result.missing]),
+            tr("Relancer la détection"), self.analyze,
         )
         self._timer.start()
 
@@ -214,13 +215,13 @@ class Recap(QFrame):
         self.headline = text_label("", "headline")
         self.details = hint_label()
         self.warnings = text_label("", "warning")
-        self.discard = make_button("Tout annuler", "flat", tooltip="Oublier ces choix : rien n'a encore changé en jeu")
+        self.discard = make_button(tr("Tout annuler"), "flat", tooltip=tr("Oublier ces choix : rien n'a encore changé en jeu"))
         self.discard.clicked.connect(self.discarded)
         self.extra = make_button("", "small")
         self.extra.hide()
         self._on_extra: Callable[[], None] | None = None
         self.extra.clicked.connect(lambda: self._on_extra() if self._on_extra is not None else None)
-        self.button = make_button("Remplacer", "primary")
+        self.button = make_button(tr("Remplacer"), "primary")
         self.button.clicked.connect(self.confirmed)
         top = QHBoxLayout()  # le texte garde toute la largeur : le cadre reste bas, même sur une petite fenêtre
         top.setSpacing(16)

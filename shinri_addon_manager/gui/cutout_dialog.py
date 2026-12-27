@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QDialog, QHBoxLayout, QPushButton, QSlider, QVBoxL
 from ..core.images import has_transparency, read_image, to_png
 from ..core.reporter import CancelToken, Reporter
 from ..core.retouch import Stroke, draw, ready, retouched
+from ..i18n import counted, tr
 from .context import AppContext
 from .photos import LEAST_VISIBLE, Photo
 from .pictures import DARK, LIGHT, NEUTRAL, Shown, SyncView, shown
@@ -25,9 +26,9 @@ if TYPE_CHECKING:
 
 CLICK, ERASE, RESTORE = range(3)
 _HINTS = {
-    CLICK: "Un bout de fond est resté, ou une partie du personnage a disparu ? Cliquez dessus dans l'image de droite, ou prenez le pinceau.",
-    ERASE: "Peignez dans l'image de droite ce qu'il faut effacer.",
-    RESTORE: "Peignez dans l'image de droite ce qu'il faut faire revenir : l'image de départ réapparaît sous le pinceau.",
+    CLICK: tr("Un bout de fond est resté, ou une partie du personnage a disparu ? Cliquez dessus dans l'image de droite, ou prenez le pinceau."),
+    ERASE: tr("Peignez dans l'image de droite ce qu'il faut effacer."),
+    RESTORE: tr("Peignez dans l'image de droite ce qu'il faut faire revenir : l'image de départ réapparaît sous le pinceau."),
 }
 
 
@@ -168,13 +169,13 @@ class CutoutDialog(QDialog):
         self._worker = LatestTask(ctx, self, delay=30)
         self._worker.done.connect(self._on_step)
         self._worker.failed.connect(lambda text: self.state.setText(text))
-        self.setWindowTitle("Supprimer le fond")
+        self.setWindowTitle(tr("Supprimer le fond"))
         self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
         screen = parent.window().size() if parent is not None else None
         self.resize(max(960, round(screen.width() * 0.92)) if screen else 1140, max(640, round(screen.height() * 0.94)) if screen else 800)
         self._build()
         self._set_tool(CLICK)
-        self.view.set_images(self._left, None, self._before, None, "Suppression du fond…")
+        self.view.set_images(self._left, None, self._before, None, tr("Suppression du fond…"))
         self._compute()
 
     def _build(self) -> None:
@@ -182,56 +183,56 @@ class CutoutDialog(QDialog):
         root.setContentsMargins(20, 14, 20, 16)
         root.setSpacing(9)
         self.title = text_label(self._photo.name, "title")
-        self.state = hint_label("Recherche du personnage…")
+        self.state = hint_label(tr("Recherche du personnage…"))
         root.addWidget(self.title)
         root.addWidget(self.state)
         self.offer = QWidget()
         offer = QHBoxLayout(self.offer)
         offer.setContentsMargins(0, 0, 0, 0)
         self.offer_text = text_label("", "warning")
-        self.offer_button = make_button("Télécharger le détourage précis", "small")
+        self.offer_button = make_button(tr("Télécharger le détourage précis"), "small")
         offer.addWidget(self.offer_text, 1)
         offer.addWidget(self.offer_button)
         root.addWidget(self.offer)
         heads = QHBoxLayout()
-        heads.addWidget(section_label("Avant"), 1)
+        heads.addWidget(section_label(tr("Avant")), 1)
         heads.addSpacing(SyncView.GAP)
-        heads.addWidget(section_label("Après"), 1)
+        heads.addWidget(section_label(tr("Après")), 1)
         root.addLayout(heads)
         self.view = RetouchView()
         root.addWidget(self.view, 1)
         tools = QHBoxLayout()
         tools.setSpacing(10)
-        self.tools = Segments(["Automatique", "Effacer", "Restaurer"])
-        self.tools.setToolTip("Pinceau : effacer ce qui reste du fond, ou restaurer une partie du personnage")
+        self.tools = Segments([tr("Automatique"), tr("Effacer"), tr("Restaurer")])
+        self.tools.setToolTip(tr("Pinceau : effacer ce qui reste du fond, ou restaurer une partie du personnage"))
         tools.addWidget(self.tools)
-        self.size_label = hint_label("Pinceau", wrap=False)
+        self.size_label = hint_label(tr("Pinceau"), wrap=False)
         self.brush_size = QSlider(Qt.Orientation.Horizontal)
         self.brush_size.setRange(4, 160)
         self.brush_size.setValue(self.view.brush)
         self.brush_size.setFixedWidth(110)
-        self.strength_label = hint_label("Suppression prudente", wrap=False)
+        self.strength_label = hint_label(tr("Suppression prudente"), wrap=False)
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.setRange(-3, 3)
         self.slider.setValue(self._strength)
         self.slider.setFixedWidth(120)
-        self.slider.setToolTip("Vers la gauche si le personnage est entamé, vers la droite s'il reste du fond")
-        self.strong_label = hint_label("énergique", wrap=False)
-        self.back = make_button("Annuler le dernier coup", "small", tooltip="Ctrl + Z")
-        self.reset = make_button("Tout recommencer", "link")
+        self.slider.setToolTip(tr("Vers la gauche si le personnage est entamé, vers la droite s'il reste du fond"))
+        self.strong_label = hint_label(tr("énergique"), wrap=False)
+        self.back = make_button(tr("Annuler le dernier coup"), "small", tooltip=tr("Ctrl + Z"))
+        self.reset = make_button(tr("Tout recommencer"), "link")
         for widget in (self.size_label, self.brush_size, self.strength_label, self.slider, self.strong_label, self.back, self.reset):
             tools.addWidget(widget)
         tools.addStretch(1)
-        tools.addWidget(hint_label("Voir sur", wrap=False))
-        self.backdrops = Segments(["Damier", "Clair", "Sombre"])
+        tools.addWidget(hint_label(tr("Voir sur"), wrap=False))
+        self.backdrops = Segments([tr("Damier"), tr("Clair"), tr("Sombre")])
         tools.addWidget(self.backdrops)
         root.addLayout(tools)
         self.hint = hint_label("")
         root.addWidget(self.hint)
         buttons = QHBoxLayout()
-        cancel = make_button("Annuler")
-        self.keep_button = make_button("Garder le décor", tooltip="Utiliser l'image telle qu'elle est")
-        self.use_button = make_button("Utiliser l'image sans fond", "primary")
+        cancel = make_button(tr("Annuler"))
+        self.keep_button = make_button(tr("Garder le décor"), tooltip=tr("Utiliser l'image telle qu'elle est"))
+        self.use_button = make_button(tr("Utiliser l'image sans fond"), "primary")
         buttons.addWidget(cancel)
         buttons.addStretch(1)
         buttons.addWidget(self.keep_button)
@@ -265,21 +266,20 @@ class CutoutDialog(QDialog):
             from ..core.cutout import Cutter
 
             if has_transparency(before):  # déjà détourée : il ne reste que les retouches
-                return _Step(None, before, False, 0, "Cette image est déjà détourée : vous pouvez encore la retoucher.")
+                return _Step(None, before, False, 0, tr("Cette image est déjà détourée : vous pouvez encore la retoucher."))
             cutter = known or Cutter(before, next(segmenter.run([(photo.mark, before)], cancel), None))
             label = cutter.backdrop.label
             label = f"{label[:1].upper()}{label[1:]}"
             if not cutter.backdrop.removable:
-                return _Step(cutter, before, True, 0, f"{label} : aucun personnage ne s'en détache. Vous pouvez effacer le fond au pinceau.")
+                return _Step(cutter, before, True, 0, tr("{0} : aucun personnage ne s'en détache. Vous pouvez effacer le fond au pinceau.", label))
             result = cutter.render(strength, flips)
             if result.visible < LEAST_VISIBLE:
-                return _Step(cutter, before, True, 0, f"{label} : aucun personnage ne s'en détache. Vous pouvez effacer le fond au pinceau.")
-            text = f"{label} détecté."
+                return _Step(cutter, before, True, 0, tr("{0} : aucun personnage ne s'en détache. Vous pouvez effacer le fond au pinceau.", label))
+            text = tr("{0} détecté.", label)
             if result.doubtful:
-                many = result.doubtful > 1
-                text += (
-                    f" {result.doubtful} zone{'s' if many else ''} de la même couleur à l'intérieur du personnage : "
-                    f"vérifiez-{'les' if many else 'la'}."
+                text += " " + counted(
+                    result.doubtful, "1 zone de la même couleur à l'intérieur du personnage : vérifiez-la.",
+                    "{0} zones de la même couleur à l'intérieur du personnage : vérifiez-les.",
                 )
             return _Step(cutter, result.image, False, result.doubtful, text)
 
@@ -320,7 +320,7 @@ class CutoutDialog(QDialog):
 
     def _set_tool(self, tool: int) -> None:
         self.view.set_tool(tool)
-        self.hint.setText(f"{_HINTS[tool]} Molette : agrandir. Clic droit : se déplacer. Votre image d'origine n'est jamais modifiée.")
+        self.hint.setText(tr("{0} Molette : agrandir. Clic droit : se déplacer. Votre image d'origine n'est jamais modifiée.", _HINTS[tool]))
         self._refresh_buttons()
 
     def _on_size(self, value: int) -> None:
@@ -351,7 +351,7 @@ class CutoutDialog(QDialog):
         size = (1.0, 1.0) if pane == 1 else (cutter.width / self._before.width(), cutter.height / self._before.height())
         spot = int(point.x() * size[0]), int(point.y() * size[1])
         if not cutter.touches(*spot, self._strength):
-            self.state.setText("Rien à changer d'un clic ici : prenez le pinceau « Effacer » ou « Restaurer ».")
+            self.state.setText(tr("Rien à changer d'un clic ici : prenez le pinceau « Effacer » ou « Restaurer »."))
             return
         self._flips.append(spot)
         self._compute()
@@ -379,7 +379,7 @@ class CutoutDialog(QDialog):
         dialog = PreciseDialog(self._ctx, self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self._cutter = None
-            self.state.setText("Nouveau détourage, plus précis…")
+            self.state.setText(tr("Nouveau détourage, plus précis…"))
             self._compute()
         dialog.deleteLater()
         self._refresh_offer()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 
+import numpy as np
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -11,11 +12,14 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QPointF, QRectF, Qt  # noqa: E402
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF  # noqa: E402
 
+from shinri_addon_manager.core.faces import find_faces  # noqa: E402
 from shinri_addon_manager.core.figure import find_figure  # noqa: E402
-from shinri_addon_manager.core.images import opaque_box, without_dust  # noqa: E402
+from shinri_addon_manager.core.images import opaque_box, to_rgba, without_dust  # noqa: E402
 from shinri_addon_manager.core.placement import (  # noqa: E402
     Framing, Measure, Placement, Tweak, Usual, as_drawn, automatic, figure_in_frame, measure, paint,
 )
+
+from . import drawing  # noqa: E402
 
 FRAME = (512, 1024)
 
@@ -138,6 +142,42 @@ def test_empty_picture_and_dust():
     assert opaque_box(cleaned)[1] >= 38 and cleaned.pixelColor(cleaned.width() // 2, 400) == dirty.pixelColor(dirty.width() // 2, 400)
 
 
+@pytest.mark.parametrize("side", [420, 1000, 2048])
+@pytest.mark.parametrize("closed", [False, True])
+def test_a_face_is_found_whatever_the_hair_and_the_expression(side, closed):
+    image = drawing.portrait(side, hair="#c9a27a" if closed else "#6b4a7a", closed=closed)
+    pixels = np.frombuffer(to_rgba(image), np.uint8).reshape(side, side, 4)
+    face = find_faces(pixels, (0.3 * side, 0.3 * side, 0.7 * side, 0.7 * side), 0.2 * side, 0.6 * side)[0]
+    assert near(face.left + face.side / 2, side / 2, 0.02 * side) and near(face.top + 0.42 * face.side, side / 2, 0.05 * side)
+    assert near(face.side, 0.35 * side, 0.06 * side)
+    empty = np.zeros((300, 300, 4), np.uint8)
+    assert find_faces(empty, (0, 0, 300, 300), 40, 280) == []
+
+
+@pytest.mark.parametrize("look", [{}, {"hair": "#c9a27a"}, {"closed": True}])
+def test_a_hat_as_wide_as_the_head_is_not_the_head(look):
+    """Chapeau large, cheveux couleur de peau : le personnage garde la taille qu'il aurait tête nue."""
+    bare, dressed = find_figure(drawing.portrait(1200, **look)), find_figure(drawing.portrait(1200, hat=True, **look))
+    assert not bare.hat and dressed.hat > 1.4 * dressed.head.size
+    assert near(dressed.head.size, bare.head.size, 0.15 * bare.head.size) and near(dressed.head.middle, 600, 20)
+    assert near(dressed.head.eyes, 600, 0.12 * bare.head.size) and dressed.top < 60
+
+
+def test_expressions_with_a_hat_share_one_size():
+    """Sous un chapeau, la tête se mesure à un dixième près : les expressions ne doivent pas grandir ou rétrécir d'autant."""
+    figure = find_figure(original())
+    usual = Usual.of([figure])
+    looks = [find_figure(drawing.portrait(1200, hat=True, margin=margin, closed=closed)) for margin, closed in ((0, False), (300, True), (90, False))]
+    together = [measure(look) for look in looks]
+    placed = Framing(automatic(looks[0], figure, usual, together), Tweak(), together[0])
+    others = [automatic(look, figure, usual, [*together, placed.placed]) for look in looks[1:]]
+    assert all(near(other.zoom, placed.auto.zoom, 1e-6) for other in others)
+    standing = find_figure(character(700))  # un buste agrandi n'agrandit pas les images en pied qui suivent
+    assert near(automatic(standing, figure, usual, [placed.placed]).zoom, automatic(standing, figure, usual).zoom, 1e-6)
+    twice = find_figure(drawing.portrait(2400, hat=True))  # le même dessin, deux fois plus grand
+    assert near(automatic(twice, figure, usual, [placed.placed]).zoom, placed.auto.zoom / 2, 0.06 * placed.auto.zoom)
+
+
 # --------------------------------------------------------------------------- placement automatique
 
 
@@ -231,6 +271,9 @@ def test_framing_is_remembered():
     for broken in (None, [], {}, {**framing.to_json(), "zoom": 0}, {**framing.to_json(), "size": [1, -3]}, {**framing.to_json(), "x": "a"}):
         assert Framing.load(broken) is None
     assert Framing.load({**framing.to_json(), "tweak": {"scale": "?"}}).tweak == Tweak()
+    dressed = Framing(framing.auto, Tweak(), Measure(120, 0, hat=170))
+    assert Framing.load(dressed.to_json()) == dressed
+    assert Framing.load({**framing.to_json(), "measure": [120.0, 610.0]}) == framing  # enregistré par la 1.6.0
 
 
 def test_thin_outlines_survive_in_trial():

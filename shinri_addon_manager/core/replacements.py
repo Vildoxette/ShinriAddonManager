@@ -16,18 +16,25 @@ import logging
 import zlib
 from dataclasses import dataclass, field
 from enum import Enum
+from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Iterable
 
 from ..constants import APP_NAME, APP_VERSION, REPLACEMENT_PREFIX as PREFIX
-from .characters import Character, Outfit
+from ..i18n import listed, tr
+from .accessories import (
+    SKIN, Accessory, Choice, Choices, Switch, accessories, arrange, complete, describe, dump, dump_choices, load_accessories,
+    load_choices, load_switches, switches,
+)
+from .bodyparts import ModelFiles, Part, rebuild
+from .characters import Character, Outfit, shown_names
 from .content import Content, file_exists, normalize
 from .errors import InstallError, SamError
 from .folder_swap import FolderSwap, Payload, payload_size
 from .game_files import Catalog
 from .materials import MaterialCollector, look_there_first
 from .mdl import InvalidModelError, Model, adapt_model, fit_physics, parse_model
-from .models import MESHES, Issue, ModelInfo, companions, compatibility
+from .models import GEOMETRY, MESHES, Issue, ModelInfo, companions, compatibility
 from .overlay import PATH_TOO_LONG, OverlayEngine, Titles, rivals_line
 from .placement import Framing
 from .priority import folders_in_mount_order, join_names
@@ -58,8 +65,8 @@ class Origin:
 
     def describe(self) -> str:
         if self.pack:
-            return f"« {self.label} » (pack « {self.pack} »)"
-        return f"« {self.label} » (Workshop)" if self.workshop_id else f"« {self.label} » (votre PC)"
+            return tr("« {0} » (pack « {1} »)", self.label, self.pack)
+        return tr("« {0} » (Workshop)", self.label) if self.workshop_id else tr("« {0} » (votre PC)", self.label)
 
     @classmethod
     def load(cls, data: object) -> "Origin":
@@ -104,6 +111,9 @@ class Replacement:
     notes: list[str] = field(default_factory=list)
     folder: str = ""  # nom du dossier dans addons
     pack: str = ""  # modèle : pack qui l'a mis en place
+    accessories: list[Accessory] | None = None  # modèle : ce qui se change. None : posé par une version qui figeait tout
+    switches: list[Switch] = field(default_factory=list)  # réglages que le jeu transmet pour ce personnage
+    choices: Choices = field(default_factory=dict)
 
     @property
     def managed(self) -> set[str]:
@@ -116,8 +126,8 @@ class Replacement:
 
     @property
     def label(self) -> str:
-        what = "modèle" if self.layer is Layer.MODEL else "sprites"
-        return f"Remplacement de {self.character} ({what})"
+        what = tr("modèle") if self.layer is Layer.MODEL else "sprites"
+        return tr("Remplacement de {0} ({1})", self.character, what)
 
     def missing(self, addons_dir: Path) -> int:
         """Nombre de fichiers disparus depuis la mise en place (supprimés à la main, antivirus…)."""
@@ -138,8 +148,11 @@ class Replacement:
 
     def to_bytes(self) -> bytes:
         data: dict = {
-            "info": f"Dossier créé par {APP_NAME}. Pour retrouver l'apparence d'origine, ouvrez "
-                    "« Mes modifications », ou supprimez ce dossier.",
+            "info": tr(
+                "Dossier créé par {0}. Pour retrouver l'apparence d'origine, ouvrez "
+                "« Mes modifications », ou supprimez ce dossier.",
+                APP_NAME,
+            ),
             "version": 1,
             "tool_version": APP_VERSION,
             "layer": self.layer.value,
@@ -152,6 +165,10 @@ class Replacement:
         if self.layer is Layer.MODEL:
             data |= {"model": self.model, "target": self.target, "arms": self.arms, "origin": vars(self.origin)}
             data |= {"pack": self.pack} if self.pack else {}
+            if self.accessories is not None:
+                data |= {
+                    "accessories": dump(self.accessories), "switches": dump(self.switches), "choices": dump_choices(self.choices),
+                }
         else:
             data["sprites"] = [
                 {
@@ -170,12 +187,15 @@ class Replacement:
         try:
             data = json.loads((folder / RECORD_FILE).read_text(encoding="utf-8"))
             text: Callable[[str], str] = lambda key: str(data.get(key) or "")
+            character, outfit = shown_names(text("character_id"), text("character"), text("outfit_id"), text("outfit"))
             found = cls(
-                Layer(data["layer"]), text("character_id"), text("character"), text("outfit_id"), text("outfit"),
+                Layer(data["layer"]), text("character_id"), character, text("outfit_id"), outfit,
                 text("applied_at"), text("model"), text("target"), bool(data.get("arms")), Origin.load(data.get("origin")),
                 files=[(str(rel), int(size)) for rel, size in data["files"]],
                 notes=[str(n) for n in data.get("notes") or []],
                 folder=folder.name, pack=text("pack"),
+                accessories=load_accessories(data["accessories"]) if "accessories" in data else None,
+                switches=load_switches(data.get("switches")), choices=load_choices(data.get("choices")) or {},
             )
             for item in data.get("sprites") or []:
                 slot = Slot.parse(str(item["slot"]))
@@ -190,6 +210,23 @@ class Replacement:
             return None
 
 
+def stuck_accessories(addons_dir: Path | None, replacement: Replacement) -> bool:
+    """Modèle posé par une version du logiciel qui figeait tous les accessoires : les retirer en jeu reste sans effet."""
+    if addons_dir is None or replacement.layer is not Layer.MODEL or replacement.accessories is not None or not replacement.target:
+        return False
+    path = addons_dir.joinpath(replacement.folder, *replacement.target.split("/"))
+    try:
+        stat = path.stat()
+        return _has_accessories(path, stat.st_size, stat.st_mtime_ns)
+    except (OSError, SamError):
+        return False
+
+
+@lru_cache(maxsize=64)
+def _has_accessories(path: Path, _size: int, _date: int) -> bool:
+    return any(a.index != SKIN for a in accessories(parse_model(path.read_bytes())))
+
+
 def active_replacements(addons_dir: Path | None) -> list[Replacement]:
     """Remplacements en place, d'après les dossiers réellement présents."""
     if addons_dir is None:
@@ -201,7 +238,7 @@ def active_replacements(addons_dir: Path | None) -> list[Replacement]:
 def folder_name(character: Character, outfit: Outfit, layer: Layer) -> str:
     number = character.id.removeprefix("character")
     extra = f"_{_outfit_slug(outfit)}" if not outfit.is_base else ""
-    return f"{PREFIX}{number}_{slugify(character.name, 30)}_{layer.value}{extra}"
+    return f"{PREFIX}{number}_{slugify(character.common_name, 30)}_{layer.value}{extra}"
 
 
 def _outfit_slug(outfit: Outfit) -> str:
@@ -225,29 +262,55 @@ class ModelPlan:
     issues: list[Issue] = field(default_factory=list)
     current: list[Replacement] = field(default_factory=list)  # remplacements qui vont disparaître
     others: list[str] = field(default_factory=list)  # autres addons qui modifient les mêmes fichiers
+    accessories: list[Accessory] = field(default_factory=list)  # ce qui peut se retirer ou changer sur ce modèle
+    switches: dict[str, list[Switch]] = field(default_factory=dict)  # tenue → réglages que le jeu transmet
+    choices: Choices = field(default_factory=dict)  # choix du joueur, ou automatiques
+
+    def wearing(self) -> list[str]:
+        """Ce que l'inventaire du jeu permettra de changer. Les tenues n'ont pas toutes les mêmes accessoires."""
+        return outfit_lines(self.character.name, self.accessories, self.choices, [(o.name, self.switches.get(o.id, [])) for o in self.outfits])
+
+    def record(self, outfit: Outfit, pack: str = "") -> Replacement:
+        """Description de ce remplacement pour une tenue."""
+        return Replacement(
+            Layer.MODEL, self.character.id, self.character.name, outfit.id, outfit.name, now_iso(),
+            self.model.name, outfit.model, self.arms is not None and bool(outfit.arms), self.origin,
+            notes=[i.text for i in self.issues if i.level == "warn"],
+            folder=folder_name(self.character, outfit, Layer.MODEL), pack=pack,
+            accessories=self.accessories, switches=self.switches.get(outfit.id, []), choices=self.choices,
+        )
 
     @property
     def headline(self) -> str:
-        return f"Remplacer le modèle de {self.character.name} par « {self.model.name} »"
+        return tr("Remplacer le modèle de {0} par « {1} »", self.character.name, self.model.name)
 
     def details(self) -> list[str]:
         """Ce qui change et ce qui ne change pas, en phrases."""
-        lines = [f"Provenance : {self.origin.describe()}."]
+        lines = [tr("Provenance : {0}.", self.origin.describe())]
         if len(self.character.outfits) > 1:
-            lines.append("Tenues concernées : " + ", ".join(o.name for o in self.outfits) + ".")
+            lines.append(tr("Tenues concernées : ") + ", ".join(o.name for o in self.outfits) + ".")
         if self.current:
             old = join_names(list(dict.fromkeys(r.model for r in self.current)), limit=3)
-            lines.append(f"Remplace votre réglage actuel : {old}.")
+            lines.append(tr("Remplace votre réglage actuel : {0}.", old))
         else:
-            lines.append("Actuellement : modèle d'origine du jeu.")
+            lines.append(tr("Actuellement : modèle d'origine du jeu."))
         if self.arms is None:
-            lines.append("Bras en vue subjective : ceux d'origine (l'addon n'en propose pas pour ce modèle).")
+            lines.append(tr("Bras en vue subjective : ceux d'origine (l'addon n'en propose pas pour ce modèle)."))
         elif not any(o.arms for o in self.outfits):
-            lines.append("Bras en vue subjective : ceux d'origine (introuvables dans les fichiers du jeu).")
+            lines.append(tr("Bras en vue subjective : ceux d'origine (introuvables dans les fichiers du jeu)."))
         else:
-            lines.append("Bras en vue subjective : ceux du nouveau modèle.")
-        lines.append(f"Les sprites de procès de {self.character.name} ne changent pas.")
-        return lines + rivals_line(self.others, "ce personnage")
+            lines.append(tr("Bras en vue subjective : ceux du nouveau modèle."))
+        lines += self.wearing()
+        lines.append(tr("Les sprites de procès de {0} ne changent pas.", self.character.name))
+        return lines + rivals_line(self.others, tr("ce personnage"))
+
+
+def outfit_lines(character: str, found: list[Accessory], choices: Choices, outfits: list[tuple[str, list[Switch]]]) -> list[str]:
+    """Phrases sur les accessoires, tenue par tenue quand elles diffèrent."""
+    texts = {name: describe(found, known, choices, character) for name, known in outfits}
+    if len({tuple(lines) for lines in texts.values()}) <= 1:
+        return next(iter(texts.values()), [])
+    return [tr("{0} : {1}{2}", name, line[0].lower(), line[1:]) for name, lines in texts.items() for line in lines[:1]]
 
 
 @dataclass
@@ -270,23 +333,23 @@ class SpritePlan:
         count = len(self.main)
         if count == 1:
             name = describe_slots([self.main[0].slot], self.folder)
-            return f"Remplacer « {name} » de {self.character.name} par « {self.main[0].origin.label} »"
-        return f"Remplacer {count} images de procès de {self.character.name}"
+            return tr("Remplacer « {0} » de {1} par « {2} »", name, self.character.name, self.main[0].origin.label)
+        return tr("Remplacer {0} images de procès de {1}", count, self.character.name)
 
     def details(self) -> list[str]:
         """Ce qui change, en phrases. Tout ce qui n'est pas cité reste tel quel."""
         origins = list(dict.fromkeys(c.origin.describe() for c in self.main))
-        names = ", ".join(origins[:3]) + (f" et {len(origins) - 3} autre(s) provenance(s)" if len(origins) > 3 else "")
+        names = ", ".join(origins[:3]) + (tr(" et {0} autre(s) provenance(s)", len(origins) - 3) if len(origins) > 3 else "")
         outfit = f" ({self.outfit.name})" if len(self.character.outfits) > 1 else ""
-        lines = [f"{describe_slots([c.slot for c in self.main], self.folder)}{outfit} : {names}."]
+        lines = [tr("{0}{1} : {2}.", describe_slots([c.slot for c in self.main], self.folder), outfit, names)]
         if self.replaced:
             title = self.folder.title if self.folder is not None else lambda slot: slot.label
             lines.append(
-                "À la place de vos réglages actuels : "
-                + " ; ".join(f"{title(c.slot)} ({c.origin.describe()})" for c in self.replaced[:4])
-                + (f" ; et {len(self.replaced) - 4} autre(s)" if len(self.replaced) > 4 else "") + "."
+                tr("À la place de vos réglages actuels : ")
+                + tr(" ; ").join(f"{title(c.slot)} ({c.origin.describe()})" for c in self.replaced[:4])
+                + (tr(" ; et {0} autre(s)", len(self.replaced) - 4) if len(self.replaced) > 4 else "") + "."
             )
-        return lines + rivals_line(self.others, "ces images")
+        return lines + rivals_line(self.others, tr("ces images"))
 
 
 def describe_slots(slots: Iterable[Slot], folder: SpriteFolder | None = None) -> str:
@@ -301,12 +364,12 @@ def describe_slots(slots: Iterable[Slot], folder: SpriteFolder | None = None) ->
         elif slot.kind not in done:
             done.add(slot.kind)
             numbers = [str(s.index) for s in same]
-            parts.append(f"{_COUNTED[slot.kind]} {', '.join(numbers[:-1])} et {numbers[-1]}")
+            parts.append(f"{_COUNTED[slot.kind]} {listed(numbers)}")
     return ", ".join(parts)
 
 
 _COUNTED = {
-    "ct_sprite": "Expressions", "ct_argue": "Visuels d'interruption", "ct_spriteico": "Icônes des expressions",
+    "ct_sprite": tr("Expressions"), "ct_argue": tr("Visuels d'interruption"), "ct_spriteico": tr("Icônes des expressions"),
 }
 
 
@@ -349,17 +412,21 @@ class ReplacementEngine(OverlayEngine):
             return None
 
     def plan_model(
-        self, addon: OpenedAddon, info: ModelInfo, character: Character, outfits: Iterable[Outfit]
+        self, addon: OpenedAddon, info: ModelInfo, character: Character, outfits: Iterable[Outfit], choices: Choices | None = None,
     ) -> ModelPlan:
-        """Prépare le remplacement sans rien écrire."""
+        """Prépare le remplacement sans rien écrire. ``choices`` : accessoires, tels que le joueur les a réglés."""
         outfits = list(outfits)
         if not info.usable or info.model is None:
-            raise InstallError(info.problem or "Ce modèle ne peut pas servir de personnage.")
+            raise InstallError(info.problem or tr("Ce modèle ne peut pas servir de personnage."))
         if not outfits:
-            raise InstallError("Choisissez au moins une tenue à remplacer.")
+            raise InstallError(tr("Choisissez au moins une tenue à remplacer."))
         arms = addon.models.get(info.arms) if info.arms else None
         origin = Origin(addon.title, addon.workshop_id, info.path)
         plan = ModelPlan(character, outfits, info, arms, origin)
+        plan.accessories = accessories(info.model)
+        plan.switches = {o.id: switches(self._original(o.model)) for o in outfits}
+        plan.choices = complete(plan.accessories, max(plan.switches.values(), key=len), choices)
+        dresser = _Dresser(addon.content, info, plan.choices)
         contents = [addon.content, *addon.extra]
         available = lambda path: path in self.catalog.game or any(path in c for c in contents)  # noqa: E731
         plan.issues += compatibility(info, self._original(character.base.model), available)
@@ -369,7 +436,10 @@ class ReplacementEngine(OverlayEngine):
         for outfit in outfits:
             folder = folder_name(character, outfit, Layer.MODEL)
             collector = MaterialCollector(contents, available, f"sam/{zlib.crc32(folder.encode()):08x}")
-            files = self._model_files(contents, info, outfit.model, collector)
+            files = self._model_files(
+                contents, info, outfit.model, collector, skin=plan.choices.get(SKIN, Choice()).start,
+                dressed=dresser.wear(plan.switches[outfit.id]) if plan.accessories else None,
+            )
             if arms is not None and outfit.arms:
                 files |= self._model_files(contents, arms, outfit.arms, collector, skin=arms.skin)
             plan.files[outfit.id] = files | collector.result.files
@@ -379,10 +449,17 @@ class ReplacementEngine(OverlayEngine):
         if any(o.model not in self.catalog.game for o in outfits):
             plan.issues.append(Issue(
                 "warn",
-                "Le modèle d'origine est introuvable dans les fichiers du jeu : lancez Shinri Trial une fois pour qu'il se "
-                "mette à jour. En attendant, ce remplacement peut rester sans effet.",
+                tr(
+                    "Le modèle d'origine est introuvable dans les fichiers du jeu : lancez Shinri Trial une fois pour qu'il se "
+                    "mette à jour. En attendant, ce remplacement peut rester sans effet."
+                ),
             ))
         plan.issues += _missing_issues(*missing, addon)
+        if dresser.failed:
+            plan.issues.append(Issue(
+                "warn", tr("Les accessoires de ce modèle n'ont pas pu être préparés : ils garderont tous leur apparence par défaut."),
+            ))
+            plan.accessories = []
         if too_long:
             plan.issues.append(PATH_TOO_LONG)
         plan.current = self._find(Layer.MODEL, character.id, [o.id for o in outfits])
@@ -391,25 +468,30 @@ class ReplacementEngine(OverlayEngine):
         return plan
 
     def _model_files(
-        self, contents: list[Content], info: ModelInfo, target: str, collector: MaterialCollector, *, skin: int = 0
+        self, contents: list[Content], info: ModelInfo, target: str, collector: MaterialCollector, *, skin: int = 0,
+        dressed: ModelFiles | None = None,
     ) -> dict[str, Payload]:
-        """Fichiers d'un modèle, renommés pour prendre la place de ``target``."""
+        """Fichiers d'un modèle, renommés pour prendre la place de ``target``. ``dressed`` : ses fichiers, une fois ses
+        accessoires accordés à ceux du personnage d'origine."""
         assert info.model is not None
         content = contents[0]
         collector.add_model(info.model)
-        adapted = adapt_model(info.model, target, self._original(target), skin=skin)
+        model = parse_model(dressed.mdl) if dressed is not None else info.model
+        adapted = adapt_model(model, target, self._original(target), skin=skin, arranged=dressed is not None)
         stem = target.removesuffix(".mdl")
         files = self._animations(contents, info.model)
         files[target] = look_there_first(adapted, collector.result.material_dir)
-        found = companions(content, info.path)
-        for suffix, path in found.items():
-            files[stem + suffix] = (content, path)
+        found: dict[str, Payload] = {suffix: (content, path) for suffix, path in companions(content, info.path).items()}
+        if dressed is not None:
+            found |= {GEOMETRY: dressed.vvd, **dressed.vtx}
+        for suffix, payload in found.items():
+            files[stem + suffix] = payload
         # Le jeu choisit une variante du maillage selon la carte graphique : aucune ne doit rester celle du personnage
         # d'origine, car mélangée au nouveau modèle elle le rendrait invisible.
         mesh = next((found[suffix] for suffix in MESHES if suffix in found), None)
         for suffix in MESHES:
             if mesh is not None and suffix not in found and (suffix == MESHES[0] or stem + suffix in self.catalog.game):
-                files[stem + suffix] = (content, mesh)
+                files[stem + suffix] = mesh
         if self.catalog.game.source(f"{stem}.phy") is not None:
             fitted = fit_physics(self.catalog.game.read(f"{stem}.phy"), info.model)
             if fitted is not None:
@@ -433,33 +515,27 @@ class ReplacementEngine(OverlayEngine):
                 log.warning("Animations illisibles : %s (%s)", path, exc.message)
         return files
 
-    def apply_model(self, plan: ModelPlan) -> list[Replacement]:
-        """Met le modèle en place pour toutes les tenues choisies, ou ne change rien."""
+    def apply_model(self, plan: ModelPlan, pack: str = "") -> list[Replacement]:
+        """Met le modèle en place pour toutes les tenues choisies, ou ne change rien. ``pack`` : pack qui l'apporte."""
         self._say("step", f"{plan.headline}...")
         swap = FolderSwap(self.addons_dir, self.cancel)
         try:
-            done = self.stage_model(swap, plan)
-            self.reporter.progress(0.95, "Mise en place...")
+            done = self.stage_model(swap, plan, pack)
+            self.reporter.progress(0.95, tr("Mise en place..."))
             self._report_kept(swap.commit())
         except BaseException:
             swap.abort()
             raise
-        self.reporter.progress(1.0, "Terminé")
-        self._say("success", f"{plan.character.name} utilise maintenant « {plan.model.name} ».")
+        self.reporter.progress(1.0, tr("Terminé"))
+        self._say("success", tr("{0} utilise maintenant « {1} ».", plan.character.name, plan.model.name))
         return done
 
     def stage_model(self, swap: FolderSwap, plan: ModelPlan, pack: str = "") -> list[Replacement]:
         """Prépare les dossiers de ce modèle, sans rien changer dans le jeu. ``pack`` : pack qui l'apporte."""
         done: list[Replacement] = []
         for index, outfit in enumerate(plan.outfits):
-            self.reporter.progress(index / len(plan.outfits), f"{plan.character.name} : {outfit.name}")
-            files = plan.files[outfit.id]
-            record = Replacement(
-                Layer.MODEL, plan.character.id, plan.character.name, outfit.id, outfit.name, now_iso(),
-                plan.model.name, outfit.model, plan.arms is not None and bool(outfit.arms), plan.origin,
-                notes=[i.text for i in plan.issues if i.level == "warn"],
-                folder=folder_name(plan.character, outfit, Layer.MODEL), pack=pack,
-            )
+            self.reporter.progress(index / len(plan.outfits), tr("{0} : {1}", plan.character.name, outfit.name))
+            files, record = plan.files[outfit.id], plan.record(outfit, pack)
             self.stage(swap, record, files, self._find(Layer.MODEL, plan.character.id, [outfit.id]))
             done.append(record)
         self._check_staged(plan)
@@ -475,7 +551,7 @@ class ReplacementEngine(OverlayEngine):
             try:
                 model = parse_model(data)
             except InvalidModelError as exc:
-                raise InstallError("Le modèle préparé est illisible : rien n'a été changé.", detail=exc.message) from exc
+                raise InstallError(tr("Le modèle préparé est illisible : rien n'a été changé."), detail=exc.message) from exc
             first = model.material_dirs[0].replace("\\", "/")
             if not any(name.startswith(f"materials/{first}") for name in files) and model.textures:
                 log.info("Aucun matériau propre à %s : le jeu fournit tout.", outfit.model)
@@ -498,7 +574,7 @@ class ReplacementEngine(OverlayEngine):
         issues: Iterable[Issue] = (),
     ) -> SpritePlan:
         if not changes:
-            raise InstallError("Choisissez au moins une image à remplacer.")
+            raise InstallError(tr("Choisissez au moins une image à remplacer."))
         sprites = self.sprites_of(outfit)
         existing = self.current_sprites(character.id, outfit.id)
         chosen = {c.slot for c in changes}
@@ -518,7 +594,7 @@ class ReplacementEngine(OverlayEngine):
         record = self._write_sprites(plan.character.id, plan.character.name, plan.outfit, kept + plan.changes, plan.files, existing)
         assert record is not None
         names = describe_slots((c.slot for c in plan.main), plan.folder)
-        self._say("success", f"{plan.character.name}, sprites remplacés : {names}.")
+        self._say("success", tr("{0}, sprites remplacés : {1}.", plan.character.name, names))
         return record
 
     def _write_sprites(
@@ -567,29 +643,29 @@ class ReplacementEngine(OverlayEngine):
         """Retrouve le modèle d'origine (de toutes les tenues par défaut)."""
         found = self._find(Layer.MODEL, character_id, outfit_ids)
         if not found:
-            raise InstallError("Ce personnage utilise déjà son modèle d'origine.")
-        return self._remove(found, f"Le modèle d'origine de {found[0].character} est de retour.")
+            raise InstallError(tr("Ce personnage utilise déjà son modèle d'origine."))
+        return self._remove(found, tr("Le modèle d'origine de {0} est de retour.", found[0].character))
 
     def restore_sprites(self, character_id: str, outfit_id: str, slots: Iterable[Slot] | None = None) -> RestoreResult:
         """Retrouve les images d'origine : toutes, ou seulement celles-ci."""
         existing = self.current_sprites(character_id, outfit_id)
         if existing is None:
-            raise InstallError("Ce personnage utilise déjà ses sprites d'origine.")
+            raise InstallError(tr("Ce personnage utilise déjà ses sprites d'origine."))
         if slots is None:
-            return self._remove([existing], f"Les sprites d'origine de {existing.character} sont de retour.")
+            return self._remove([existing], tr("Les sprites d'origine de {0} sont de retour.", existing.character))
         chosen = set(slots)
         scrum = [c for c in existing.sprites if c.slot.kind == "scrum_sprite"]
         if chosen & {c.slot for c in scrum} and not any(self.catalog.game.source(c.path) for c in scrum):
             chosen |= {c.slot for c in scrum}  # sans images d'origine, le jeu veut les quatre ou aucune
         kept = without(existing.sprites, chosen)
         if len(kept) == len(existing.sprites):
-            raise InstallError("Cette image est déjà celle d'origine.")
+            raise InstallError(tr("Cette image est déjà celle d'origine."))
         outfit = Outfit(existing.outfit_id, existing.outfit, "")
         self._write_sprites(character_id, existing.character, outfit, kept, {}, existing)
         character = self.catalog.character(character_id)
         known = character.outfit(outfit_id) if character is not None else None
         names = describe_slots(chosen, self.sprites_of(known) if known is not None else None)
-        message = f"{existing.character}, retour à l'original : {names}."
+        message = tr("{0}, retour à l'original : {1}.", existing.character, names)
         self._say("success", message)
         return RestoreResult(message)
 
@@ -597,11 +673,11 @@ class ReplacementEngine(OverlayEngine):
         """Retrouve toute l'apparence d'origine du personnage : modèle et sprites, pour toutes ses tenues."""
         found = [r for r in self.active() if r.character_id == character_id]
         if not found:
-            raise InstallError("Ce personnage a déjà son apparence d'origine.")
-        return self._remove(found, f"{found[0].character} a retrouvé son apparence d'origine.")
+            raise InstallError(tr("Ce personnage a déjà son apparence d'origine."))
+        return self._remove(found, tr("{0} a retrouvé son apparence d'origine.", found[0].character))
 
     def _remove(self, replacements: list[Replacement], message: str) -> RestoreResult:
-        self._say("step", f"Restauration de {replacements[0].character}...")
+        self._say("step", tr("Restauration de {0}...", replacements[0].character))
         swap = FolderSwap(self.addons_dir, self.cancel)
         for replacement in replacements:
             swap.replace(replacement.folder, replacement.managed)
@@ -626,6 +702,41 @@ class ReplacementEngine(OverlayEngine):
         swap.add(record.folder, {**files, RECORD_FILE: record.to_bytes()})
 
 
+class _Dresser:
+    """Accorde les accessoires d'un modèle à ceux du personnage d'origine. Un même résultat sert à toutes les tenues qui
+    ont les mêmes réglages."""
+
+    def __init__(self, content: Content, info: ModelInfo, choices: Choices) -> None:
+        self._content, self._info, self._choices = content, info, choices
+        self._files: ModelFiles | None = None
+        self._done: dict[tuple[Part, ...], ModelFiles] = {}
+        self.failed = False
+
+    def wear(self, known: list[Switch]) -> ModelFiles | None:
+        """None si les fichiers de ce modèle ne se laissent pas réorganiser."""
+        assert self._info.model is not None
+        if self.failed or all(a.index == SKIN for a in accessories(self._info.model)):
+            return None
+        parts = tuple(arrange(self._info.model, known, self._choices))
+        if parts not in self._done:
+            try:
+                self._done[parts] = rebuild(self._read(), parts)
+            except InvalidModelError as exc:
+                log.warning("Accessoires de %s non accordés : %s", self._info.path, exc.message)
+                self.failed = True
+                return None
+        return self._done[parts]
+
+    def _read(self) -> ModelFiles:
+        if self._files is None:
+            found = companions(self._content, self._info.path)
+            read = self._content.read
+            self._files = ModelFiles(
+                read(self._info.path), read(found[GEOMETRY]), {suffix: read(found[suffix]) for suffix in MESHES if suffix in found}
+            )
+        return self._files
+
+
 def without(changes: list[SpriteChange], slots: set[Slot]) -> list[SpriteChange]:
     """Ces images, sauf celles-ci et les petites icônes créées avec elles."""
     keys = {slot.key for slot in slots}
@@ -638,12 +749,15 @@ def _missing_issues(materials: list[str], textures: list[str], addon: OpenedAddo
     count = len(materials) + len(textures)
     example = (materials + textures)[0].rsplit("/", 1)[-1]
     text = (
-        f"{count} texture(s) introuvable(s), par ex. « {example} » : certaines parties du modèle peuvent s'afficher en "
-        "damier rose et noir."
+        tr(
+            "{0} texture(s) introuvable(s), par ex. « {1} » : certaines parties du modèle peuvent s'afficher en "
+            "damier rose et noir.",
+            count, example,
+        )
     )
     if addon.lacking:
-        text += f" Cet addon a besoin de {join_names(addon.lacking)}, que Steam n'a pas encore téléchargé."
+        text += tr(" Cet addon a besoin de {0}, que Steam n'a pas encore téléchargé.", join_names(addon.lacking))
     else:
-        text += " Elles viennent peut-être d'un autre addon ou d'un autre jeu (Counter-Strike: Source, par exemple)."
+        text += tr(" Elles viennent peut-être d'un autre addon ou d'un autre jeu (Counter-Strike: Source, par exemple).")
     return [Issue("warn", text)]
 

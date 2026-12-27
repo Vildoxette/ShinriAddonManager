@@ -7,6 +7,7 @@ from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPlainTextEdit, QVBoxLayout, QWidget
 
 from ..constants import APP_NAME, APP_VERSION, AUTHOR
+from ..i18n import tr
 from ..resources import resource_path
 from .theme import COLORS
 from .widgets import hint_label, make_button, text_label
@@ -14,7 +15,7 @@ from .widgets import hint_label, make_button, text_label
 
 def show_licences(parent: QWidget | None) -> None:
     dialog = QDialog(parent)
-    dialog.setWindowTitle("Logiciels libres utilisés")
+    dialog.setWindowTitle(tr("Logiciels libres utilisés"))
     dialog.resize(760, 560)
     text = QPlainTextEdit(resource_path("assets/licences.txt").read_text(encoding="utf-8"))
     text.setObjectName("detectionView")
@@ -27,7 +28,7 @@ def show_licences(parent: QWidget | None) -> None:
 class AboutDialog(QDialog):
     def __init__(self, repository: str = "", parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("À propos")
+        self.setWindowTitle(tr("À propos"))
         self.setFixedWidth(470)
         root = QVBoxLayout(self)
         root.setContentsMargins(28, 26, 28, 22)
@@ -43,8 +44,8 @@ class AboutDialog(QDialog):
         names = QVBoxLayout()
         names.setSpacing(3)
         names.addWidget(text_label(APP_NAME, "page", wrap=False))
-        names.addWidget(hint_label(f"Version {APP_VERSION}", wrap=False))
-        self.credit = text_label(f"Fait par {AUTHOR}", "headline", wrap=False)
+        names.addWidget(hint_label(tr("Version {0}", APP_VERSION), wrap=False))
+        self.credit = text_label(tr("Fait par {0}", AUTHOR), "headline", wrap=False)
         self.credit.setStyleSheet(f"color: {COLORS['link']};")
         names.addWidget(self.credit)
         head.addWidget(mark, 0, Qt.AlignmentFlag.AlignTop)
@@ -52,14 +53,16 @@ class AboutDialog(QDialog):
         root.addLayout(head)
         root.addSpacing(6)
         root.addWidget(text_label(
-            "Logiciel libre (licence MIT), développé avec Claude, une IA. Outil communautaire non officiel, sans lien avec Valve, "
-            "Facepunch ou Spike Chunsoft.", "dim",
+            tr(
+                "Logiciel libre (licence MIT), développé avec Claude, une IA. Outil communautaire non officiel, sans lien avec Valve, "
+                "Facepunch ou Spike Chunsoft."
+            ), "dim",
         ))
         row = QHBoxLayout()
         row.setSpacing(10)
-        self.source = make_button("Code source")
-        self.licences = make_button("Licences", "flat")
-        close = make_button("Fermer", "primary")
+        self.source = make_button(tr("Code source"))
+        self.licences = make_button(tr("Licences"), "flat")
+        close = make_button(tr("Fermer"), "primary")
         self.source.setVisible(bool(repository))
         self.source.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(f"https://github.com/{repository}")))
         self.licences.clicked.connect(lambda: show_licences(self))

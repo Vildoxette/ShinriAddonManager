@@ -13,6 +13,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
+from ..i18n import tr
 from ..resources import resource_path
 
 COLORS = {
@@ -46,18 +47,18 @@ UI_FAMILIES = '"Segoe UI Variable Text", "Segoe UI", "Noto Sans", "DejaVu Sans",
 
 # état d'un addon → (libellé, couleur, symbole)
 STATE_STYLES: dict[str, tuple[str, str, str]] = {
-    "pending": ("En attente", COLORS["dim"], "○"),
-    "working": ("En cours…", COLORS["amber"], "●"),
-    "available": ("Disponible", COLORS["info"], "●"),
-    "installed": ("Installé", COLORS["ok"], "✓"),
-    "updated": ("Réinstallé", COLORS["ok"], "✓"),
-    "already_installed": ("Déjà installé", COLORS["ok"], "✓"),
-    "skipped": ("Ignoré (déjà installé)", COLORS["dim"], "–"),
-    "not_needed": ("Non installé", COLORS["dim"], "–"),
-    "base_game": ("Fourni avec le jeu", COLORS["dim"], "–"),
-    "not_found": ("Pas téléchargé par Steam", COLORS["warn"], "!"),
-    "error": ("Erreur", COLORS["err"], "✕"),
-    "cancelled": ("Annulé", COLORS["dim"], "–"),
+    "pending": (tr("En attente"), COLORS["dim"], "○"),
+    "working": (tr("En cours…"), COLORS["amber"], "●"),
+    "available": (tr("Disponible"), COLORS["info"], "●"),
+    "installed": (tr("Installé"), COLORS["ok"], "✓"),
+    "updated": (tr("Réinstallé"), COLORS["ok"], "✓"),
+    "already_installed": (tr("Déjà installé"), COLORS["ok"], "✓"),
+    "skipped": (tr("Ignoré (déjà installé)"), COLORS["dim"], "–"),
+    "not_needed": (tr("Non installé"), COLORS["dim"], "–"),
+    "base_game": (tr("Fourni avec le jeu"), COLORS["dim"], "–"),
+    "not_found": (tr("Pas téléchargé par Steam"), COLORS["warn"], "!"),
+    "error": (tr("Erreur"), COLORS["err"], "✕"),
+    "cancelled": (tr("Annulé"), COLORS["dim"], "–"),
 }
 
 LOG_STYLES: dict[str, tuple[str, str]] = {

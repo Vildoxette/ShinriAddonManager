@@ -14,7 +14,8 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from ..constants import APP_NAME, APP_VERSION
 from ..core.config import SettingsStore, app_data_dir
 from ..core.store import InstallStore
-from ..core.updates import AFTER_UPDATE, UPDATE_FAILED
+from ..core.updates import AFTER_UPDATE, RESTARTED, UPDATE_FAILED
+from ..i18n import language, tr
 from ..resources import resource_path
 from .context import AppContext
 from .main_window import MainWindow
@@ -44,8 +45,11 @@ def install_excepthook() -> None:
             QMessageBox.critical(
                 None,
                 APP_NAME,
-                f"Une erreur inattendue est survenue :\n{exc}\n\nLes détails ont été enregistrés dans le journal "
-                "(Paramètres → « Ouvrir le journal »).",
+                tr(
+                    "Une erreur inattendue est survenue :\n{0}\n\nLes détails ont été enregistrés dans le journal "
+                    "(Paramètres → « Ouvrir le journal »).",
+                    exc,
+                ),
             )
         except Exception:  # noqa: BLE001
             pass
@@ -53,13 +57,22 @@ def install_excepthook() -> None:
     sys.excepthook = hook
 
 
-def install_french(app: QApplication) -> bool:
+_LOCALES = {
+    "fr": (QLocale.Language.French, QLocale.Country.France),
+    "en": (QLocale.Language.English, QLocale.Country.UnitedStates),
+    "ru": (QLocale.Language.Russian, QLocale.Country.Russia),
+}
+
+
+def speak(app: QApplication, code: str) -> bool:
     """Traduit les textes fournis par Qt lui-même (menus Copier/Coller, boutons Oui/Non, « Afficher les détails »…)."""
-    QLocale.setDefault(QLocale(QLocale.Language.French, QLocale.Country.France))
+    QLocale.setDefault(QLocale(*_LOCALES[code]))
+    if code == "en":
+        return True  # la langue de Qt
     translator = QTranslator(app)
-    if translator.load("qtbase_fr", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
+    if translator.load(f"qtbase_{code}", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
         return app.installTranslator(translator)
-    logging.getLogger("sam").warning("Traduction française de Qt introuvable : certains menus resteront en anglais.")
+    logging.getLogger("sam").warning("Traduction de Qt introuvable (%s) : certains menus resteront en anglais.", code)
     return False
 
 
@@ -82,19 +95,19 @@ def main(argv: list[str] | None = None) -> int:
     icon_file = resource_path("assets/icon.png")
     if icon_file.exists():
         app.setWindowIcon(QIcon(str(icon_file)))
-    install_french(app)
+    speak(app, language())
     apply_theme(app)
     install_excepthook()
 
     # Une seule instance à la fois : deux fenêtres écriraient en même temps dans l'historique.
-    # Juste après une mise à jour, on laisse à la version précédente le temps de se fermer.
+    # Juste après une mise à jour ou un changement de langue, on laisse au précédent le temps de se fermer.
     updated_from = argv[argv.index(AFTER_UPDATE) + 1] if AFTER_UPDATE in argv[:-1] else ""
     data_dir.mkdir(parents=True, exist_ok=True)
     lock = QLockFile(str(data_dir / "app.lock"))
     pack = asked_pack(argv)
-    if not lock.tryLock(20000 if updated_from or UPDATE_FAILED in argv else 200):
+    if not lock.tryLock(20000 if updated_from or UPDATE_FAILED in argv or RESTARTED in argv else 200):
         if not hand_over(data_dir, pack):
-            QMessageBox.information(None, APP_NAME, f"{APP_NAME} est déjà ouvert dans une autre fenêtre.")
+            QMessageBox.information(None, APP_NAME, tr("{0} est déjà ouvert dans une autre fenêtre.", APP_NAME))
         return 0
 
     window = MainWindow(build_context())

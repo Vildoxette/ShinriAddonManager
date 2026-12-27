@@ -23,9 +23,11 @@ a = Analysis(
     binaries=[],
     datas=[
         *((f"assets/{name}", "assets") for name in (
-            "icon.png", "coche.png", "fleche.png", "fleche_haut.png", "personnages.json", "licences.txt", "silhouette.onnx", "titres.ttf",
+            "icon.png", "coche.png", "fleche.png", "fleche_haut.png", "personnages.json", "personnages_langues.json", "licences.txt",
+            "silhouette.onnx", "titres.ttf", "visages.npz",
         )),
         ("assets/icones/*.png", "assets/icones"),
+        ("assets/langues/*.json", "assets/langues"),
     ],
     hiddenimports=[*collect_submodules("shinri_addon_manager"), "srctools._cy_vtf_readwrite", "_cffi_backend"],
     hookspath=[],
@@ -60,7 +62,7 @@ def is_useful(entry):
     name = entry[0].replace("\\", "/").lower()
     base = name.rsplit("/", 1)[-1]
     if "/translations/" in name:
-        return base == "qtbase_fr.qm"
+        return base in ("qtbase_fr.qm", "qtbase_ru.qm")  # l'anglais est la langue de Qt
     if base.removeprefix("lib").startswith(UNUSED_DLLS):
         return False
     if base in ("onnxruntime.dll", "onnxruntime_providers_shared.dll"):

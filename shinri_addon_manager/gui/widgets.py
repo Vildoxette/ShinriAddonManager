@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..i18n import tr
 from .theme import COLORS, repolish
 
 
@@ -290,11 +291,11 @@ class StageTracker(QLabel):
     """Étapes de l'installation : Recherche › (Décompression) › Extraction › Vérification › Installation › Terminé."""
 
     DEFAULT = [
-        ("search", "Recherche"),
-        ("extract", "Extraction"),
-        ("verify", "Vérification"),
-        ("install", "Installation"),
-        ("done", "Terminé"),
+        ("search", tr("Recherche")),
+        ("extract", tr("Extraction")),
+        ("verify", tr("Vérification")),
+        ("install", tr("Installation")),
+        ("done", tr("Terminé")),
     ]
     ALIASES = {"analyze": "extract", "record": "install"}
 
@@ -314,7 +315,7 @@ class StageTracker(QLabel):
         if name == "search":  # nouvel addon (installation groupée) : on repart de la liste standard
             self._stages = list(self.DEFAULT)
         if name == "decompress" and all(key != "decompress" for key, _ in self._stages):
-            self._stages.insert(1, ("decompress", "Décompression"))
+            self._stages.insert(1, ("decompress", tr("Décompression")))
         keys = [key for key, _ in self._stages]
         if name in keys:
             self._index = keys.index(name)

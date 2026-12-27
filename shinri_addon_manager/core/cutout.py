@@ -21,6 +21,7 @@ import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
 
+from ..i18n import tr
 from .images import from_rgba, has_transparency, to_rgba
 from .masks import components, dilate, erode, is_thin, opened, outside, spread
 from .matting import matte
@@ -54,22 +55,24 @@ class Backdrop:
     def label(self) -> str:
         """« fond blanc uni », « fond en dégradé »…"""
         if self.kind == "plain":
-            return f"fond {_colour_name(self.colours[0])} uni"
+            return _plain_name(self.colours[0])
         return {
-            "gradient": "fond en dégradé", "checker": "faux damier de transparence", "detailed": "décor détaillé",
-        }.get(self.kind, "fond déjà transparent")
+            "gradient": tr("fond en dégradé"), "checker": tr("faux damier de transparence"), "detailed": tr("décor détaillé"),
+        }.get(self.kind, tr("fond déjà transparent"))
 
 
-def _colour_name(colour: Iterable[float]) -> str:
+def _plain_name(colour: Iterable[float]) -> str:
     red, green, blue = colour
     high, low = max(red, green, blue), min(red, green, blue)
     if high - low < 26:
-        return "blanc" if low > 238 else "noir" if high < 26 else "gris clair" if low > 170 else "gris"
+        if low > 238:
+            return tr("fond blanc uni")
+        return tr("fond noir uni") if high < 26 else tr("fond gris clair uni") if low > 170 else tr("fond gris uni")
     if red < high:
-        return "vert" if green == high else "bleu"
+        return tr("fond vert uni") if green == high else tr("fond bleu uni")
     if green > 0.75 * red and blue < 0.75 * green:
-        return "jaune"
-    return "orange" if green > blue + 40 else "rose" if low > 120 else "rouge"
+        return tr("fond jaune uni")
+    return tr("fond orange uni") if green > blue + 40 else tr("fond rose uni") if low > 120 else tr("fond rouge uni")
 
 
 def _border(height: int, width: int, depth: int) -> tuple[np.ndarray, np.ndarray]:

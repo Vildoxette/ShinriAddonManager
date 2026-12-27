@@ -450,9 +450,9 @@ def test_qt_texts_are_french(qapp):
     from PySide6.QtCore import QCoreApplication
     from PySide6.QtWidgets import QPlainTextEdit
 
-    from shinri_addon_manager.gui.app import install_french
+    from shinri_addon_manager.gui.app import speak
 
-    assert install_french(qapp)
+    assert speak(qapp, "fr")
     assert QCoreApplication.translate("QPlatformTheme", "Cancel") == "Annuler"
     assert QCoreApplication.translate("QPlatformTheme", "&Yes").replace("&", "") == "Oui"
     edit = QPlainTextEdit("texte")

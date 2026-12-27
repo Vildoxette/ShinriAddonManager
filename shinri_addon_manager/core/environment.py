@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..i18n import tr
 from .config import Settings
 
 
@@ -57,54 +58,54 @@ def check_environment(settings: Settings) -> EnvStatus:
     workshop = Path(settings.workshop_dir) if settings.workshop_dir else None
     if workshop is None:
         status.items.append(
-            EnvItem("workshop", "Workshop", False, True, "", "Dossier Workshop non défini (steamapps\\workshop\\content\\4000).")
+            EnvItem("workshop", tr("Workshop"), False, True, "", tr("Dossier Workshop non défini (steamapps\\workshop\\content\\4000)."))
         )
     elif not workshop.is_dir():
         status.items.append(
             EnvItem(
-                "workshop", "Workshop", False, True, str(workshop),
-                "Dossier introuvable. Steam ne le crée qu'après un premier abonnement à un addon Garry's Mod.",
+                "workshop", tr("Workshop"), False, True, str(workshop),
+                tr("Dossier introuvable. Steam ne le crée qu'après un premier abonnement à un addon Garry's Mod."),
             )
         )
     else:
-        status.items.append(EnvItem("workshop", "Workshop", True, True, str(workshop), "Dossier Workshop trouvé."))
+        status.items.append(EnvItem("workshop", tr("Workshop"), True, True, str(workshop), tr("Dossier Workshop trouvé.")))
 
     # gmad.exe
     gmad = Path(settings.gmad_path) if settings.gmad_path else None
     if gmad is None:
         status.items.append(
-            EnvItem("gmad", "gmad.exe", False, True, "", "gmad.exe non défini (GarrysMod\\bin\\gmad.exe, fourni avec Garry's Mod).")
+            EnvItem("gmad", "gmad.exe", False, True, "", tr("gmad.exe non défini (GarrysMod\\bin\\gmad.exe, fourni avec Garry's Mod)."))
         )
     elif not gmad.is_file():
-        status.items.append(EnvItem("gmad", "gmad.exe", False, True, str(gmad), "Fichier introuvable."))
+        status.items.append(EnvItem("gmad", "gmad.exe", False, True, str(gmad), tr("Fichier introuvable.")))
     elif not gmad.name.lower().startswith("gmad"):
-        status.items.append(EnvItem("gmad", "gmad.exe", False, True, str(gmad), "Ce fichier ne ressemble pas à gmad.exe."))
+        status.items.append(EnvItem("gmad", "gmad.exe", False, True, str(gmad), tr("Ce fichier ne ressemble pas à gmad.exe.")))
     else:
-        status.items.append(EnvItem("gmad", "gmad.exe", True, True, str(gmad), "gmad.exe trouvé."))
+        status.items.append(EnvItem("gmad", "gmad.exe", True, True, str(gmad), tr("gmad.exe trouvé.")))
 
     # Dossier addons de Shinri Trial
     addons = normalize_addons_dir(settings.shinri_addons_dir)
     if addons is None:
         status.items.append(
-            EnvItem("shinri", "Shinri Trial", False, True, "", "Dossier addons non défini (Shinri Trial Host\\garrysmod\\addons).")
+            EnvItem("shinri", tr("Shinri Trial"), False, True, "", tr("Dossier addons non défini (Shinri Trial Host\\garrysmod\\addons)."))
         )
     elif addons.is_dir():
-        status.items.append(EnvItem("shinri", "Shinri Trial", True, True, str(addons), "Dossier addons trouvé."))
+        status.items.append(EnvItem("shinri", tr("Shinri Trial"), True, True, str(addons), tr("Dossier addons trouvé.")))
     elif addons.parent.is_dir() and addons.name.lower() == "addons":
         status.items.append(
-            EnvItem("shinri", "Shinri Trial", True, True, str(addons), "Le dossier addons sera créé lors de la première installation.")
+            EnvItem("shinri", tr("Shinri Trial"), True, True, str(addons), tr("Le dossier addons sera créé lors de la première installation."))
         )
     else:
-        status.items.append(EnvItem("shinri", "Shinri Trial", False, True, str(addons), "Dossier introuvable."))
+        status.items.append(EnvItem("shinri", tr("Shinri Trial"), False, True, str(addons), tr("Dossier introuvable.")))
 
     # 7-Zip (facultatif)
     seven = Path(settings.sevenzip_path) if settings.sevenzip_path else None
     if seven is None:
         status.items.append(
-            EnvItem("sevenzip", "7-Zip", False, False, "", "Facultatif : sert uniquement de solution de secours pour les fichiers Legacy.")
+            EnvItem("sevenzip", "7-Zip", False, False, "", tr("Facultatif : sert uniquement de solution de secours pour les fichiers Legacy."))
         )
     elif seven.is_file():
-        status.items.append(EnvItem("sevenzip", "7-Zip", True, False, str(seven), "7-Zip trouvé."))
+        status.items.append(EnvItem("sevenzip", "7-Zip", True, False, str(seven), tr("7-Zip trouvé.")))
     else:
-        status.items.append(EnvItem("sevenzip", "7-Zip", False, False, str(seven), "Fichier introuvable (facultatif)."))
+        status.items.append(EnvItem("sevenzip", "7-Zip", False, False, str(seven), tr("Fichier introuvable (facultatif).")))
     return status

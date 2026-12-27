@@ -8,7 +8,8 @@ Puis partagez vos créations avec les autres joueurs.
 **[Télécharger la dernière version](https://github.com/Vildoxette/ShinriAddonManager/releases/latest)** (Windows 10 et 11, 64 bits)
 &nbsp; ![Dernière version](https://img.shields.io/github/v/release/Vildoxette/ShinriAddonManager?label=derni%C3%A8re%20version&color=d91f36)
 
-Cette page décrit la version 1.6.0.
+Cette page décrit la version 1.7.0. Le logiciel existe en français, en anglais et en russe : *Available in English and Russian ·
+Доступно на русском и английском*.
 
 ![Accueil](docs/apercu-accueil.png)
 
@@ -16,8 +17,8 @@ Cette page décrit la version 1.6.0.
 - **remplacer un personnage** : son modèle 3D, ses sprites de procès, son visuel d'interruption, ou une seule expression. Votre
   image est mise à la taille et à la place du personnage d'origine ;
 - **remplacer une ressource** : musiques, voix de Monokuma, effets sonores, textures, images, interface ;
-- **partager** : un élément, tout un personnage, ou toute votre configuration, dans un fichier ou dans le **Workshop
-  communautaire** ;
+- **partager** : un élément, tout un personnage, ou toute votre configuration, par un **code** à coller dans un message, dans un
+  fichier, ou dans le **Workshop communautaire** ;
 - **revenir à l'original** en un clic, élément par élément ;
 - **se mettre à jour** depuis l'application, sans retélécharger l'installateur.
 
@@ -39,6 +40,9 @@ conservés. À partir de la 1.5.0, la mise à jour se fait dans l'application.
 **Il vous faut** : Steam, Garry's Mod installé (il fournit `gmad.exe`), et Shinri Trial Host installé. Steam et le jeu sont
 détectés au premier démarrage ; sinon, indiquez-les dans **Paramètres**.
 
+**Langue** : celle de Windows (anglais si Windows n'est ni en français ni en russe). Pour en changer, cliquez sur le globe en bas à
+gauche, ou ouvrez **Paramètres**. Les personnages portent leur nom officiel dans chaque langue du jeu.
+
 | Page | Contenu |
 |---|---|
 | **Accueil** | Les raccourcis, et ce qui est en attente ou actif |
@@ -48,7 +52,7 @@ détectés au premier démarrage ; sinon, indiquez-les dans **Paramètres**.
 | **Workshop communautaire** | Les packs et les collections des autres joueurs, et les vôtres |
 | **Mes modifications** | Ce qui est remplacé en ce moment : modifier, restaurer, partager |
 | **Mes addons** | Addons installés : conflits, priorité, réinstaller, désinstaller |
-| **Paramètres** | Mises à jour, emplacements, suppression du fond, journal |
+| **Paramètres** | Langue, mises à jour, emplacements, suppression du fond, journal |
 
 ## Installer un addon ou une collection
 
@@ -73,6 +77,11 @@ changements** le met dans le jeu (« Actif »), et **Restaurer l'original** l'en
 
 **Modèle 3D.** Collez le lien d'un playermodel et cliquez sur **Analyser**. Le récapitulatif dit exactement ce qui va changer, les
 textures ou addons qui manquent, et les autres addons qui touchent au même personnage.
+
+**Accessoires.** Si le modèle porte un chapeau, un sac ou une cape séparés, **Accessoires…** permet de choisir ce qu'il porte, et ce
+qui se retire dans l'inventaire du jeu. Le jeu ne transmet qu'un nombre limité de réglages par personnage, souvent un seul : dans
+ce cas, plusieurs accessoires se retirent ensemble. Un modèle posé avant la version 1.7.0 se corrige depuis **Mes modifications** →
+**Corriger les accessoires**.
 
 **Sprites de procès.** Chaque image du personnage a sa carte : l'original à gauche, son remplacement à droite, à la même échelle.
 Choisissez une image de votre PC, glissez-en plusieurs d'un coup, ou prenez un pack du Workshop avec **Importer un pack**.
@@ -105,6 +114,9 @@ La page **Ressources** liste ce que Shinri Trial charge vraiment sur votre PC, r
 - **Images** : l'original et le remplacement côte à côte, aux dimensions attendues par le jeu.
 - **Sons** : écoutez l'original et le remplacement au même endroit du morceau. MP3, OGG, WAV et FLAC sont acceptés, convertis au
   format attendu, et mis au même volume si vous le souhaitez.
+- **Découper et régler le volume** : gardez un ou plusieurs morceaux de votre fichier, dans l'ordre de votre choix, avec des fondus ;
+  comparez le volume à celui de l'original, à l'oreille et en chiffres. Votre fichier n'est jamais modifié, et le découpage se
+  reprend plus tard.
 - **Autres versions** : si une ressource existe aussi en haute définition ou dans une autre langue, le logiciel propose de les
   remplacer ensemble.
 - **Importer un addon ou un dossier** : tout ce qui correspond à une ressource du jeu est proposé d'un coup.
@@ -113,10 +125,18 @@ La page **Ressources** liste ce que Shinri Trial charge vraiment sur votre PC, r
 ## Partager et installer des packs
 
 Dans **Mes modifications**, chaque personnage et chaque ressource a son bouton **Partager** ; celui du haut partage ce que vous
-cochez. Un pack peut être **enregistré dans un fichier** `.shinripack` à envoyer à un ami, ou **publié** dans le Workshop
-communautaire.
+cochez. Un pack peut être partagé de trois façons :
 
-- Vos images et vos sons voyagent dans le pack, avec leur cadrage. Les fichiers des addons Steam, eux, ne sont pas recopiés : le
+- **un code** : un texte à coller dans Discord ou ailleurs, sans rien envoyer ni héberger. Votre ami clique sur **J'ai un code**. Un
+  code ne contient que des références à des addons Steam : il ne peut pas transporter les images ou les sons de votre PC ;
+- **un fichier** `.shinripack` à envoyer à un ami, avec vos images et vos sons ;
+- **le Workshop communautaire**.
+
+**Une collection** réunit plusieurs packs, y compris ceux que vous avez déjà enregistrés, dans un seul fichier ou un seul code.
+
+
+- Vos images et vos sons voyagent dans le pack, avec leur cadrage. Les grandes images y sont allégées, sans différence visible ;
+  les vôtres, sur votre PC, ne changent pas. Les fichiers des addons Steam, eux, ne sont pas recopiés : le
   pack retient leur lien, et votre ami s'y abonne.
 - **Pour l'ouvrir** : double-cliquez dessus, glissez-le dans le logiciel, ou **Ouvrir un pack**. Vous voyez ce qu'il contient, les
   addons qui manquent et vos réglages qu'il remplacerait, et vous choisissez ce que vous appliquez.
@@ -174,13 +194,13 @@ touchés.
 
 **En jeu, sur un vrai PC** : les sprites de procès remplacés avec la version 1.4.0 s'affichent.
 
-**Reste à confirmer en jeu** : la taille et la place des sprites de la version 1.6.0 pendant un procès, le visuel d'interruption, et
-la prise en compte des musiques, sons et images remplacés. Le placement a été écrit d'après les scripts du jeu (panneau de hauteur
+**Reste à confirmer en jeu** : la taille et la place des sprites de la version 1.6 pendant un procès, le visuel d'interruption, et
+la prise en compte des musiques, sons et images remplacés, et les accessoires retirés depuis l'inventaire. Le placement a été écrit d'après les scripts du jeu (panneau de hauteur
 fixe, seuil de transparence), et les fichiers visés sont ceux que ces scripts chargent.
 
 **Vérifié dans le logiciel** : installation, remplacements, packs, collections et mises à jour, avec les `.exe` dans un
 environnement Windows simulé (Wine), sur de vrais addons et de vrais sprites. Un pack ouvert sur un second PC simulé donne
-exactement les mêmes fichiers. Une panne de disque provoquée à chaque étape a toujours rendu l'état précédent. Le détail est dans
+le même résultat. Une panne de disque provoquée à chaque étape a toujours rendu l'état précédent. Le détail est dans
 [docs/TECHNIQUE.md](docs/TECHNIQUE.md).
 
 Le logiciel ne peut pas vérifier qu'un addon est compatible avec Shinri Trial : au premier essai, installez-en un que vous

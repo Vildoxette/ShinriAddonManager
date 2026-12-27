@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QWidget
 
 from ..core.figure import Figure
 from ..core.placement import Placement
+from ..i18n import tr
 from .pictures import DARK, NEUTRAL, Shown, fill_pane
 from .theme import COLORS
 
@@ -139,7 +140,7 @@ class FramingView(QWidget):
             painter.restore()
             if self._original is None and not index:
                 painter.setPen(QColor("#22252c" if self._kind != DARK else COLORS["dim"]))
-                text = "" if self._overlay else "Ce personnage n'a pas cette image"
+                text = "" if self._overlay else tr("Ce personnage n'a pas cette image")
                 painter.drawText(area, Qt.AlignmentFlag.AlignCenter, text)
 
     def _draw(self, painter: QPainter, picture: Shown, zoom: float, x: float, y: float) -> None:

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Callable, Collection as Collection_, Iterable
+from typing import Any, Callable, Collection as Collection_, Iterable
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QIcon, QImage, QPainter, QPixmap
@@ -14,22 +14,26 @@ from PySide6.QtWidgets import (
     QCheckBox, QDialog, QFileDialog, QHBoxLayout, QLineEdit, QPlainTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+from ..core.bundles import Bundle
 from ..core.community import MAX_MEMBERS, Collection
 from ..core.errors import SamError
 from ..core.pack_engine import Exportable, Review, ReviewItem
-from ..core.packs import MAX_AUTHOR, MAX_TITLE, MODEL, RESOURCE, SPRITE, SUFFIX, Dependency, Pack, PackItem, new_id
+from ..core.packs import MAX_AUTHOR, MAX_TITLE, MODEL, RESOURCE, SPRITE, SUFFIX, Dependency, Pack, PackItem, new_id, open_pack
 from ..core.priority import join_names
 from ..core.resources import kind_of
+from ..core.safefs import remove_tree
+from ..core.share_code import Shared
+from ..i18n import counted, listed, tr
 from .context import AppContext
 from .links import open_workshop_pages
 from .pack_jobs import (
-    Export, ExportList, PackShop, Parcel, Received, cover, encoded, export_job, exportable_job, preview_from_file,
+    Export, ExportList, PackShop, Parcel, Received, bundle_job, code_job, cover, encoded, export_job, exportable_job, preview_from_file,
 )
 from .replace_widgets import JobBar
 from .resource_list import icon_of
 from .theme import COLORS, picture_icon, set_property
 from .widgets import Banner, Segments, Thumb, clear_layout, hint_label, make_button, section_label, text_label
-from .workers import LatestTask
+from .workers import Job, LatestTask
 
 log = logging.getLogger("sam.gui")
 
@@ -111,19 +115,19 @@ def _framed(image: QImage) -> QIcon:
 
 def file_name(title: str) -> str:
     """Nom de fichier accepté par Windows."""
-    return (re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", title).strip(" .") or "Mon pack")[:80] + SUFFIX
+    return (re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", title).strip(" .") or tr("Mon pack"))[:80] + SUFFIX
 
 
 class ExportDialog(QDialog):
-    """Partager ses modifications. ``saved`` : fichier enregistré, ou bien ``parcels`` (et ``collection``) : à publier dans le
-    Workshop communautaire."""
+    """Partager ses modifications, en un seul pack ou en collection. ``saved`` : fichier enregistré ; ``code`` : code à donner ;
+    ou bien ``parcels`` (et ``collection``) : à publier dans le Workshop communautaire."""
 
     def __init__(
         self, ctx: AppContext, packs: PackShop, *, publishing: bool = False, can_publish: bool = False, pack: Pack | None = None,
-        only: Collection_[tuple] | None = None, parent: QWidget | None = None,
+        only: Collection_[tuple] | None = None, collecting: bool = False, parent: QWidget | None = None,
     ) -> None:
-        """``publishing`` : seulement publier. ``can_publish`` : au choix, un fichier ou le Workshop communautaire.
-        ``pack`` : publication à mettre à jour. ``only`` : éléments cochés au départ."""
+        """``publishing`` : seulement publier. ``can_publish`` : au choix, un fichier, un code ou le Workshop communautaire.
+        ``pack`` : publication à mettre à jour. ``only`` : éléments cochés au départ. ``collecting`` : partir d'une collection."""
         super().__init__(parent)
         self._ctx, self._packs = ctx, packs
         self._publishing, self._can_publish = publishing, publishing or can_publish
@@ -135,10 +139,15 @@ class ExportDialog(QDialog):
         self._covers: list[bytes] = []
         self._own_covers = False
         self.saved: Path | None = None
+        self.code = ""
+        self.files: list[tuple[Path, Pack]] = []  # packs enregistrés, ajoutés à la collection
         self._reader = LatestTask(ctx, self)
         self._reader.done.connect(self._on_found)
         self._reader.failed.connect(lambda text: self.banner.show_message("err", text))
-        name = "Mettre à jour ma publication" if pack is not None else "Publier dans le Workshop communautaire" if publishing else "Partager mes modifications"
+        name = (
+            tr("Mettre à jour ma publication") if pack is not None else tr("Publier dans le Workshop communautaire") if publishing
+            else tr("Créer une collection") if collecting else tr("Partager mes modifications")
+        )
         self.setWindowTitle(name)
         self.resize(1000, 720)
         root = QVBoxLayout(self)
@@ -151,54 +160,12 @@ class ExportDialog(QDialog):
         body.setSpacing(22)
         left = QVBoxLayout()
         left.setSpacing(8)
-        left.addWidget(section_label("Que voulez-vous partager ?"))
-        self.tree = CheckTree()
-        left.addWidget(self.tree, 1)
-        links = QHBoxLayout()
-        every, none = make_button("Tout cocher", "link"), make_button("Tout décocher", "link")
-        every.clicked.connect(lambda: self.tree.check(lambda _v: True))
-        none.clicked.connect(lambda: self.tree.check(lambda _v: False))
-        links.addWidget(every)
-        links.addWidget(none)
-        links.addStretch(1)
-        left.addLayout(links)
-        body.addLayout(left, 3)
-        right = QVBoxLayout()
-        right.setSpacing(8)
-        right.addWidget(section_label("Titre"))
-        self.title = QLineEdit(pack.title if pack else "")
-        self.title.setMaxLength(MAX_TITLE)
-        self.title.setPlaceholderText("Yuma à la place de Chihiro")
-        right.addWidget(self.title)
-        right.addWidget(section_label("Votre pseudo"))
-        self.author = QLineEdit(pack.author if pack else ctx.settings.author_name)
-        self.author.setMaxLength(MAX_AUTHOR)
-        right.addWidget(self.author)
-        right.addWidget(section_label("Description"))
-        self.description = QPlainTextEdit(pack.description if pack else "")
-        self.description.setPlaceholderText("Ce que change votre pack, d'où viennent les images…")
-        self.description.setFixedHeight(110)
-        self.description.setTabChangesFocus(True)
-        right.addWidget(self.description)
-        right.addWidget(section_label("Aperçus"))
-        self._pictures = QHBoxLayout()
-        self._pictures.setSpacing(8)
-        right.addLayout(self._pictures)
-        self.pick = make_button("Choisir mes images", "small", tooltip=f"Jusqu'à {PREVIEWS} captures d'écran ou images")
-        right.addWidget(self.pick, 0, Qt.AlignmentFlag.AlignLeft)
-        right.addWidget(hint_label(
-            "Les fichiers des addons du Workshop ne sont pas recopiés : le pack retient leur lien, et vos amis s'y abonnent. Ne mettez "
-            "dans un pack que des images et des sons que vous avez le droit de partager."
-        ))
-        self.promise = QCheckBox("J'ai le droit de partager ces images et ces sons")
-        self.promise.setToolTip("Les packs signalés peuvent être retirés, et leur auteur banni.")
-        self.promise.toggled.connect(lambda _on: self._refresh())
         self.way_box = QWidget()
         way = QVBoxLayout(self.way_box)
         way.setContentsMargins(0, 0, 0, 0)
         way.setSpacing(6)
-        way.addWidget(section_label("Dans le Workshop communautaire"))
-        self.way = Segments(["Un seul pack", "Une collection"])
+        way.addWidget(section_label(tr("Sous quelle forme ?")))
+        self.way = Segments([tr("Un seul pack"), tr("Une collection")])
         self.way.changed.connect(lambda _index: self._refresh())
         line = QHBoxLayout()
         line.addWidget(self.way)
@@ -206,7 +173,62 @@ class ExportDialog(QDialog):
         way.addLayout(line)
         self.way_note = hint_label("")
         way.addWidget(self.way_note)
-        right.addWidget(self.way_box)
+        self.way_box.setVisible(pack is None)
+        if collecting:
+            self.way.mark(1)
+        left.addWidget(self.way_box)
+        left.addWidget(section_label(tr("Que voulez-vous partager ?")))
+        self.tree = CheckTree()
+        left.addWidget(self.tree, 1)
+        links = QHBoxLayout()
+        every, none = make_button(tr("Tout cocher"), "link"), make_button(tr("Tout décocher"), "link")
+        every.clicked.connect(lambda: self.tree.check(lambda _v: True))
+        none.clicked.connect(lambda: self.tree.check(lambda _v: False))
+        self.add_files = make_button(tr("Ajouter des packs enregistrés"), "small", tooltip=tr("Vos fichiers .shinripack, ou ceux de vos amis"))
+        self.add_files.clicked.connect(self._choose_packs)
+        links.addWidget(every)
+        links.addWidget(none)
+        links.addStretch(1)
+        links.addWidget(self.add_files)
+        left.addLayout(links)
+        self.files_box = QWidget()
+        self._files = QVBoxLayout(self.files_box)
+        self._files.setContentsMargins(0, 0, 0, 0)
+        self._files.setSpacing(3)
+        left.addWidget(self.files_box)
+        body.addLayout(left, 3)
+        right = QVBoxLayout()
+        right.setSpacing(8)
+        right.addWidget(section_label(tr("Titre")))
+        self.title = QLineEdit(pack.title if pack else "")
+        self.title.setMaxLength(MAX_TITLE)
+        self.title.setPlaceholderText(tr("Yuma à la place de Chihiro"))
+        right.addWidget(self.title)
+        right.addWidget(section_label(tr("Votre pseudo")))
+        self.author = QLineEdit(pack.author if pack else ctx.settings.author_name)
+        self.author.setMaxLength(MAX_AUTHOR)
+        right.addWidget(self.author)
+        right.addWidget(section_label(tr("Description")))
+        self.description = QPlainTextEdit(pack.description if pack else "")
+        self.description.setPlaceholderText(tr("Ce que change votre pack, d'où viennent les images…"))
+        self.description.setFixedHeight(110)
+        self.description.setTabChangesFocus(True)
+        right.addWidget(self.description)
+        right.addWidget(section_label(tr("Aperçus")))
+        self._pictures = QHBoxLayout()
+        self._pictures.setSpacing(8)
+        right.addLayout(self._pictures)
+        self.pick = make_button(tr("Choisir mes images"), "small", tooltip=tr("Jusqu'à {0} captures d'écran ou images", PREVIEWS))
+        right.addWidget(self.pick, 0, Qt.AlignmentFlag.AlignLeft)
+        right.addWidget(hint_label(
+            tr(
+                "Les fichiers des addons du Workshop ne sont pas recopiés : le pack retient leur lien, et vos amis s'y abonnent. Ne mettez "
+                "dans un pack que des images et des sons que vous avez le droit de partager."
+            )
+        ))
+        self.promise = QCheckBox(tr("J'ai le droit de partager ces images et ces sons"))
+        self.promise.setToolTip(tr("Les packs signalés peuvent être retirés, et leur auteur banni."))
+        self.promise.toggled.connect(lambda _on: self._refresh())
         right.addWidget(self.promise)
         right.addStretch(1)
         body.addLayout(right, 2)
@@ -214,22 +236,26 @@ class ExportDialog(QDialog):
         self.bar = JobBar(ctx)
         root.addWidget(self.bar)
         foot = QHBoxLayout()
-        self.count = hint_label("Lecture de vos modifications…")
+        self.count = hint_label(tr("Lecture de vos modifications…"))
         foot.addWidget(self.count, 1)
-        cancel = make_button("Annuler")
-        self.ok = make_button("Enregistrer un fichier")
+        cancel = make_button(tr("Annuler"))
+        self.ok = make_button(tr("Enregistrer un fichier"))
         self.ok.setVisible(not publishing)
-        self.publish = make_button("Publier dans le Workshop", "primary")
-        for button in (self.ok, self.publish):
+        self.copy = make_button(tr("Créer un code"), tooltip=tr("Un texte à coller dans un message : rien à envoyer, rien à héberger"))
+        self.copy.setVisible(not publishing)
+        self.publish = make_button(tr("Publier dans le Workshop"), "primary")
+        for button in (self.ok, self.copy, self.publish):
             button.setEnabled(False)
         foot.addWidget(cancel)
+        foot.addWidget(self.copy)
         foot.addWidget(self.ok)
         foot.addWidget(self.publish)
         root.addLayout(foot)
-        for button in (cancel, self.ok, self.publish, self.pick, every, none):
+        for button in (cancel, self.ok, self.copy, self.publish, self.pick, self.add_files, every, none):
             button.setAutoDefault(False)
         cancel.clicked.connect(self.reject)
         self.ok.clicked.connect(self._save)
+        self.copy.clicked.connect(self._make_code)
         self.publish.clicked.connect(self._prepare)
         self.pick.clicked.connect(self._choose_pictures)
         self.tree.changed.connect(self._refresh)
@@ -257,7 +283,7 @@ class ExportDialog(QDialog):
             rows.append((element.group, element.title, element.origin.describe(), icon, element, known, True))
         self.tree.fill(rows)
         if not rows:
-            self.banner.show_message("info", "Vous n'avez encore rien remplacé : faites d'abord une modification, puis revenez ici.")
+            self.banner.show_message("info", tr("Vous n'avez encore rien remplacé : faites d'abord une modification, puis revenez ici."))
         elif self._only is not None and not self.title.text():
             self.title.setText(self._suggested())
 
@@ -278,25 +304,38 @@ class ExportDialog(QDialog):
 
     @property
     def _collecting(self) -> bool:
-        return not self.way_box.isHidden() and self.way.current == 1
+        return self._base is None and self.way.current == 1
 
     def _refresh(self) -> None:
         chosen: list[Exportable] = self.tree.chosen
-        groups = self._groups()
+        groups, collecting = self._groups(), self._collecting
+        members = len(groups) + len(self.files)
+        ready = members >= 2 if collecting else bool(chosen)
         lacking = [text for text, here in (
-            ("un titre", len(self.title.text().strip()) >= 3), ("votre pseudo", bool(self.author.text().strip())),
-            ("la case « J'ai le droit de partager »", self.promise.isChecked()),
+            (tr("un titre"), len(self.title.text().strip()) >= 3), (tr("votre pseudo"), bool(self.author.text().strip())),
+            (tr("la case « J'ai le droit de partager »"), self.promise.isChecked()),
         ) if not here]
-        self.count.setText(f"{len(chosen)} élément{'s' if len(chosen) > 1 else ''} à partager" + (
-            f"\nPour publier, il manque : {', '.join(lacking)}" if self._can_publish and chosen and lacking else ""
-        ))
-        self.way_box.setVisible(self._can_publish and self._base is None and len(groups) > 1)
-        self.way_note.setText(
-            f"{len(groups)} fiches ({join_names(list(groups), limit=3)}), que chacun peut installer séparément ou d'un coup."
-            if self.way.current == 1 else "Une seule fiche, avec tout ce que vous avez coché."
+        count = (
+            tr("{0} pack{1} dans la collection", members, "s" if members > 1 else "") if collecting
+            else tr("{0} élément{1} à partager", len(chosen), "s" if len(chosen) > 1 else "")
         )
-        self.ok.setEnabled(bool(chosen and self.title.text().strip()))
-        self.publish.setEnabled(bool(chosen) and not lacking)
+        self.count.setText(count + (
+            tr("\nPour publier, il manque : {0}", ', '.join(lacking)) if self._can_publish and ready and lacking else ""
+        ))
+        names = [*groups, *(pack.title for _path, pack in self.files)]
+        self.way_note.setText(
+            tr("Tout ce que vous avez coché, dans un seul pack.") if not collecting
+            else tr("{0} packs ({1}), que chacun peut installer séparément ou d'un coup.", members, join_names(names, limit=3)) if members >= 2
+            else tr("Un pack par personnage et par catégorie. Il en faut au moins deux : cochez autre chose, ou ajoutez des packs enregistrés.")
+        )
+        self.add_files.setVisible(collecting)
+        self.files_box.setVisible(collecting and bool(self.files))
+        self.ok.setEnabled(ready and bool(self.title.text().strip()))
+        self.copy.setEnabled(self.ok.isEnabled())
+        self.publish.setEnabled(ready and not lacking and not (collecting and self.files))
+        self.publish.setToolTip(
+            tr("Les packs enregistrés se publient séparément : retirez-les de cette collection, ou publiez-les d'abord") if collecting and self.files else ""
+        )
         if not self._own_covers:
             self._covers = self._cover_of(chosen)
             self._show_covers()
@@ -312,11 +351,11 @@ class ExportDialog(QDialog):
             thumb.show_image(QImage.fromData(data))
             self._pictures.addWidget(thumb)
         if not self._covers:
-            self._pictures.addWidget(hint_label("Aucune image : vous pouvez en choisir."))
+            self._pictures.addWidget(hint_label(tr("Aucune image : vous pouvez en choisir.")))
         self._pictures.addStretch(1)
 
     def _choose_pictures(self) -> None:
-        names, _kind = QFileDialog.getOpenFileNames(self, "Aperçus du pack", "", "Images (*.png *.jpg *.jpeg *.webp *.bmp)")
+        names, _kind = QFileDialog.getOpenFileNames(self, tr("Aperçus du pack"), "", tr("Images (*.png *.jpg *.jpeg *.webp *.bmp)"))
         self.set_pictures([Path(name) for name in names])
 
     def set_pictures(self, paths: list[Path]) -> None:
@@ -325,29 +364,93 @@ class ExportDialog(QDialog):
         try:
             self._covers = [preview_from_file(path) for path in paths[:PREVIEWS]]
         except (SamError, OSError) as exc:
-            self.banner.show_message("err", f"Une image n'a pas pu être lue : {exc}")
+            self.banner.show_message("err", tr("Une image n'a pas pu être lue : {0}", exc))
             return
         self._own_covers = True
         self._show_covers()
 
     def _ask_path(self) -> str:
         """Boîte de dialogue (remplacée dans les tests)."""
-        start = str(Path.home() / "Documents" / file_name(self.title.text()))
-        return QFileDialog.getSaveFileName(self, "Enregistrer le pack", start, f"Pack Shinri Addon Manager (*{SUFFIX})")[0]
+        start = str(Path.home() / tr("Documents") / file_name(self.title.text()))
+        return QFileDialog.getSaveFileName(self, tr("Enregistrer le pack"), start, tr("Pack Shinri Addon Manager (*{0})", SUFFIX))[0]
+
+    def _ask_packs(self) -> list[str]:
+        """Boîte de dialogue (remplacée dans les tests)."""
+        return QFileDialog.getOpenFileNames(self, tr("Ajouter des packs"), "", tr("Pack Shinri Addon Manager (*{0})", SUFFIX))[0]
+
+    def _choose_packs(self) -> None:
+        self.add_packs([Path(name) for name in self._ask_packs()])
+
+    def add_packs(self, paths: list[Path]) -> None:
+        """Ajoute à la collection des packs déjà enregistrés."""
+        self.banner.hide()
+        known = {pack.id for _path, pack in self.files}
+        for path in paths:
+            try:
+                pack = open_pack(path).pack
+            except SamError as exc:
+                self.banner.show_message("err", tr("« {0} » : {1}", path.name, exc.message))
+                continue
+            if pack.id not in known:
+                known.add(pack.id)
+                self.files.append((path, pack))
+        self._show_files()
+
+    def _show_files(self) -> None:
+        clear_layout(self._files)
+        for number, (path, pack) in enumerate(self.files):
+            host = QWidget()
+            row = QHBoxLayout(host)
+            row.setContentsMargins(0, 0, 0, 0)
+            label = text_label(pack.title)
+            label.setToolTip(str(path))
+            row.addWidget(label, 1)
+            drop = make_button(tr("Retirer"), "link")
+            drop.setAutoDefault(False)
+            drop.clicked.connect(lambda _on=False, number=number: self._drop_file(number))
+            row.addWidget(drop)
+            self._files.addWidget(host)
+        self._refresh()
+
+    def _drop_file(self, number: int) -> None:
+        del self.files[number]
+        self._show_files()
 
     def _pack(self, title: str, pack_id: str = "") -> Pack:
         return Pack(title[:MAX_TITLE], self.author.text().strip(), self.description.toPlainText().strip(), id=pack_id or new_id())
 
-    def _run(self, exports: list[Export], finish: Callable[[], None]) -> None:
+    def _exports(self, folder: Path) -> list[Export]:
+        """Le pack, ou ceux de la collection : un par personnage et par catégorie."""
+        title = self.title.text().strip()
+        if not self._collecting:
+            pack = self._pack(title, self._base.id if self._base is not None else "")
+            return [Export(pack, self.tree.chosen, folder / f"{pack.id}{SUFFIX}", self._covers)]
+        found = []
+        for group, elements in self._groups().items():
+            pack = self._pack(tr("{0} : {1}", title[:max(MAX_TITLE - len(group) - 3, 20)], group))
+            found.append(Export(pack, elements, folder / f"{pack.id}{SUFFIX}", self._cover_of(elements)))
+        return found
+
+    def _run(self, job: Job, finish: Callable[[Any], None]) -> None:
         self._ctx.remember(author_name=self.author.text().strip())
-        for button in (self.ok, self.publish):
+        for button in (self.ok, self.copy, self.publish):
             button.setEnabled(False)
 
         def failed(message: str, _cancelled: bool) -> None:
             self._refresh()
             self.banner.show_message("err", message)
 
-        self.bar.run(export_job(self._packs, exports), lambda _packs: (finish(), self.accept()), failed)
+        def done(result: Any) -> None:
+            finish(result)
+            self.accept()
+
+        self.bar.run(job, done, failed)
+
+    def _workshop(self, name: str) -> Path:
+        folder = self._packs.work / name
+        remove_tree(folder, ignore_errors=True)
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
 
     def _save(self) -> None:
         name = self._ask_path()
@@ -355,30 +458,69 @@ class ExportDialog(QDialog):
             return
         target = Path(name if name.lower().endswith(SUFFIX) else name + SUFFIX)
 
-        def finish() -> None:
+        def finish(_result: object) -> None:
             self.saved = target
 
-        self._run([Export(self._pack(self.title.text().strip()), self.tree.chosen, target, self._covers)], finish)
+        if self._collecting:
+            exports = self._exports(self._workshop("collection"))
+            bundle = Bundle(
+                self.title.text().strip(), self.author.text().strip(), self.description.toPlainText().strip(), new_id(),
+                cover=self._covers[0] if self._covers else b"",
+            )
+            self._run(bundle_job(self._packs, exports, [path for path, _pack in self.files], bundle, target), finish)
+        else:
+            (one,) = self._exports(target.parent)
+            self._run(export_job(self._packs, [replace(one, path=target)]), finish)
+
+    def _make_code(self) -> None:
+        """Un code ne contient que des références au Workshop de Steam : ni image, ni son du PC."""
+        own = [element for element in self.tree.chosen if element.own]
+        if own:
+            names = join_names([e.title for e in own], limit=3)
+            many = len(own) > 1
+            self.banner.show_message(
+                "warn",
+                tr(
+                    "Ces éléments viennent de votre PC ({0}) : un code est trop petit pour les transporter. Décochez-les, ou enregistrez plutôt "
+                    "un fichier.",
+                    names,
+                ) if many else
+                tr(
+                    "Cet élément vient de votre PC ({0}) : un code est trop petit pour le transporter. Décochez-le, ou enregistrez plutôt un "
+                    "fichier.",
+                    names,
+                ),
+                tr("Les décocher") if many else tr("Le décocher"), self._uncheck_own,
+            )
+            return
+        self.banner.hide()
+        shared = Shared(
+            self.title.text().strip(), self.author.text().strip(), self.description.toPlainText().strip(), collection=self._collecting,
+        )
+
+        def finish(code: str) -> None:
+            self.code = code
+
+        self._run(code_job(self._packs, self._exports(self._packs.work), [path for path, _pack in self.files], shared), finish)
+
+    def _uncheck_own(self) -> None:
+        chosen = {e.key for e in self.tree.chosen if not e.own}
+        self.tree.check(lambda element: element.key in chosen)
+        self.banner.hide()
 
     def _prepare(self) -> None:
         """Fabrique le pack, ou ceux de la collection, avant de les envoyer."""
-        folder, title = self._packs.work / "publication", self.title.text().strip()
-        folder.mkdir(parents=True, exist_ok=True)
+        exports, collection = self._exports(self._workshop("publication")), None
         if self._collecting:
-            exports = []
-            for group, elements in self._groups().items():
-                pack = self._pack(f"{title[:max(MAX_TITLE - len(group) - 3, 20)]} : {group}")
-                exports.append(Export(pack, elements, folder / f"{pack.id}{SUFFIX}", self._cover_of(elements)))
-            collection = Collection(title, self.author.text().strip(), self.description.toPlainText().strip(), [e.pack.id for e in exports], new_id())
-        else:
-            pack = self._pack(title, self._base.id if self._base is not None else "")
-            exports, collection = [Export(pack, self.tree.chosen, folder / f"{pack.id}{SUFFIX}", self._covers)], None
+            collection = Collection(
+                self.title.text().strip(), self.author.text().strip(), self.description.toPlainText().strip(), [e.pack.id for e in exports], new_id(),
+            )
 
-        def finish() -> None:
+        def finish(_result: object) -> None:
             self.parcels = [Parcel(e.pack, e.path, list(e.previews)) for e in exports]
             self.collection, self.covers = collection, list(self._covers)
 
-        self._run(exports, finish)
+        self._run(export_job(self._packs, exports), finish)
 
 
 @dataclass(frozen=True)
@@ -400,7 +542,7 @@ class ReviewDialog(QDialog):
     def __init__(self, received: list[Received], heading: Heading | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.received, self._heading = received, heading
-        self.setWindowTitle("Contenu de la collection" if heading is not None else "Contenu du pack")
+        self.setWindowTitle(tr("Contenu de la collection") if heading is not None else tr("Contenu du pack"))
         self.resize(900, 720)
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 18, 22, 18)
@@ -426,14 +568,14 @@ class ReviewDialog(QDialog):
         self._needs.setContentsMargins(0, 0, 0, 0)
         self._needs.setSpacing(6)
         root.addWidget(self.needs)
-        root.addWidget(section_label("Que voulez-vous appliquer ?"))
+        root.addWidget(section_label(tr("Que voulez-vous appliquer ?")))
         self.tree = CheckTree()
         root.addWidget(self.tree, 1)
         foot = QHBoxLayout()
         self.count = hint_label("")
         foot.addWidget(self.count, 1)
-        cancel = make_button("Annuler")
-        self.ok = make_button("Appliquer les changements", "primary")
+        cancel = make_button(tr("Annuler"))
+        self.ok = make_button(tr("Appliquer les changements"), "primary")
         foot.addWidget(cancel)
         foot.addWidget(self.ok)
         root.addLayout(foot)
@@ -462,13 +604,13 @@ class ReviewDialog(QDialog):
                 if item.ready and not rival:
                     taken |= {target: one.title for target in _targets(item)}
                 group = item.group if self._heading is None else one.title if alone else f"{one.title} › {item.group}"
-                note = self._note(item) + (f" · déjà fourni par « {rival} »" if rival else "")
+                note = self._note(item) + (tr(" · déjà fourni par « {0} »", rival) if rival else "")
                 rows.append((group, item.title, note, _icon(item.item.kind, item.item.path), (one, item), not item.note and not rival, item.ready))
         self.tree.fill(rows)
 
     def _show_heading(self, reviews: list[Review]) -> None:
         total = sum(len(review.items) for review in reviews)
-        elements = f"{total} élément{'s' if total > 1 else ''}"
+        elements = tr("{0} élément{1}", total, 's' if total > 1 else '')
         heading = self._heading
         if heading is None:
             pack = reviews[0].pack
@@ -480,9 +622,9 @@ class ReviewDialog(QDialog):
                     log.info("Aperçu du pack illisible : %s", exc)
             heading = Heading(pack.title, pack.author, pack.description, image)
         else:
-            elements = f"{len(reviews)} packs, {elements}"
+            elements = tr("{0} packs, {1}", len(reviews), elements)
         self.title.setText(heading.title)
-        self.author.setText(f"{f'Par {heading.author} · ' if heading.author else ''}{elements}")
+        self.author.setText(f"{tr('Par {0} · ', heading.author) if heading.author else ''}{elements}")
         self.description.setText(heading.description[:600])
         self.description.setVisible(bool(heading.description))
         shown = heading.cover is not None and not heading.cover.isNull()
@@ -494,18 +636,24 @@ class ReviewDialog(QDialog):
         broken = [one for one in self.received if one.error]
         if broken:
             tone = "warn"
-            lines.append(f"{'Ce pack est indisponible' if len(broken) == 1 else 'Ces packs sont indisponibles'} : {join_names([o.title for o in broken], limit=4)}.")
+            names = join_names([o.title for o in broken], limit=4)
+            lines.append(tr("Ce pack est indisponible : {0}.", names) if len(broken) == 1 else tr("Ces packs sont indisponibles : {0}.", names))
         conflicts = sum(bool(item.current) for review in reviews for item in review.items)
         if conflicts:
             tone = "warn"
-            what, whole = ("Cette collection", "la collection") if self._heading is not None else ("Ce pack", "le pack")
-            some = "l'un de vos réglages actuels" if conflicts == 1 else f"{conflicts} de vos réglages actuels"
-            lines.append(f"{what} remplacera {some}. Vous pourrez les retrouver en retirant {whole}.")
+            some = tr("l'un de vos réglages actuels") if conflicts == 1 else tr("{0} de vos réglages actuels", conflicts)
+            lines.append(
+                tr("Cette collection remplacera {0}. Vous pourrez les retrouver en retirant la collection.", some) if self._heading is not None
+                else tr("Ce pack remplacera {0}. Vous pourrez les retrouver en retirant le pack.", some)
+            )
         here = [review for review in reviews if review.installed is not None]
         if here and self._heading is None:
-            lines.append("Ce pack est déjà installé. L'appliquer à nouveau remplacera la version en place.")
+            lines.append(tr("Ce pack est déjà installé. L'appliquer à nouveau remplacera la version en place."))
         elif here:
-            lines.append(f"{len(here)} de ces packs {'est' if len(here) == 1 else 'sont'} déjà en place : la version de la collection les remplacera.")
+            lines.append(counted(
+                len(here), "1 de ces packs est déjà en place : la version de la collection le remplacera.",
+                "{0} de ces packs sont déjà en place : la version de la collection les remplacera.",
+            ))
         if lines:
             self.banner.show_message(tone, "\n".join(lines))
         else:
@@ -514,12 +662,12 @@ class ReviewDialog(QDialog):
     @staticmethod
     def _note(item: ReviewItem) -> str:
         if item.problem:
-            return f"Impossible : {item.problem}"
+            return tr("Impossible : {0}", item.problem)
         if item.missing:
-            return "Il manque l'addon " + " et ".join(f"« {d.title} »" for d in item.missing)
+            return tr("Il manque l'addon ") + listed([tr("« {0} »", d.title) for d in item.missing])
         source = item.item.source
-        where = f"de l'addon « {source.label} »" if source.workshop_id else f"« {source.label} »"
-        return " · ".join(t for t in (where, item.note, f"remplacera votre réglage : {item.current}" if item.current else "") if t)
+        where = tr("de l'addon « {0} »", source.label) if source.workshop_id else tr("« {0} »", source.label)
+        return " · ".join(t for t in (where, item.note, tr("remplacera votre réglage : {0}", item.current) if item.current else "") if t)
 
     def _show_needs(self, missing: list[Dependency]) -> None:
         clear_layout(self._needs)
@@ -528,15 +676,15 @@ class ReviewDialog(QDialog):
             return
         many = len(missing) > 1
         self._needs.addWidget(text_label(
-            f"⚠  {'Ces addons' if many else 'Cet addon'} du Workshop {'manquent' if many else 'manque'}. Abonnez-vous sur Steam, attendez la "
-            "fin du téléchargement, puis vérifiez à nouveau.", "warning",
+            tr("⚠  Ces addons du Workshop manquent. Abonnez-vous sur Steam, attendez la fin du téléchargement, puis vérifiez à nouveau.") if many
+            else tr("⚠  Cet addon du Workshop manque. Abonnez-vous sur Steam, attendez la fin du téléchargement, puis vérifiez à nouveau."), "warning",
         ))
         for need in missing[:6]:
             host = QWidget()
             row = QHBoxLayout(host)
             row.setContentsMargins(0, 0, 0, 0)
             row.addWidget(text_label(need.title, "headline"), 1)
-            page = make_button("Page Workshop", "small")
+            page = make_button(tr("Page Workshop"), "small")
             page.setAutoDefault(False)
             page.clicked.connect(lambda _on=False, wid=need.id: open_workshop_pages([wid]))
             row.addWidget(page)
@@ -545,11 +693,11 @@ class ReviewDialog(QDialog):
         row = QHBoxLayout(foot)
         row.setContentsMargins(0, 0, 0, 0)
         if many:
-            every = make_button(f"Ouvrir les {len(missing)} pages", "small")
+            every = make_button(tr("Ouvrir les {0} pages", len(missing)), "small")
             every.setAutoDefault(False)
             every.clicked.connect(lambda: open_workshop_pages([need.id for need in missing]))
             row.addWidget(every)
-        again = make_button("Vérifier à nouveau", "accent")
+        again = make_button(tr("Vérifier à nouveau"), "accent")
         again.setObjectName("recheck")
         again.setAutoDefault(False)
         again.clicked.connect(self.recheck)
@@ -571,7 +719,7 @@ class ReviewDialog(QDialog):
 
     def _refresh(self) -> None:
         count = len(self.chosen)
-        self.count.setText(f"{count} élément{'s' if count > 1 else ''} à appliquer")
+        self.count.setText(tr("{0} élément{1} à appliquer", count, 's' if count > 1 else ''))
         self.ok.setEnabled(bool(count))
 
 
@@ -591,20 +739,23 @@ class CollectionDialog(QDialog):
         super().__init__(parent)
         self._base = base
         self.collection: Collection | None = None
-        self.setWindowTitle("Modifier la collection" if base is not None and base.id else "Créer une collection")
+        self.setWindowTitle(tr("Modifier la collection") if base is not None and base.id else tr("Créer une collection"))
         self.resize(760, 640)
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 18, 22, 18)
         root.setSpacing(10)
         root.addWidget(text_label(self.windowTitle(), "page"))
         root.addWidget(hint_label(
-            "Une collection réunit des packs déjà publiés, les vôtres et ceux des autres : on peut tout installer d'un coup. Pour ajouter le "
-            "pack de quelqu'un d'autre, ouvrez sa fiche et cliquez sur « Ajouter à une collection »."
+            tr(
+                "Une collection réunit des packs déjà publiés, les vôtres et ceux des autres : on peut tout installer d'un coup. Pour ajouter le "
+                "pack de quelqu'un d'autre, ouvrez sa fiche et cliquez sur « Ajouter à une collection »."
+            )
         ))
         form = QHBoxLayout()
         form.setSpacing(12)
         for title, name, value, most, share in (
-            ("Titre", "title", base.title if base else "", MAX_TITLE, 3), ("Votre pseudo", "author", base.author if base and base.author else ctx.settings.author_name, MAX_AUTHOR, 2),
+            (tr("Titre"), "title", base.title if base else "", MAX_TITLE, 3),
+            (tr("Votre pseudo"), "author", base.author if base and base.author else ctx.settings.author_name, MAX_AUTHOR, 2),
         ):
             column = QVBoxLayout()
             column.setSpacing(4)
@@ -616,19 +767,19 @@ class CollectionDialog(QDialog):
             column.addWidget(edit)
             form.addLayout(column, share)
         root.addLayout(form)
-        root.addWidget(section_label("Description"))
+        root.addWidget(section_label(tr("Description")))
         self.description = QPlainTextEdit(base.description if base else "")
         self.description.setFixedHeight(74)
         self.description.setTabChangesFocus(True)
         root.addWidget(self.description)
-        root.addWidget(section_label("Packs de la collection"))
+        root.addWidget(section_label(tr("Packs de la collection")))
         self.tree = CheckTree()
         root.addWidget(self.tree, 1)
         foot = QHBoxLayout()
         self.count = hint_label("")
         foot.addWidget(self.count, 1)
-        cancel = make_button("Annuler")
-        self.ok = make_button("Enregistrer" if base is not None and base.id else "Publier la collection", "primary")
+        cancel = make_button(tr("Annuler"))
+        self.ok = make_button(tr("Enregistrer") if base is not None and base.id else tr("Publier la collection"), "primary")
         for button in (cancel, self.ok):
             button.setAutoDefault(False)
             foot.addWidget(button)
@@ -644,12 +795,13 @@ class CollectionDialog(QDialog):
             for pack_id, title, author in packs:
                 if pack_id not in seen:
                     seen.add(pack_id)
-                    rows.append((group, title, f"Par {author}" if author else "", QIcon(picture_icon("addons", COLORS["dim"], 22)), pack_id, pack_id in wanted, True))
+                    icon = QIcon(picture_icon("addons", COLORS["dim"], 22))
+                    rows.append((group, title, tr("Par {0}", author) if author else "", icon, pack_id, pack_id in wanted, True))
         self.tree.fill(rows)
 
     def _refresh(self) -> None:
         count = len(self.tree.chosen)
-        self.count.setText(f"{count} pack{'s' if count > 1 else ''}" + (" : il en faut au moins deux" if count < 2 else ""))
+        self.count.setText(tr("{0} pack{1}", count, 's' if count > 1 else '') + (tr(" : il en faut au moins deux") if count < 2 else ""))
         self.ok.setEnabled(2 <= count <= MAX_MEMBERS and len(self.title.text().strip()) >= 3 and bool(self.author.text().strip()))
 
     def _on_ok(self) -> None:
@@ -659,6 +811,7 @@ class CollectionDialog(QDialog):
         chosen = self.tree.chosen
         members = [m for m in before if m in chosen] + [m for m in chosen if m not in before]  # l'ordre choisi la première fois
         self.collection = Collection(
-            self.title.text().strip(), author, self.description.toPlainText().strip(), members, self._base.id if self._base is not None and self._base.id else new_id(),
+            self.title.text().strip(), author, self.description.toPlainText().strip(), members,
+            self._base.id if self._base is not None and self._base.id else new_id(),
         )
         self.accept()

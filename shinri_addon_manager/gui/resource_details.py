@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QSizePolicy, QStac
 from ..core.resource_builder import Fit
 from ..core.resources import Resource
 from ..core.sounds import Sound
+from ..i18n import tr
 from .pictures import Shown, SyncView
 from .player import SoundPlayer
 from .resource_jobs import Look, Rendered, ResourceDraft
@@ -23,12 +24,12 @@ WIDTH = 430
 def version_name(path: str, note: str, main: str) -> str:
     """« Version UHD · 3840 × 2160 », « Voix anglaise »…"""
     if "/voice/en/" in path:
-        return "Voix anglaise"
+        return tr("Voix anglaise")
     if "/voice/" in path:
-        return "Voix par défaut"
+        return tr("Voix par défaut")
     folder, _, name = path.rpartition("/")
     where = "" if folder == main.rpartition("/")[0] else f" ({folder.rsplit('/', 1)[-1]})"
-    high = "Version UHD" if any(mark in path for mark in ("uhd", "4k", "2160")) else name
+    high = tr("Version UHD") if any(mark in path for mark in ("uhd", "4k", "2160")) else name
     return f"{high}{where}" + (f" · {note}" if note else "")
 
 
@@ -45,6 +46,7 @@ class ResourceDetails(QFrame):
     adjustWanted = Signal()
     cutWanted = Signal()
     levelChanged = Signal(bool)
+    editWanted = Signal()  # découper un son, ou reprendre un remplacement déjà en place
     versionToggled = Signal(str, bool)
     undoWanted = Signal()
     restoreWanted = Signal()
@@ -63,7 +65,7 @@ class ResourceDetails(QFrame):
         root.setContentsMargins(0, 0, 0, 0)
         self._stack = QStackedWidget()
         root.addWidget(self._stack)
-        self.empty = hint_label("Choisissez une ressource dans la liste pour la voir, l'écouter et la remplacer.")
+        self.empty = hint_label(tr("Choisissez une ressource dans la liste pour la voir, l'écouter et la remplacer."))
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty.setContentsMargins(40, 0, 40, 0)
         self._stack.addWidget(self.empty)
@@ -87,7 +89,7 @@ class ResourceDetails(QFrame):
         picture_box.setContentsMargins(0, 0, 0, 0)
         picture_box.setSpacing(4)
         names = QHBoxLayout()
-        names.addWidget(hint_label("Original", wrap=False), 1)
+        names.addWidget(hint_label(tr("Original"), wrap=False), 1)
         self.new_name = hint_label("", wrap=False)
         names.addWidget(self.new_name, 1)
         picture_box.addLayout(names)
@@ -97,7 +99,7 @@ class ResourceDetails(QFrame):
         self.pair.setFixedHeight(236)
         picture_box.addWidget(self.pair)
         self.sounds = SoundPair(player)
-        self.other = hint_label("Ce type de fichier n'a pas d'aperçu. Il sera remplacé tel quel.")
+        self.other = hint_label(tr("Ce type de fichier n'a pas d'aperçu. Il sera remplacé tel quel."))
         for view in (pictures, self.sounds, self.other):
             self.views.addWidget(view)
         column.addWidget(self.views)
@@ -107,8 +109,8 @@ class ResourceDetails(QFrame):
         column.addWidget(self.error)
         pick = QHBoxLayout()
         pick.setSpacing(8)
-        self.pick = make_button("Choisir un fichier", "accent")
-        self.from_addon = make_button("Depuis un addon", "small", tooltip="Prendre l'image ou le son d'un addon du Workshop")
+        self.pick = make_button(tr("Choisir un fichier"), "accent")
+        self.from_addon = make_button(tr("Depuis un addon"), "small", tooltip=tr("Prendre l'image ou le son d'un addon du Workshop"))
         pick.addWidget(self.pick)
         pick.addWidget(self.from_addon)
         pick.addStretch(1)
@@ -118,7 +120,7 @@ class ResourceDetails(QFrame):
         box = QVBoxLayout(self.picture_box)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(6)
-        box.addWidget(section_label("Dans le cadre de l'original"))
+        box.addWidget(section_label(tr("Dans le cadre de l'original")))
         self.fits = Segments([fit.label for fit in FITS])
         for index in range(len(FITS)):
             self.fits.button(index).setStyleSheet("padding: 6px 11px;")
@@ -126,19 +128,21 @@ class ResourceDetails(QFrame):
         fit_row.addWidget(self.fits)
         fit_row.addStretch(1)
         box.addLayout(fit_row)
-        self.as_is = hint_label("Fichier préparé pour cette ressource par l'auteur de l'addon : il est copié tel quel.")
+        self.as_is = hint_label(tr("Fichier préparé pour cette ressource par l'auteur de l'addon : il est copié tel quel."))
         box.addWidget(self.as_is)
         links = QHBoxLayout()
         links.setSpacing(16)
-        self.adjust = make_button("Ajuster le cadrage", "link")
-        self.cut = make_button("Supprimer le fond", "link")
+        self.adjust = make_button(tr("Ajuster le cadrage"), "link")
+        self.cut = make_button(tr("Supprimer le fond"), "link")
         links.addWidget(self.adjust)
         links.addWidget(self.cut)
         links.addStretch(1)
         box.addLayout(links)
         column.addWidget(self.picture_box)
-        self.level = QCheckBox("Même volume que l'original")
+        self.level = QCheckBox(tr("Même volume que l'original"))
         column.addWidget(self.level)
+        self.edit = make_button("", "accent")
+        column.addWidget(self.edit, 0, Qt.AlignmentFlag.AlignLeft)
         self.version_box = QWidget()
         self._versions = QVBoxLayout(self.version_box)
         self._versions.setContentsMargins(0, 0, 0, 0)
@@ -148,14 +152,14 @@ class ResourceDetails(QFrame):
         column.addWidget(rule())
         foot = QHBoxLayout()
         self.path = hint_label("")
-        copy = make_button("Copier", "link", tooltip="Copier le chemin du fichier dans le jeu")
+        copy = make_button(tr("Copier"), "link", tooltip=tr("Copier le chemin du fichier dans le jeu"))
         copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(self.resource.path if self.resource else ""))
         foot.addWidget(self.path, 1)
         foot.addWidget(copy, 0, Qt.AlignmentFlag.AlignTop)
         column.addLayout(foot)
         actions = QHBoxLayout()
-        self.undo = make_button("Annuler cette modification", "small")
-        self.restore = make_button("Restaurer l'original", "small")
+        self.undo = make_button(tr("Annuler cette modification"), "small")
+        self.restore = make_button(tr("Restaurer l'original"), "small")
         actions.addWidget(self.undo)
         actions.addWidget(self.restore)
         actions.addStretch(1)
@@ -168,6 +172,7 @@ class ResourceDetails(QFrame):
         self.adjust.clicked.connect(self.adjustWanted)
         self.cut.clicked.connect(self.cutWanted)
         self.level.clicked.connect(self.levelChanged)
+        self.edit.clicked.connect(self.editWanted)
         self.undo.clicked.connect(self.undoWanted)
         self.restore.clicked.connect(self.restoreWanted)
 
@@ -185,13 +190,13 @@ class ResourceDetails(QFrame):
         self.path.setText(breakable(resource.path))
         self.views.setCurrentIndex(0 if resource.picture else 1 if resource.sound else 2)
         self.views.setFixedHeight(260 if resource.picture else 250 if resource.sound else 40)
-        self.pair.set_pair(None, None, ("Lecture…", ""))
-        self.sounds.set_sound(LEFT, None, empty="Lecture…")
+        self.pair.set_pair(None, None, (tr("Lecture…"), ""))
+        self.sounds.set_sound(LEFT, None, empty=tr("Lecture…"))
         self.sounds.set_sound(RIGHT, None)
         clear_layout(self._versions)
         self.versions = {}
         if versions:
-            self._versions.addWidget(section_label("Remplacer aussi"))
+            self._versions.addWidget(section_label(tr("Remplacer aussi")))
             for version in versions:
                 box = QCheckBox(version_name(version.path, "", resource.path))
                 box.setToolTip(version.path)
@@ -213,19 +218,19 @@ class ResourceDetails(QFrame):
             return
         self._filling = True
         tone = "wait" if draft is not None else "on" if active else ""
-        self.badge.setText({"wait": "● Modification en attente", "on": "● Actif"}.get(tone, ""))
+        self.badge.setText({"wait": tr("● Modification en attente"), "on": tr("● Actif")}.get(tone, ""))
         set_property(self.badge, "tone", tone)
         self.badge.setVisible(bool(tone))
         new = rendered.shown or rendered.sound if rendered is not None and draft is not None else look.current if look and draft is None else None
         name = draft.name if draft is not None else active
-        waiting = "Préparation…" if draft is not None and rendered is None else ""
+        waiting = tr("Préparation…") if draft is not None and rendered is None else ""
         self._show_new(look, new, name, waiting, rendered.note if rendered is not None and draft is not None else "")
         lines = [] if draft is None or rendered is None else [i.text for i in rendered.issues]
         self.note.setText("\n".join(([look.note] if look is not None and look.note else []) + lines))
         self.note.setVisible(bool(self.note.text()))
         self.error.setText(rendered.error if rendered is not None and draft is not None else "")
         self.error.setVisible(bool(self.error.text()))
-        self.pick.setText("Changer de fichier" if draft is not None or active else "Choisir un fichier")
+        self.pick.setText(tr("Changer de fichier") if draft is not None or active else tr("Choisir un fichier"))
         picture = resource.picture and draft is not None
         self.picture_box.setVisible(picture)
         if picture:
@@ -233,35 +238,42 @@ class ResourceDetails(QFrame):
             self.fits.setVisible(not ready)
             self.as_is.setVisible(ready)
             self.adjust.setVisible(draft.fit not in (Fit.AS_IS, Fit.STRETCH))
-            self.adjust.setText("Cadrage réglé à la main : modifier" if draft.framing is not None else "Ajuster le cadrage")
-            self.cut.setText("Retoucher le détourage" if draft.photo is not None and draft.photo.removed else "Supprimer le fond")
+            self.adjust.setText(tr("Cadrage réglé à la main : modifier") if draft.framing is not None else tr("Ajuster le cadrage"))
+            self.cut.setText(tr("Retoucher le détourage") if draft.photo is not None and draft.photo.removed else tr("Supprimer le fond"))
             self.cut.setVisible(not ready)
             if not ready:
                 self.fits.select(FITS.index(draft.fit))
         self.level.setVisible(resource.sound and draft is not None)
         self.level.setChecked(draft.level if draft is not None else True)
+        self.level.setText(tr("Même volume que l'original") if draft is None or not draft.edit.volume else tr("Partir du même volume que l'original"))
+        self.edit.setVisible(resource.sound and (draft is not None or bool(active)) or resource.picture and draft is None and bool(active))
+        self.edit.setText(tr("Découper et régler le volume") if resource.sound else tr("Reprendre cette image"))
+        self.edit.setToolTip(
+            tr("Garder un ou plusieurs morceaux du son, et comparer son volume à celui de l'original") if resource.sound
+            else tr("La recadrer ou retoucher son détourage")
+        )
         self.version_box.setVisible(bool(self.versions) and draft is not None)
         for path, box in self.versions.items():
             box.setChecked(path in included)
         self.undo.setVisible(draft is not None)
         self.restore.setVisible(bool(active) and draft is None)
-        for button in (self.pick, self.from_addon, self.undo, self.restore):
+        for button in (self.pick, self.from_addon, self.undo, self.restore, self.edit):
             button.setEnabled(not busy)
         self._filling = False
 
     def _show_new(self, look: Look | None, new: Shown | Sound | None, name: str, waiting: str, note: str) -> None:
         original = look.original if look is not None else None
-        missing = look.problem if look is not None else "Lecture…"
+        missing = look.problem if look is not None else tr("Lecture…")
         if self.resource is not None and self.resource.sound:
             if original is not self.sounds.sounds[LEFT] or original is None:
                 self.sounds.set_sound(LEFT, original if isinstance(original, Sound) else None, empty=missing)
             if new is not self.sounds.sounds[RIGHT] or new is None:
-                self.sounds.set_sound(RIGHT, new if isinstance(new, Sound) else None, note, waiting or "Pas de remplacement", name)
+                self.sounds.set_sound(RIGHT, new if isinstance(new, Sound) else None, note, waiting or tr("Pas de remplacement"), name)
         else:
             self.new_name.setText(name)
             self.pair.set_pair(
                 original if isinstance(original, Shown) else None, new if isinstance(new, Shown) else None,
-                (missing, waiting or "Pas de\nremplacement"),
+                (missing, waiting or tr("Pas de\nremplacement")),
             )
 
     # ------------------------------------------------------------------ dépôt d'un fichier

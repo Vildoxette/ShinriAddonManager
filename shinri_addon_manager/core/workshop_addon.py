@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Iterable
 
+from ..i18n import tr
 from .characters import Character
 from .content import Content, open_source
 from .errors import AddonNotFound, SamError, UnsupportedFormat
@@ -77,19 +78,21 @@ def open_addon(
         found = pipeline.expand([workshop_id])
         if found.collections:
             raise IsCollection(
-                f"Ce lien est celui de la collection « {found.collections[0].title} », pas d'un addon.",
-                hint="Ouvrez l'addon qui vous intéresse sur sa page, et collez son lien ici. Pour installer toute la "
-                "collection, collez-la plutôt dans « Installer un addon ».",
+                tr("Ce lien est celui de la collection « {0} », pas d'un addon.", found.collections[0].title),
+                hint=tr(
+                    "Ouvrez l'addon qui vous intéresse sur sa page, et collez son lien ici. Pour installer toute la "
+                    "collection, collez-la plutôt dans « Installer un addon »."
+                ),
             )
         look = pipeline.lookup(workshop_id)
-        raise AddonNotFound(f"« {look.title} » : {_lower_first(look.message)}" if look.title else look.message)
+        raise AddonNotFound(tr("« {0} » : {1}", look.title, _lower_first(look.message)) if look.title else look.message)
     if look.source is None:
         raise UnsupportedFormat(look.message)
-    say.step(f"Lecture de l'addon {look.title or workshop_id}...")
+    say.step(tr("Lecture de l'addon {0}...", look.title or workshop_id))
     progress = StageProgress(say, [("open", 70), ("models", 30)])
-    progress.begin("open", "Lecture de l'addon...")
+    progress.begin("open", tr("Lecture de l'addon..."))
     content = _open(pipeline, look, work_root, progress)
-    addon = OpenedAddon(workshop_id, look.title or content.title or f"Addon {workshop_id}", content)
+    addon = OpenedAddon(workshop_id, look.title or content.title or tr("Addon {0}", workshop_id), content)
     for need in pipeline.requirements_of([look]):
         if need.state is Availability.BASE_GAME:
             continue
@@ -103,15 +106,15 @@ def open_addon(
             pipeline.cancel.raise_if_cancelled()
             log.warning("Addon requis illisible : %s (%s)", need.addon.workshop_id, exc)
     pipeline.cancel.raise_if_cancelled()
-    progress.begin("models", "Analyse des modèles et des images...")
+    progress.begin("models", tr("Analyse des modèles et des images..."))
     official = {
         outfit.model: character.name if outfit.is_base else f"{character.name} ({outfit.name})"
         for character in characters for outfit in character.outfits
     }
     addon.models = analyze_models(content, pipeline.cancel.raise_if_cancelled, official)
     addon.images = find_images(content, characters)
-    say.progress(1.0, "Analyse terminée.")
-    say.success(f"« {addon.title} » : {len(addon.models.usable)} playermodel(s), {addon.sprites} sprite(s) de procès reconnu(s).")
+    say.progress(1.0, tr("Analyse terminée."))
+    say.success(tr("« {0} » : {1} playermodel(s), {2} sprite(s) de procès reconnu(s).", addon.title, len(addon.models.usable), addon.sprites))
     return addon
 
 

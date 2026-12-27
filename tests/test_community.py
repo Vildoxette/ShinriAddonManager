@@ -69,7 +69,7 @@ def fill(title: str, *, again: bool = False, collection: bool = False):  # noqa:
         dialog.promise.setChecked(True)
         if collection:
             dialog.way.select(1)
-            assert "2 fiches" in dialog.way_note.text()
+            assert dialog.way_note.text().startswith("2 packs")
         dialog.publish.click()
         assert pump(QApplication.instance(), lambda: bool(dialog.parcels), 30)
         return True
@@ -245,7 +245,7 @@ def test_share_a_single_change(screen, server):
     screen.settle()
 
     def only_music(dialog: ExportDialog) -> bool:
-        assert [e.key[-1] for e in dialog.tree.chosen] == [kit.MUSIC] and dialog.ok.isVisible() and dialog.way_box.isHidden()
+        assert [e.key[-1] for e in dialog.tree.chosen] == [kit.MUSIC] and dialog.ok.isVisible() and dialog.way.current == 0
         assert dialog.title.text() == dialog.tree.chosen[0].title  # titre proposé, à garder ou à changer
         return fill("Un thème de Kaguya")(dialog)
 

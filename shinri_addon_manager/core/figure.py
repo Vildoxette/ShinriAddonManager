@@ -4,7 +4,7 @@ Deux images d'une même expression n'ont ni les mêmes marges ni les mêmes acce
 ne dit donc rien de la taille du *personnage*. On cherche ici des repères qui, eux, se comparent :
 
 * la silhouette, une fois retiré ce qui est fin (mèche, lame, ruban, pointe de cape), donne la tête et le bas du corps ;
-* le visage, reconnu à la couleur de la peau et à ses deux yeux, révèle qu'on a pris un grand chapeau pour la tête.
+* le visage, qu'un détecteur reconnaît quelle que soit la coiffure, révèle qu'on a pris un grand chapeau pour la tête.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
 
+from .faces import find_faces
 from .images import Box, to_rgba
 from .masks import biggest, components, dilate, erode, opened, outside
 
@@ -50,6 +51,7 @@ class Figure:
     cut: bool  # l'image s'arrête avant les pieds (buste, mi-cuisses)
     head: Head
     top: float = 0.0  # haut du personnage, chapeau compris, mais sans ce qui est fin
+    hat: float = 0.0  # chapeau : hauteur de la tête coiffée. Celle de la tête, estimée d'après le visage, est moins précise
 
     @property
     def tall(self) -> float:
@@ -64,6 +66,7 @@ class Figure:
         return Figure(
             size, (round(left * across), round(top * down), round(right * across), round(bottom * down)),
             self.floor * down, self.cut, Head(head.crown * down, head.chin * down, head.middle * across), self.top * down,
+            self.hat * down,
         )
 
 
@@ -90,6 +93,7 @@ def find_figure(image: QImage) -> Figure | None:
     return Figure(
         (width, height), (left, top, right, bottom), top + figure.floor * down, figure.cut,
         Head(top + head.crown * down, top + head.chin * down, left + head.middle * across), top + figure.top * down,
+        figure.hat * down,
     )
 
 
@@ -109,12 +113,12 @@ def _examine(pixels: np.ndarray) -> Figure:
     head = _head(body)
     top = float(np.nonzero(body.any(1))[0][0])
     floor, cut = _bottom(solid, body, head)
-    face = _face(pixels, solid, body)
-    if face is not None and _under_hat(head, face, floor - head.crown):
-        bare = Head(face.chin - 1.4 * face.size, face.chin, face.middle)
-        if floor - bare.crown < 8.5 * bare.size:  # personne n'a la tête plus petite que cela : le visage est mal lu
-            head = bare
-    return Figure((width, height), (0, 0, width, height), floor, cut, head, top)
+    bare = _bare_head(pixels, solid, body, head, floor)
+    hat = 0.0
+    if bare is not None and floor - bare.crown < 8.5 * bare.size:  # personne n'a la tête plus petite que cela
+        hat, head = max(bare.chin, head.chin) - head.crown, bare
+        floor, cut = _bottom(solid, body, head)
+    return Figure((width, height), (0, 0, width, height), floor, cut, head, top, hat)
 
 
 # --------------------------------------------------------------------------- silhouette
@@ -234,6 +238,45 @@ def _cut_off(whole: np.ndarray, floor: int, height: int) -> bool:
 
 
 # --------------------------------------------------------------------------- visage
+
+_SEEN = 8  # votes à partir desquels un visage est crédible
+_CLEAR = 10  # votes à partir desquels on le croit même s'il est plus bas que la tête supposée
+_TALL = 1.17  # au-delà, ce que l'on a pris pour la tête est trop haut pour ce visage (sans chapeau : 0,95 à 1,07)
+_EYES, _CHIN = 0.42, 0.72  # hauteur des yeux et du menton dans le carré qui encadre un visage
+
+
+def _bare_head(pixels: np.ndarray, solid: np.ndarray, body: np.ndarray, head: Head, floor: float) -> Head | None:
+    """La tête sous un chapeau ou une coiffure démesurée, d'après son visage. None si la silhouette a déjà la bonne taille."""
+    size, middle = head.size, head.middle
+    centres = (middle - 0.7 * size, head.crown + 0.2 * size, middle + 0.7 * size, min(0.75 * len(body), head.crown + 1.9 * size))
+    spots = find_faces(pixels, centres, 0.35 * size, 1.4 * size)
+    if spots and spots[0].votes >= _SEEN:
+        face = spots[0]
+        eyes, centre = face.top + _EYES * face.side, face.left + face.side / 2
+        across = _across(body, eyes, centre)
+        real = face.side  # sans chapeau, une tête est aussi haute que ce carré, et que la chevelure est large à hauteur des yeux
+        if 0.6 * real < across < 1.35 * real:
+            real = (real * across) ** 0.5
+        below = eyes > head.chin and face.votes >= _CLEAR and face.side > 0.85 * size  # la silhouette s'est arrêtée au chapeau
+        if size < _TALL * real and not below:
+            return None
+        chin = head.chin if 0.55 < (head.chin - face.top) / face.side < 0.95 else face.top + _CHIN * face.side
+        return Head(chin - real, chin, centre)
+    seen = _face(pixels, solid, body)  # visage trop simple ou trop caché : on se fie à la couleur de la peau
+    if seen is None or not _under_hat(head, seen, floor - head.crown):
+        return None
+    return Head(seen.chin - 1.4 * seen.size, seen.chin, seen.middle)
+
+
+def _across(body: np.ndarray, y: float, x: float) -> float:
+    """Largeur de la silhouette à cette hauteur, autour de ce point."""
+    spans = []
+    for row in body[max(0, round(y) - 3) : round(y) + 4]:
+        starts, ends = _runs(row)
+        around = np.nonzero((starts <= x) & (ends > x))[0]
+        if len(around):
+            spans.append(int(ends[around[0]] - starts[around[0]]))
+    return float(np.median(spans)) if spans else 0.0
 
 
 @dataclass(frozen=True)

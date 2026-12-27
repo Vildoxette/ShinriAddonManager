@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..constants import GMAD_PREFER_64BIT_FROM
+from ..i18n import tr
 from .errors import ConfigError, ExtractionError
 from .procutil import ProcessResult, run_process
 from .reporter import CancelToken
@@ -43,8 +44,8 @@ def run_gmad_extract(
     """
     if not gmad.is_file():
         raise ConfigError(
-            f"gmad.exe est introuvable : {gmad}",
-            hint="Il est fourni avec Garry's Mod (dossier GarrysMod\\bin). Indiquez son chemin dans les Paramètres.",
+            tr("gmad.exe est introuvable : {0}", gmad),
+            hint=tr("Il est fourni avec Garry's Mod (dossier GarrysMod\\bin). Indiquez son chemin dans les Paramètres."),
         )
     out_dir.mkdir(parents=True, exist_ok=True)
     try:
@@ -57,6 +58,6 @@ def run_gmad_extract(
         )
     except OSError as exc:
         raise ExtractionError(
-            f"Impossible de lancer gmad.exe : {describe_oserror(exc, gmad)}",
+            tr("Impossible de lancer gmad.exe : {0}", describe_oserror(exc, gmad)),
             detail=str(exc),
         ) from exc

@@ -54,6 +54,10 @@ IS-Net « anime » (détourage précis, facultatif, téléchargé seulement si v
     Copyright (c) 2022 SkyTNT. Licence Apache, version 2.0 : https://www.apache.org/licenses/LICENSE-2.0
     https://github.com/SkyTNT/anime-segmentation
 
+lbpcascade_animeface — taille du visage sous un chapeau (fichier visages.npz, converti pour NumPy)
+    Copyright (C) 2011 by nagadomi@nurs.or.jp. Licence MIT, reproduite plus bas.
+    https://github.com/nagadomi/lbpcascade_animeface
+
 Montserrat ExtraBold Italic — police des titres (fichier titres.ttf)
     Copyright 2011 The Montserrat Project Authors (https://github.com/JulietaUla/Montserrat). Licence SIL Open Font License 1.1,
     reproduite plus bas.

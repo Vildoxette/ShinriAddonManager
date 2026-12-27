@@ -1,9 +1,10 @@
 """Personnages de Shinri Trial : nom affiché en jeu, modèle 3D, bras et dossier de sprites de chacun.
 
 Ces informations ne sont pas devinées. Quand on rejoint un serveur, Garry's Mod garde une copie des scripts du jeu dans
-``garrysmod\\cache\\lua`` ; on y lit la définition officielle des personnages, leurs tenues et leurs noms français. Si le
-jeu ajoute un personnage ou change un chemin, le logiciel suit donc de lui-même. Une copie relevée le 26/12/2026 est
-livrée avec le logiciel (``assets/personnages.json``) pour le cas où ce cache est vide.
+``garrysmod\\cache\\lua`` ; on y lit la définition officielle des personnages, leurs tenues et leurs noms dans la langue du
+joueur. Si le jeu ajoute un personnage ou change un chemin, le logiciel suit donc de lui-même. Une copie relevée le
+26/12/2026 est livrée avec le logiciel (``assets/personnages.json``, et ``assets/personnages_langues.json`` pour les noms
+anglais et russes) pour le cas où ce cache est vide.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Iterable
 
+from ..i18n import SOURCE, language, phrase, tr
 from ..resources import resource_path
 from .lua_text import LuaSyntaxError, calls, parse_value
 from .reporter import CancelToken
@@ -26,12 +28,13 @@ from .reporter import CancelToken
 log = logging.getLogger("sam.characters")
 
 EMBEDDED_FILE = "assets/personnages.json"
-BASE_OUTFIT = "Tenue de base"
+NAMES_FILE = "assets/personnages_langues.json"
+BASE_OUTFIT = tr("Tenue de base")
 SPECTATOR = "spectator"
 
 _SERIES = {
-    1: "Danganronpa 1", 2: "Danganronpa 2", 3: "Danganronpa V3", 4: "Danganronpa Another Episode",
-    5: "Danganronpa Zero", 10: "Hôtes",
+    1: tr("Danganronpa 1"), 2: tr("Danganronpa 2"), 3: tr("Danganronpa V3"), 4: tr("Danganronpa Another Episode"),
+    5: tr("Danganronpa Zero"), 10: tr("Hôtes"),
 }
 
 # Cache Lua : 32 octets d'empreinte, puis le script compressé en LZMA « alone ».
@@ -66,6 +69,12 @@ class Character:
     title: str = ""  # P'tite Comédienne Ultime
     series: str = ""
     outfits: tuple[Outfit, ...] = field(default_factory=tuple)
+    common: str = ""  # Kotoko Utsugi aussi pour un joueur russe
+
+    @property
+    def common_name(self) -> str:
+        """Nom des dossiers, des packs et des fiches du Workshop communautaire : le même dans toutes les langues."""
+        return self.common or self.name
 
     @property
     def label(self) -> str:
@@ -94,7 +103,8 @@ def clean_path(path: object) -> str:
 class GameScripts:
     definitions: str = ""
     skins: str = ""
-    names: str = ""
+    names: str = ""  # dans la langue du joueur, sinon en anglais
+    common: str = ""  # en anglais ou en français : les noms y sont les mêmes
 
 
 def read_cached_script(path: Path) -> str:
@@ -113,7 +123,7 @@ def _names_language(text: str) -> str:
     if "characters" not in head or "rpname" not in head:
         return ""
     word = re.search(r"\bunknown\s*=\s*['\"]([^'\"]+)", head)
-    return {"Inconnu": "fr", "Unknown": "en"}.get(word[1], "autre") if word else ""
+    return {"Inconnu": "fr", "Unknown": "en", "Неизвестно": "ru"}.get(word[1], "") if word else ""
 
 
 def find_scripts(cache_dir: Path, cancel: CancelToken | None = None) -> GameScripts:
@@ -124,23 +134,21 @@ def find_scripts(cache_dir: Path, cancel: CancelToken | None = None) -> GameScri
     except OSError:
         return GameScripts()
     found = GameScripts()
-    english = ""
+    names: dict[str, str] = {}
     for _when, path in sorted(files, reverse=True):
         if cancel is not None:
             cancel.raise_if_cancelled()
-        if found.definitions and found.skins and found.names:
+        if found.definitions and found.skins and language() in names and ("en" in names or "fr" in names):
             break
         text = read_cached_script(Path(path))
         if not found.definitions and ".assetsFolder" in text and text.count("systems.character.Create(") > 10:
             found.definitions = text
         elif not found.skins and ".skins" in text and text.count("assetsFolder") > 10 and "systems.character.Get(" in text:
             found.skins = text
-        elif not found.names and (language := _names_language(text)):
-            if language == "fr":
-                found.names = text
-            elif language == "en":
-                english = english or text
-    found.names = found.names or english
+        elif spoken := _names_language(text):
+            names.setdefault(spoken, text)
+    found.common = names.get("en") or names.get("fr", "")
+    found.names = names.get(language()) or found.common
     return found
 
 
@@ -179,14 +187,14 @@ def _skin_outfits(text: str, names: dict) -> dict[str, list[Outfit]]:
             group = outfits.setdefault(match[1], [])
             group.append(Outfit(skin_id, title, model, arms, sprites))
             if jack := clean_path(data.get("jackModel")):  # second visage de Toko Fukawa
-                group.append(Outfit(f"{skin_id}:jack", f"{title} (Genocide Jack)", jack, arms))
+                group.append(Outfit(f"{skin_id}:jack", tr("{0} (Genocide Jack)", title), jack, arms))
     return outfits
 
 
 def parse_characters(scripts: GameScripts, fallback: Iterable[Character] = ()) -> list[Character]:
     """Personnages définis par ces scripts, dans l'ordre du jeu. ``fallback`` complète les noms ou tenues manquants."""
     known = {c.id: c for c in fallback}
-    names = _names_table(scripts.names)
+    names, common = _names_table(scripts.names), _names_table(scripts.common)
     folders = {m[1]: clean_path(m[2]) for m in _FOLDER.finditer(scripts.definitions)}
     skins = _skin_outfits(scripts.skins, names)
     found: list[tuple[tuple, Character]] = []
@@ -199,13 +207,14 @@ def parse_characters(scripts: GameScripts, fallback: Iterable[Character] = ()) -
             continue
         old = known.get(cid)
         name = _text(names.get(cid), "rpname") or (old.name if old else "") or _text(data, "rpname") or cid
+        shared = (old.common_name if old else "") or _text(common.get(cid), "rpname") or name
         title = _text(names.get(cid), "name") or (old.title if old else "") or _text(data, "name")
         base = Outfit("", BASE_OUTFIT, model, "", folders.get(cid, ""))
         extra = skins.get(cid) if scripts.skins else (old.outfits[1:] if old else ())
         collection = data.get("collection") if isinstance(data.get("collection"), int) else 99
         number = data.get("number") if isinstance(data.get("number"), int) else 99
         found.append(
-            ((collection, number), Character(cid, name, title, _SERIES.get(collection, "Autres"), (base, *(extra or ()))))
+            ((collection, number), Character(cid, name, title, _SERIES.get(collection, tr("Autres")), (base, *(extra or ())), shared))
         )
     return [character for _order, character in sorted(found, key=lambda item: item[0])]
 
@@ -214,18 +223,77 @@ def parse_characters(scripts: GameScripts, fallback: Iterable[Character] = ()) -
 
 
 def to_json(characters: list[Character]) -> dict:
-    return {"version": 1, "characters": [asdict(c) for c in characters]}
+    return {"version": 1, "characters": [{key: value for key, value in asdict(c).items() if key != "common"} for c in characters]}
 
 
-def from_json(data: dict) -> list[Character]:
+def names_json(characters: list[Character]) -> dict:
+    """Noms de ces personnages, à ranger dans ``assets/personnages_langues.json``."""
+    return {
+        "base": BASE_OUTFIT,
+        "names": {c.id: c.name for c in characters},
+        "titles": {c.id: c.title for c in characters},
+        "outfits": {o.id: o.name for c in characters for o in c.outfits if not o.is_base},
+    }
+
+
+def from_json(data: dict, words: dict | None = None) -> list[Character]:
+    """``words`` : noms dans une autre langue. Ce qui n'y figure pas reste en français."""
+    names, titles, outfits = ((words or {}).get(key) or {} for key in ("names", "titles", "outfits"))
     return [
-        Character(c["id"], c["name"], c["title"], c["series"], tuple(Outfit(**o) for o in c["outfits"]))
+        Character(
+            c["id"], names.get(c["id"], c["name"]), titles.get(c["id"], c["title"]), tr(c["series"]),
+            tuple(Outfit(**o | {"name": outfits.get(o["id"], o["name"]) if o["id"] else BASE_OUTFIT}) for o in c["outfits"]), c["name"],
+        )
         for c in data["characters"]
     ]
 
 
+@lru_cache(maxsize=1)
+def _words() -> dict[str, dict]:
+    return json.loads(resource_path(NAMES_FILE).read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=1)
+def _embedded() -> tuple[Character, ...]:
+    data = json.loads(resource_path(EMBEDDED_FILE).read_text(encoding="utf-8"))
+    return tuple(from_json(data, None if language() == SOURCE else _words().get(language())))
+
+
 def embedded_characters() -> list[Character]:
-    return from_json(json.loads(resource_path(EMBEDDED_FILE).read_text(encoding="utf-8")))
+    return list(_embedded())
+
+
+@lru_cache(maxsize=1)
+def _spellings() -> dict[tuple[str, str], tuple[str, set[str]]]:
+    """(personnage, tenue) → nom dans la langue du joueur, et tous ceux qu'il a dans les trois langues. Tenue « * » : le
+    personnage lui-même."""
+    files = [from_json(json.loads(resource_path(EMBEDDED_FILE).read_text(encoding="utf-8")), words) for words in (None, *_words().values())]
+    base = {phrase("Tenue de base"), *(words["base"] for words in _words().values())}
+    found: dict[tuple[str, str], tuple[str, set[str]]] = {}
+    for character, *others in zip(_embedded(), *files):
+        found[character.id, "*"] = character.name, {c.name for c in others}
+        for outfit, *same in zip(character.outfits, *(c.outfits for c in others)):
+            found[character.id, outfit.id] = outfit.name, base if outfit.is_base else {o.name for o in same}
+    return found
+
+
+def shown_names(character_id: str, character: str, outfit_id: str, outfit: str) -> tuple[str, str]:
+    """(personnage, tenue) dans la langue du joueur, d'après les noms enregistrés, peut-être quand il en parlait une autre."""
+    name, spellings = _spellings().get((character_id, "*"), (character, set()))
+    if character not in spellings:
+        return character, outfit  # personnage ajouté par une mise à jour du jeu, ou qui a changé de numéro
+    look, spellings = _spellings().get((character_id, outfit_id), (outfit, set()))
+    return name, look if outfit in spellings else outfit
+
+
+@lru_cache(maxsize=1)
+def _by_common_name() -> dict[str, str]:
+    return {c.common_name: c.name for c in _embedded()}
+
+
+def shown_person(common: str) -> str:
+    """Nom d'un personnage dans la langue du joueur, d'après celui que donnent les packs."""
+    return _by_common_name().get(common, common)
 
 
 @lru_cache(maxsize=1)

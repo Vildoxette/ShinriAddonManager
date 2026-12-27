@@ -20,6 +20,7 @@ from PySide6.QtNetwork import QNetworkAccessManager, QNetworkProxy, QNetworkProx
 from ..constants import APP_DIR_NAME, APP_VERSION
 from ..core.errors import NetworkError, OperationCancelled
 from ..core.reporter import CancelToken
+from ..i18n import tr
 
 log = logging.getLogger("sam.net")
 
@@ -80,10 +81,10 @@ def _outcome(reply: QNetworkReply) -> str | NetworkError:
     if reply.error() == QNetworkReply.NetworkError.NoError:
         if status is None or 200 <= int(status) < 300:
             return bytes(reply.readAll().data()).decode("utf-8", "replace")
-        return NetworkError(f"Réponse inattendue du site (code {status}).", status=int(status))
+        return NetworkError(tr("Réponse inattendue du site (code {0}).", status), status=int(status))
     if status is not None and int(status) >= 400:
-        return NetworkError(f"Le site a répondu par une erreur (code {status}).", status=int(status))
-    return NetworkError("Connexion impossible.", detail=reply.errorString())
+        return NetworkError(tr("Le site a répondu par une erreur (code {0}).", status), status=int(status))
+    return NetworkError(tr("Connexion impossible."), detail=reply.errorString())
 
 
 def fetch_pages(urls: list[str], cancel: CancelToken | None = None) -> dict[str, str | NetworkError]:
@@ -106,13 +107,13 @@ def fetch_pages(urls: list[str], cancel: CancelToken | None = None) -> dict[str,
                 if reply.isFinished():
                     results[url] = _outcome(reply)
                 elif reply.bytesAvailable() > MAX_BYTES:
-                    results[url] = NetworkError("Page anormalement volumineuse : lecture abandonnée.", status=413)
+                    results[url] = NetworkError(tr("Page anormalement volumineuse : lecture abandonnée."), status=413)
                 else:
                     continue
                 shiboken6.delete(active.pop(url))
             failed = next((r for r in results.values() if isinstance(r, NetworkError) and r.status is None), None)
             if failed is not None or time.monotonic() > deadline:  # pas de connexion : inutile d'essayer les autres
-                error = failed or NetworkError("Le site met trop de temps à répondre.")
+                error = failed or NetworkError(tr("Le site met trop de temps à répondre."))
                 results.update({url: error for url in [*active, *waiting]})
                 break
             if active:
@@ -172,7 +173,7 @@ def _download(
     """Un essai, à la suite de ce qui est déjà enregistré."""
     for _ in range(MAX_REDIRECTS + 1):
         if not trusted(address):
-            raise NetworkError("Le téléchargement a été renvoyé vers un site inattendu.", detail=address.toString())
+            raise NetworkError(tr("Le téléchargement a été renvoyé vers un site inattendu."), detail=address.toString())
         request = _request(address.toString(QUrl.ComponentFormattingOption.FullyEncoded))
         request.setTransferTimeout(DOWNLOAD_STALL)
         policy = QNetworkRequest.RedirectPolicy.ManualRedirectPolicy
@@ -190,17 +191,17 @@ def _download(
                 continue
             failure = _outcome(reply)
             if isinstance(failure, NetworkError) and failure.status is None:
-                cut = "La connexion a été coupée pendant le téléchargement." if handle.tell() else failure.message
+                cut = tr("La connexion a été coupée pendant le téléchargement.") if handle.tell() else failure.message
                 raise _Dropped(cut, detail=failure.detail)
             if isinstance(failure, NetworkError):
                 raise failure
             if handle.tell() != size:
-                raise _Dropped("Le téléchargement s'est interrompu avant la fin.")
+                raise _Dropped(tr("Le téléchargement s'est interrompu avant la fin."))
             return
         finally:
             reply.abort()
             shiboken6.delete(reply)
-    raise NetworkError("Le téléchargement a été renvoyé trop de fois.")
+    raise NetworkError(tr("Le téléchargement a été renvoyé trop de fois."))
 
 
 def _status(reply: QNetworkReply) -> int:
@@ -227,12 +228,12 @@ def _receive(
                     handle.seek(0)
                     handle.truncate()
                 if status == 206 and not resumed:
-                    raise _Dropped("Le téléchargement n'a pas pu reprendre.")
+                    raise _Dropped(tr("Le téléchargement n'a pas pu reprendre."))
             if status not in (200, 206):
                 continue  # texte d'une erreur ou d'une redirection
             handle.write(data)
             if handle.tell() > size:
-                raise NetworkError("Le fichier reçu est plus gros que prévu.")
+                raise NetworkError(tr("Le fichier reçu est plus gros que prévu."))
             if progress is not None:
                 progress(handle.tell())
         elif finished:

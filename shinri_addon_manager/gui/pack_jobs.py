@@ -10,17 +10,21 @@ from pathlib import Path
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QRectF
 from PySide6.QtGui import QColor, QImage, QPainter
 
+from ..core.bundles import Bundle, is_bundle, read_bundle, write_bundle
 from ..core.content import FolderContent
 from ..core.errors import OperationCancelled, SamError
 from ..core.images import read_image, shrink
 from ..core.kept_images import FOLDER as IMAGES, KeptImages
 from ..core.pack_engine import Exportable, PackEngine, Review
 from ..core.pack_store import InstalledPack, PackStore
-from ..core.packs import Pack, PackItem, open_pack
+from ..core.packs import SUFFIX, Pack, PackItem, PackWriter, open_pack
 from ..core.reporter import CancelToken, Reporter
 from ..core.resources import ResourceIndex, build_index
+from ..core.safefs import remove_tree
+from ..core.share_code import InvalidCodeError, Shared, decode, encode, fits
 from ..core.sprite_builder import load_preview
 from ..core.workshop_addon import OpenedAddon, open_addon
+from ..i18n import tr
 from .replace_jobs import Workshop
 from .theme import COLORS
 from .workers import Job
@@ -110,6 +114,81 @@ def export_job(packs: PackShop, exports: list[Export]) -> Job:
     return job
 
 
+def bundle_job(packs: PackShop, exports: list[Export], extra: list[Path], bundle: Bundle, target: Path) -> Job:
+    """Fabrique les packs d'une collection, puis les réunit dans un seul fichier avec ceux déjà enregistrés."""
+
+    def job(reporter: Reporter, cancel: CancelToken) -> None:
+        export_job(packs, exports)(Part(reporter, 0.0, 0.9, ""), cancel)
+        for path in extra:
+            open_pack(path)  # mieux vaut découvrir maintenant qu'il est abîmé
+        reporter.progress(0.92, tr("Écriture de la collection..."))
+        bundle.members = [one.path for one in exports] + extra
+        write_bundle(target, bundle)
+        reporter.progress(1.0, tr("Terminé"))
+
+    return job
+
+
+def code_job(packs: PackShop, exports: list[Export], extra: list[Path], shared: Shared) -> Job:
+    """Code qui contient ces packs. Rien n'est envoyé nulle part."""
+
+    def job(reporter: Reporter, cancel: CancelToken) -> str:
+        for number, one in enumerate(exports):
+            cancel.raise_if_cancelled()
+            reporter.progress(number / max(1, len(exports)), one.pack.title)
+            one.pack.items = [element.make(PackWriter()) for element in one.elements]
+            shared.packs.append(one.pack)
+        for path in extra:
+            pack = open_pack(path).pack
+            if not all(fits(item) for item in pack.items):
+                raise InvalidCodeError(
+                    tr("« {0} » contient des images ou des sons d'un PC : un code ne peut pas les transporter.", pack.title),
+                    hint=tr("Retirez ce pack de la collection, ou enregistrez un fichier."),
+                )
+            shared.packs.append(pack)
+        return encode(shared)
+
+    return job
+
+
+@dataclass
+class Arrival:
+    """Ce qu'un ami a envoyé : un ou plusieurs packs, et la collection qui les réunit s'il y en a une."""
+
+    received: list["Received"]
+    title: str = ""
+    author: str = ""
+    description: str = ""
+    cover: bytes = b""
+    collection: tuple[str, str] = ("", "")
+
+
+def arrival_job(packs: PackShop, source: Path | str) -> Job:
+    """Ouvre un fichier (pack ou collection) ou un code. Rien n'est encore installé."""
+
+    def job(_reporter: Reporter, _cancel: CancelToken) -> Arrival:
+        folder = packs.work / "recus"
+        if isinstance(source, Path):
+            if not is_bundle(source):
+                return Arrival([Received(source)])
+            bundle = read_bundle(source, folder)
+            received = [Received(path, tr("Pack {0}", number)) for number, path in enumerate(bundle.members, 1)]
+            return Arrival(received, bundle.title, bundle.author, bundle.description, bundle.cover, (bundle.id, bundle.title))
+        shared = decode(source)
+        remove_tree(folder, ignore_errors=True)
+        folder.mkdir(parents=True, exist_ok=True)
+        received = []
+        for number, pack in enumerate(shared.packs, 1):
+            path = folder / f"{number}{SUFFIX}"
+            PackWriter().write(pack, path)
+            received.append(Received(path, pack.title))
+        if not shared.collection:
+            return Arrival(received)
+        return Arrival(received, shared.title, shared.author, shared.description, b"", (shared.id, shared.title))
+
+    return job
+
+
 @dataclass
 class Received:
     """Un pack reçu : son fichier, et sa fiche s'il vient du Workshop communautaire."""
@@ -129,7 +208,7 @@ def review_job(packs: PackShop, received: list[Received]) -> Job:
         engine = packs.engine(Reporter(), cancel)
         for number, one in enumerate(received):
             cancel.raise_if_cancelled()
-            reporter.progress(number / len(received), "Lecture du pack..." if len(received) == 1 else f"Lecture de « {one.title} »...")
+            reporter.progress(number / len(received), tr("Lecture du pack...") if len(received) == 1 else tr("Lecture de « {0} »...", one.title))
             one.review = None
             if one.path is None:
                 continue
@@ -170,13 +249,13 @@ def apply_job(packs: PackShop, chosen: list[Chosen], collection: tuple[str, str]
                 if len(chosen) == 1:
                     raise
                 log.warning("Pack « %s » non appliqué : %s", one.title, exc)
-                reporter.log("warning", f"« {one.title} » n'a pas pu être appliqué : {exc.message}")
-                failed.append(f"« {one.title} » ({exc.message})")
+                reporter.log("warning", tr("« {0} » n'a pas pu être appliqué : {1}", one.title, exc.message))
+                failed.append(tr("« {0} » ({1})", one.title, exc.message))
         if not done:
-            raise SamError("Aucun pack n'a pu être appliqué : " + " ; ".join(failed))
-        name = f"Collection « {collection[1]} » : " if collection[1] else ""
+            raise SamError(tr("Aucun pack n'a pu être appliqué : ") + tr(" ; ").join(failed))
+        name = tr("Collection « {0} » : ", collection[1]) if collection[1] else ""
         many = "s" if len(done) > 1 else ""
-        return f"{name}{len(done)} pack{many} installé{many}." + (f" En échec : {' ; '.join(failed)}." if failed else "")
+        return tr("{0}{1} pack{2} installé{2}.", name, len(done), many) + (tr(" En échec : {0}.", tr(' ; ').join(failed)) if failed else "")
 
     return job
 
@@ -188,7 +267,7 @@ def remove_pack_job(packs: PackShop, pack_ids: list[str], title: str = "") -> Jo
         message = ""
         for number, pack_id in enumerate(pack_ids):
             message = packs.engine(Part(reporter, number / len(pack_ids), 1 / len(pack_ids), ""), cancel).remove(pack_id)
-        return f"Collection « {title} » retirée : votre configuration précédente est de retour." if title else message
+        return tr("Collection « {0} » retirée : votre configuration précédente est de retour.", title) if title else message
 
     return job
 

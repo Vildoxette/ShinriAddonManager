@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 from ..constants import WORKSHOP_DEPENDENTS_URL, WORKSHOP_PAGE_URL
+from ..i18n import tr
 from .errors import NetworkError
 from .reporter import CancelToken
 from .safefs import atomic_write_json
@@ -53,7 +54,7 @@ class AddonRef:
 
     @property
     def name(self) -> str:
-        return self.title or f"Addon {self.workshop_id}"
+        return self.title or tr("Addon {0}", self.workshop_id)
 
 
 @dataclass(frozen=True)
@@ -292,7 +293,7 @@ class SteamPages:
                 pages[wid] = None
             elif self.reachable:
                 self._paused_until = self._clock() + RETRY_AFTER
-                reason = f"{answer.message} {answer.detail or ''}".strip() if isinstance(answer, NetworkError) else "pas de réponse"
+                reason = f"{answer.message} {answer.detail or ''}".strip() if isinstance(answer, NetworkError) else tr("pas de réponse")
                 log.warning("Steam injoignable : %s", reason)
         return pages
 

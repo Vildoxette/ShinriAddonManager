@@ -17,6 +17,7 @@ from ..core.replacements import Origin
 from ..core.reporter import CancelToken, Reporter
 from ..core.retouch import Stroke, retouched
 from ..core.sprite_builder import SpriteSource
+from ..i18n import tr
 from .workers import Job
 
 if TYPE_CHECKING:  # numpy n'est chargé qu'à la première image
@@ -81,13 +82,13 @@ class Photo:
     def note(self) -> str:
         """Pourquoi le fond n'a pas été supprimé."""
         kept = self.backdrop is not None and self.backdrop.kind == "detailed" and not self.backdrop.guided
-        return "Aucun personnage ne se détache de ce fond : il est conservé" if kept else ""
+        return tr("Aucun personnage ne se détache de ce fond : il est conservé") if kept else ""
 
 
 def read_photo(path: Path) -> Photo:
     """Lit un fichier du joueur. Lève OSError."""
     if path.stat().st_size > MAX_FILE:
-        raise OSError(0, "fichier trop volumineux")
+        raise OSError(0, tr("fichier trop volumineux"))
     return Photo(path.name, str(path), path.read_bytes())
 
 
@@ -110,12 +111,12 @@ def examine_job(photos: Iterable[Photo], remove: bool, segmenter: "Segmenter") -
             except SamError as exc:
                 photo.error = exc.message
             tell(photo)
-        reporter.progress(0, "Recherche des personnages...")
+        reporter.progress(0, tr("Recherche des personnages..."))
         silhouettes = segmenter.run([(photo.mark, image) for photo, image in images], cancel)
         for index, ((photo, image), silhouette) in enumerate(zip(images, _padded(silhouettes))):
             if cancel.cancelled:
                 break
-            reporter.progress(index / len(images), f"Suppression du fond de « {photo.name} »")
+            reporter.progress(index / len(images), tr("Suppression du fond de « {0} »", photo.name))
             cutter = examine(photo, image, True, silhouette)
             photo.cutter = cutter if len(photos) == 1 else None
             tell(photo)

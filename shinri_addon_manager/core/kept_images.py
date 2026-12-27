@@ -1,7 +1,7 @@
-"""Images du joueur conservées par le logiciel.
+"""Images et sons du joueur conservés par le logiciel.
 
-Le jeu reçoit une image déjà cadrée. Pour pouvoir la recadrer ou revoir son détourage bien après, même si le fichier du
-joueur a été déplacé ou le pack désinstallé, on garde ici une copie de l'image de départ, désignée par son empreinte.
+Le jeu reçoit une image déjà cadrée, ou un son déjà découpé. Pour pouvoir y revenir bien après, même si le fichier du joueur a
+été déplacé ou le pack désinstallé, on garde ici une copie du fichier de départ, désignée par son empreinte.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ class KeptImages:
 
     def save(self, data: bytes) -> str:
         """Nom sous lequel retrouver cette image. « » si le disque refuse : c'est un confort, pas une nécessité."""
-        name = f"{hashlib.sha256(data).hexdigest()[:32]}.{_suffix(data)}"
+        name = f"{hashlib.sha256(data).hexdigest()[:32]}.{suffix_of(data)}"
         path = self.folder / name
         try:
             if not path.is_file() or path.stat().st_size != len(data):
@@ -60,6 +60,15 @@ class KeptImages:
         return removed
 
 
-def _suffix(data: bytes) -> str:
-    known = {b"\x89PNG": "png", b"\xff\xd8\xff": "jpg", b"VTF\0": "vtf", b"RIFF": "webp", b"GIF8": "gif", b"BM": "bmp"}
-    return next((suffix for start, suffix in known.items() if data.startswith(start)), "img")
+_KNOWN = {
+    b"\x89PNG": "png", b"\xff\xd8\xff": "jpg", b"VTF\0": "vtf", b"GIF8": "gif", b"BM": "bmp", b"ID3": "mp3", b"OggS": "ogg", b"fLaC": "flac",
+    b"FORM": "aiff",
+}
+
+
+def suffix_of(data: bytes) -> str:
+    if data[:4] == b"RIFF":
+        return "wav" if data[8:12] == b"WAVE" else "webp"
+    if data[:1] == b"\xff" and len(data) > 1 and data[1] & 0xE6 == 0xE2:  # MPEG, couche III
+        return "mp3"
+    return next((suffix for start, suffix in _KNOWN.items() if data.startswith(start)), "img")

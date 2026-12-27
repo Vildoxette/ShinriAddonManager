@@ -10,9 +10,10 @@ from PySide6.QtWidgets import (
     QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from ..core.community import CATEGORIES, REASONS, Card, Collection, Page, Sheet, author_key, save_key
+from ..core.community import CATEGORIES, REASONS, Card, Collection, Page, Sheet, author_key, category, save_key
 from ..core.errors import SamError
 from ..core.resources import Kind
+from ..i18n import decimal, tr
 from .addons_tab import format_date
 from .community_api import (
     CommunityApi, Download, OpenedSheet, Place, Search, count_job, covers_job, download_job, mine_job, place_job, publish_job, remembered,
@@ -37,11 +38,11 @@ COVER = (272, 153)
 
 
 def megabytes(size: int) -> str:
-    return f"{max(size / 1e6, 0.1):.1f} Mo".replace(".", ",")
+    return decimal(tr("{0:.1f} Mo", max(size / 1e6, 0.1)))
 
 
 def times(count: int) -> str:
-    return "nouveau" if not count else f"{count} installation{'s' if count > 1 else ''}"
+    return tr("nouveau") if not count else tr("{0} installation{1}", count, 's' if count > 1 else '')
 
 
 def _icon_of(card: Card) -> str:
@@ -77,7 +78,7 @@ class PackCard(QFrame):
         self.setFixedWidth(COVER[0] + 24)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self.setAccessibleName(f"{card.title}, par {card.author}")
+        self.setAccessibleName(tr("{0}, par {1}", card.title, card.author))
         column = QVBoxLayout(self)
         column.setContentsMargins(11, 11, 11, 12)
         column.setSpacing(4)
@@ -87,12 +88,12 @@ class PackCard(QFrame):
         column.addWidget(self.cover)
         column.addSpacing(3)
         column.addWidget(_lines(text_label(card.title, "headline"), 2))
-        column.addWidget(hint_label(f"Par {card.author} · {times(card.downloads)}"))
+        column.addWidget(hint_label(tr("Par {0} · {1}", card.author, times(card.downloads))))
         column.addWidget(_lines(hint_label(card.contents), 2))
-        states = {"masque": "Masqué après des signalements", "attente": "En attente de validation"}
-        text = states.get(card.state, "") or ("" if not installed else "● Mise à jour disponible" if installed < card.version else "● Installé")
+        states = {"masque": tr("Masqué après des signalements"), "attente": tr("En attente de validation")}
+        text = states.get(card.state, "") or ("" if not installed else tr("● Mise à jour disponible") if installed < card.version else tr("● Installé"))
         self.badge = text_label(text, "badge")
-        set_property(self.badge, "tone", "on" if text == "● Installé" else "wait")
+        set_property(self.badge, "tone", "on" if text == tr("● Installé") else "wait")
         self.badge.setVisible(bool(text))
         column.addWidget(self.badge)
         column.addStretch(1)
@@ -124,7 +125,7 @@ class SheetDialog(QDialog):
         column = QVBoxLayout(body)
         column.setContentsMargins(26, 22, 26, 12)
         column.setSpacing(10)
-        self.cover = Thumb(820, 300, "Pas d'aperçu")
+        self.cover = Thumb(820, 300, tr("Pas d'aperçu"))
         self._images = opened.images
         if opened.images:
             self.cover.show_image(opened.images[0])
@@ -133,7 +134,7 @@ class SheetDialog(QDialog):
             strip = QHBoxLayout()
             strip.setSpacing(8)
             for number, image in enumerate(opened.images):
-                small = make_button("", "flat", tooltip=f"Aperçu {number + 1}")
+                small = make_button("", "flat", tooltip=tr("Aperçu {0}", number + 1))
                 thumb = Thumb(96, 60)
                 thumb.show_image(image)
                 small.setIcon(thumb.pixmap())
@@ -144,7 +145,7 @@ class SheetDialog(QDialog):
             column.addLayout(strip)
         column.addWidget(text_label(card.title, "page"))
         facts = (
-            f"Par {card.author}", f"mis à jour le {format_date(card.updated_at)}", f"version {card.version}",
+            tr("Par {0}", card.author), tr("mis à jour le {0}", format_date(card.updated_at)), tr("version {0}", card.version),
             "" if card.collection else megabytes(card.size), times(card.downloads),
         )
         column.addWidget(hint_label(" · ".join(fact for fact in facts if fact)))
@@ -154,28 +155,28 @@ class SheetDialog(QDialog):
             column.addWidget(text)
         self.members: dict[str, QPushButton] = {}
         if card.collection:
-            column.addWidget(section_label(f"{len(sheet.members)} packs dans cette collection"))
+            column.addWidget(section_label(tr("{0} packs dans cette collection", len(sheet.members))))
             if sheet.lost:
-                column.addWidget(hint_label(f"{sheet.lost} pack(s) de cette collection ont été retirés depuis par leur auteur."))
+                column.addWidget(hint_label(tr("{0} pack(s) de cette collection ont été retirés depuis par leur auteur.", sheet.lost)))
             for one in sheet.members:
                 row = QHBoxLayout()
                 row.setSpacing(12)
                 texts = QVBoxLayout()
                 texts.setSpacing(1)
                 texts.addWidget(text_label(one.title, "headline"))
-                texts.addWidget(hint_label(" · ".join(t for t in (f"Par {one.author}", one.contents) if t)))
+                texts.addWidget(hint_label(" · ".join(t for t in (tr("Par {0}", one.author), one.contents) if t)))
                 row.addLayout(texts, 1)
-                see = make_button("Voir la fiche", "small")
+                see = make_button(tr("Voir la fiche"), "small")
                 see.clicked.connect(lambda _on=False, wid=one.id: self._see(wid))
                 self.members[one.id] = see
                 row.addWidget(see)
                 column.addLayout(row)
         if sheet.dependencies:
-            column.addWidget(section_label("Addons du Workshop nécessaires"))
+            column.addWidget(section_label(tr("Addons du Workshop nécessaires")))
             for need in sheet.dependencies[:12]:
                 row = QHBoxLayout()
                 row.addWidget(text_label(need.title), 1)
-                page = make_button("Page Workshop", "link")
+                page = make_button(tr("Page Workshop"), "link")
                 page.clicked.connect(lambda _on=False, wid=need.id: open_workshop_pages([wid]))
                 row.addWidget(page)
                 column.addLayout(row)
@@ -183,9 +184,9 @@ class SheetDialog(QDialog):
         for group, title in sheet.items:
             groups.setdefault(group, []).append(title)
         if groups:
-            column.addWidget(section_label("Contenu"))
+            column.addWidget(section_label(tr("Contenu")))
         for group, titles in groups.items():
-            shown = ", ".join(titles[:12]) + (f" et {len(titles) - 12} autre(s)" if len(titles) > 12 else "")
+            shown = ", ".join(titles[:12]) + (tr(" et {0} autre(s)", len(titles) - 12) if len(titles) > 12 else "")
             column.addWidget(text_label(group, "headline"))
             column.addWidget(hint_label(shown))
         column.addStretch(1)
@@ -194,19 +195,25 @@ class SheetDialog(QDialog):
         foot.setContentsMargins(26, 10, 26, 18)
         foot.setSpacing(10)
         self.buttons = {}
-        actions = [("ajouter", "Ajouter à une collection", None)] if not card.collection else []
+        actions = [("ajouter", tr("Ajouter à une collection"), None)] if not card.collection else []
         if sheet.mine:
-            actions += [("modifier", "Modifier la collection" if card.collection else "Mettre à jour ma publication", None), ("retirer", "Retirer du Workshop", "danger")]
+            change = tr("Modifier la collection") if card.collection else tr("Mettre à jour ma publication")
+            actions += [("modifier", change, None), ("retirer", tr("Retirer du Workshop"), "danger")]
         else:
-            actions += [("signaler", "Signaler", "flat")]
+            actions += [("signaler", tr("Signaler"), "flat")]
         for name, label, variant in actions:
             self.buttons[name] = make_button(label, variant)
             foot.addWidget(self.buttons[name])
         foot.addStretch(1)
-        close = make_button("Fermer")
+        close = make_button(tr("Fermer"))
         close.clicked.connect(self.reject)
         foot.addWidget(close)
-        label = "Tout installer" if card.collection else "Installer" if not installed else "Installer la mise à jour" if installed < card.version else "Réinstaller"
+        if card.collection:
+            label = tr("Tout installer")
+        elif installed:
+            label = tr("Installer la mise à jour") if installed < card.version else tr("Réinstaller")
+        else:
+            label = tr("Installer")
         self.buttons["installer"] = make_button(label, "primary")
         foot.addWidget(self.buttons["installer"])
         for name, button in self.buttons.items():
@@ -225,24 +232,24 @@ class SheetDialog(QDialog):
 class ReportDialog(QDialog):
     def __init__(self, title: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Signaler un pack")
+        self.setWindowTitle(tr("Signaler un pack"))
         self.setFixedWidth(460)
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 20, 22, 18)
         root.setSpacing(10)
-        root.addWidget(text_label(f"Signaler « {title} »", "title"))
+        root.addWidget(text_label(tr("Signaler « {0} »", title), "title"))
         self.reason = QComboBox()
         for key, label in REASONS.items():
             self.reason.addItem(label, key)
         root.addWidget(self.reason)
         self.note = QPlainTextEdit()
-        self.note.setPlaceholderText("Précisez si vous le souhaitez.")
+        self.note.setPlaceholderText(tr("Précisez si vous le souhaitez."))
         self.note.setFixedHeight(90)
         root.addWidget(self.note)
-        root.addWidget(hint_label("L'administrateur du Workshop communautaire recevra votre signalement. L'auteur ne saura pas qu'il vient de vous."))
+        root.addWidget(hint_label(tr("L'administrateur du Workshop communautaire recevra votre signalement. L'auteur ne saura pas qu'il vient de vous.")))
         row = QHBoxLayout()
         row.addStretch(1)
-        cancel, send = make_button("Annuler"), make_button("Envoyer", "primary")
+        cancel, send = make_button(tr("Annuler")), make_button(tr("Envoyer"), "primary")
         cancel.clicked.connect(self.reject)
         send.clicked.connect(self.accept)
         row.addWidget(cancel)
@@ -256,24 +263,26 @@ class KeyDialog(QDialog):
     def __init__(self, ctx: AppContext, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._ctx = ctx
-        self.setWindowTitle("Ma clé d'auteur")
+        self.setWindowTitle(tr("Ma clé d'auteur"))
         self.setFixedWidth(520)
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 20, 22, 18)
         root.setSpacing(10)
-        root.addWidget(text_label("Ma clé d'auteur", "title"))
+        root.addWidget(text_label(tr("Ma clé d'auteur"), "title"))
         root.addWidget(text_label(
-            "Cette clé secrète prouve que vos publications sont à vous. Sans elle, vous ne pourrez plus les mettre à jour ni les retirer : "
-            "gardez-en une copie, et ne la donnez à personne."
+            tr(
+                "Cette clé secrète prouve que vos publications sont à vous. Sans elle, vous ne pourrez plus les mettre à jour ni les retirer : "
+                "gardez-en une copie, et ne la donnez à personne."
+            )
         ))
         self.edit = QLineEdit(author_key(ctx.data_dir))
         self.edit.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
-        self.edit.setPlaceholderText("Elle sera créée à votre première publication.")
+        self.edit.setPlaceholderText(tr("Elle sera créée à votre première publication."))
         root.addWidget(self.edit)
         self.banner = Banner()
         root.addWidget(self.banner)
         row = QHBoxLayout()
-        copy, keep, close = make_button("Copier"), make_button("Utiliser cette clé"), make_button("Fermer", "primary")
+        copy, keep, close = make_button(tr("Copier")), make_button(tr("Utiliser cette clé")), make_button(tr("Fermer"), "primary")
         copy.setEnabled(bool(self.edit.text()))
         copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(self.edit.text()))
         keep.clicked.connect(self._save)
@@ -290,7 +299,7 @@ class KeyDialog(QDialog):
         except (SamError, OSError) as exc:
             self.banner.show_message("err", str(exc))
             return
-        self.banner.show_message("ok", "Clé enregistrée sur ce PC.")
+        self.banner.show_message("ok", tr("Clé enregistrée sur ce PC."))
 
 
 class CommunityTab(QWidget):
@@ -317,11 +326,11 @@ class CommunityTab(QWidget):
         root.setContentsMargins(22, 16, 22, 14)
         root.setSpacing(12)
         top = QHBoxLayout()
-        header, _note = page_header("Workshop communautaire", "Les packs et les collections partagés par les joueurs de Shinri Trial.")
+        header, _note = page_header(tr("Workshop communautaire"), tr("Les packs et les collections partagés par les joueurs de Shinri Trial."))
         top.addLayout(header, 1)
-        self.btn_key = make_button("Ma clé d'auteur", "flat")
-        self.btn_collect = make_button("Créer une collection")
-        self.btn_publish = make_button("Publier", "accent")
+        self.btn_key = make_button(tr("Ma clé d'auteur"), "flat")
+        self.btn_collect = make_button(tr("Créer une collection"))
+        self.btn_publish = make_button(tr("Publier"), "accent")
         for button in (self.btn_key, self.btn_collect, self.btn_publish):
             top.addWidget(button, 0, Qt.AlignmentFlag.AlignBottom)
         root.addLayout(top)
@@ -336,10 +345,10 @@ class CommunityTab(QWidget):
         self.closed_text = text_label("", "title")
         self.closed_text.setAlignment(Qt.AlignmentFlag.AlignCenter)
         column.addWidget(self.closed_text)
-        hint = hint_label("En attendant, vous pouvez échanger des packs entre amis depuis « Mes modifications ».")
+        hint = hint_label(tr("En attendant, vous pouvez échanger des packs entre amis depuis « Mes modifications »."))
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         column.addWidget(hint)
-        self.retry = make_button("Réessayer")
+        self.retry = make_button(tr("Réessayer"))
         column.addWidget(self.retry, 0, Qt.AlignmentFlag.AlignHCenter)
         column.addStretch(2)
         self.views.addWidget(closed)
@@ -350,24 +359,24 @@ class CommunityTab(QWidget):
         line = QHBoxLayout()
         line.setSpacing(8)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Chercher un pack, un auteur, un personnage…")
+        self.search.setPlaceholderText(tr("Chercher un pack, un auteur…"))
         self.search.setClearButtonEnabled(True)
         self.search.addAction(picture_icon("chercher", COLORS["dim"], 16), QLineEdit.ActionPosition.LeadingPosition)
         self.kind = QComboBox()
-        self.kind.addItem("Toutes catégories", "")
-        self.kind.addItem("Collections seulement", "collection")
+        self.kind.addItem(tr("Toutes catégories"), "")
+        self.kind.addItem(tr("Collections seulement"), "collection")
         self.kind.insertSeparator(2)
-        for key, label in CATEGORIES.items():
-            self.kind.addItem(label, key)
+        for key in CATEGORIES:
+            self.kind.addItem(category(key), key)
         self.person = QComboBox()
-        self.person.addItem("Tous personnages", "")
+        self.person.addItem(tr("Tous personnages"), "")
         self.person.setMaxVisibleItems(18)
         for box in (self.kind, self.person):  # la recherche garde assez de place, même sur une petite fenêtre
             box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             box.setFixedWidth(172)
         self.person.view().setMinimumWidth(230)
         self.kind.view().setMinimumWidth(230)
-        self.order = Segments(["Récents", "Populaires", "Mes publications"])
+        self.order = Segments([tr("Récents"), tr("Populaires"), tr("Mes publications")])
         line.addWidget(self.search, 1)
         line.addWidget(self.kind)
         line.addWidget(self.person)
@@ -381,7 +390,7 @@ class CommunityTab(QWidget):
         body.addWidget(self.empty)
         body.addWidget(scroll_area(self._canvas), 1)
         pages = QHBoxLayout()
-        self.previous, self.next = make_button("Page précédente", "small"), make_button("Page suivante", "small")
+        self.previous, self.next = make_button(tr("Page précédente"), "small"), make_button(tr("Page suivante"), "small")
         pages.addStretch(1)
         pages.addWidget(self.previous)
         pages.addWidget(self.next)
@@ -417,8 +426,8 @@ class CommunityTab(QWidget):
         if catalog is None or self.person.count() > 1:
             return
         self.person.blockSignals(True)
-        for name in sorted({c.name for c in catalog.characters}, key=str.casefold):
-            self.person.addItem(name, name)
+        for name, common in sorted({(c.name, c.common_name) for c in catalog.characters}, key=lambda names: names[0].casefold()):
+            self.person.addItem(name, common)
         self.person.blockSignals(False)
 
     # ------------------------------------------------------------------ serveur
@@ -466,7 +475,7 @@ class CommunityTab(QWidget):
     def _show_place(self) -> None:
         ready = self.api is not None
         self.views.setCurrentIndex(1 if ready else 0)
-        self.closed_text.setText("Connexion…" if self.place is None else self.place.message)
+        self.closed_text.setText(tr("Connexion…") if self.place is None else self.place.message)
         self.retry.setVisible(self.place is not None)
         for button in (self.btn_publish, self.btn_collect):
             button.setEnabled(ready and not self.ctx.busy)
@@ -493,7 +502,7 @@ class CommunityTab(QWidget):
             "collection" if collections else "",
         )))
         if not self.cards:
-            self._say("Recherche des packs…")
+            self._say(tr("Recherche des packs…"))
 
     def _say(self, text: str) -> None:
         self.empty.setText(text)
@@ -519,8 +528,8 @@ class CommunityTab(QWidget):
         mine = self.order.current == 2
         filtered = bool(self.search.text().strip() or self.kind.currentData() or self.person.currentData())
         self._say("" if page.cards else (
-            "Vous n'avez encore rien publié." if mine else "Aucun pack ne correspond à cette recherche." if filtered
-            else "Aucun pack pour le moment. Publiez le premier !"
+            tr("Vous n'avez encore rien publié.") if mine else tr("Aucun pack ne correspond à cette recherche.") if filtered
+            else tr("Aucun pack pour le moment. Publiez le premier !")
         ))
         self.previous.setVisible(self._number > 0)
         self.next.setVisible(page.more)
@@ -590,7 +599,7 @@ class CommunityTab(QWidget):
         dialog = ReportDialog(sheet.card.title, self)
         if self._run_dialog(dialog) and api is not None:
             job = report_job(api, sheet.card.id, dialog.reason.currentData(), dialog.note.toPlainText().strip())
-            self.bar.run(job, lambda _r: self.banner.show_message("ok", "Merci : votre signalement a été envoyé."), self._on_failed)
+            self.bar.run(job, lambda _r: self.banner.show_message("ok", tr("Merci : votre signalement a été envoyé.")), self._on_failed)
         dialog.deleteLater()
 
     # ------------------------------------------------------------------ publier
@@ -619,10 +628,10 @@ class CommunityTab(QWidget):
             if collection is not None:
                 self.basket.clear()
             waiting = result.get("state") == "attente"
-            what = f"La collection « {title} »" if collection is not None else f"« {title} »"
-            self.banner.show_message("ok", f"{what} est en ligne. " + (
-                "Elle apparaîtra une fois validée par l'administrateur." if waiting and collection is not None
-                else "Il apparaîtra une fois validé par l'administrateur." if waiting else "Tout le monde peut l'installer."
+            what = tr("La collection « {0} »", title) if collection is not None else tr("« {0} »", title)
+            self.banner.show_message("ok", tr("{0} est en ligne. ", what) + (
+                tr("Elle apparaîtra une fois validée par l'administrateur.") if waiting and collection is not None
+                else tr("Il apparaîtra une fois validé par l'administrateur.") if waiting else tr("Tout le monde peut l'installer.")
             ))
             self.order.select(2)
             self.refresh()
@@ -639,8 +648,11 @@ class CommunityTab(QWidget):
         self.basket[sheet.card.id] = sheet.card.title, sheet.card.author
         count = len(self.basket)
         self.banner.show_message(
-            "ok", f"« {sheet.card.title} » est mis de côté ({count} pack{'s' if count > 1 else ''}). Quand vous avez tout, créez la collection, "
-            "ou ouvrez l'une des vôtres pour la modifier.", "Créer une collection", lambda: self.collect(),
+            "ok", tr(
+                "« {0} » est mis de côté ({1} pack{2}). Quand vous avez tout, créez la collection, "
+                "ou ouvrez l'une des vôtres pour la modifier.",
+                sheet.card.title, count, 's' if count > 1 else '',
+            ), tr("Créer une collection"), lambda: self.collect(),
         )
 
     def collect(self, sheet: Sheet | None = None) -> None:
@@ -652,17 +664,23 @@ class CommunityTab(QWidget):
     def _compose(self, mine: list[Card], sheet: Sheet | None) -> None:
         aside = [(pack_id, *names) for pack_id, names in self.basket.items()]
         groups = {
-            "Mis de côté": aside,
-            "Dans la collection": [(c.id, c.title, c.author) for c in sheet.members] if sheet is not None else [],
-            "Mes publications": [(c.id, c.title, c.author) for c in mine if not c.collection],
-            "Packs installés": [(p.published, p.title, p.author) for p in installed_packs(self.ctx.data_dir) if p.published],
+            tr("Mis de côté"): aside,
+            tr("Dans la collection"): [(c.id, c.title, c.author) for c in sheet.members] if sheet is not None else [],
+            tr("Mes publications"): [(c.id, c.title, c.author) for c in mine if not c.collection],
+            tr("Packs installés"): [(p.published, p.title, p.author) for p in installed_packs(self.ctx.data_dir) if p.published],
         }
         members = ([c.id for c in sheet.members] if sheet is not None else []) + [pack_id for pack_id, *_names in aside]
         base = Collection(
             sheet.card.title if sheet else "", sheet.card.author if sheet else "", sheet.description if sheet else "", members, sheet.card.id if sheet else "",
         )
         if sum(map(len, groups.values())) < 2:
-            self.banner.show_message("info", "Il faut au moins deux packs publiés pour faire une collection. Publiez les vôtres, ou ajoutez ceux d'autres joueurs depuis leur fiche.")
+            self.banner.show_message(
+                "info",
+                tr(
+                    "Il faut au moins deux packs publiés pour faire une collection. Publiez les vôtres, ou ajoutez ceux "
+                    "d'autres joueurs depuis leur fiche."
+                ),
+            )
             return
         dialog = CollectionDialog(self.ctx, groups, base, self)
         accepted, made = self._run_dialog(dialog), dialog.collection
@@ -679,11 +697,11 @@ class CommunityTab(QWidget):
         """Boîte de dialogue (remplacée dans les tests)."""
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Question)
-        box.setWindowTitle("Retirer du Workshop communautaire")
-        box.setText(f"Retirer « {title} » ?")
-        box.setInformativeText("La fiche et ses fichiers seront effacés du serveur. Ceux qui ont déjà installé le pack le gardent.")
-        yes = box.addButton("Retirer", QMessageBox.ButtonRole.AcceptRole)
-        box.addButton("Annuler", QMessageBox.ButtonRole.RejectRole)
+        box.setWindowTitle(tr("Retirer du Workshop communautaire"))
+        box.setText(tr("Retirer « {0} » ?", title))
+        box.setInformativeText(tr("La fiche et ses fichiers seront effacés du serveur. Ceux qui ont déjà installé le pack le gardent."))
+        yes = box.addButton(tr("Retirer"), QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(tr("Annuler"), QMessageBox.ButtonRole.RejectRole)
         box.exec()
         return box.clickedButton() is yes
 
@@ -693,7 +711,7 @@ class CommunityTab(QWidget):
             return
 
         def finish(_result: object) -> None:
-            self.banner.show_message("ok", f"« {sheet.card.title} » a été retiré du Workshop communautaire.")
+            self.banner.show_message("ok", tr("« {0} » a été retiré du Workshop communautaire.", sheet.card.title))
             self.refresh()
 
         self.bar.run(withdraw_job(api, sheet.card.id), finish, self._on_failed)

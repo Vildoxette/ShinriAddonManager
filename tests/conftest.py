@@ -8,6 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ["SAM_LANGUAGE"] = "fr"  # les tests lisent les textes français, quelle que soit la langue du PC
 
 from shinri_addon_manager.core.config import Settings  # noqa: E402
 from shinri_addon_manager.core.pipeline import AddonPipeline  # noqa: E402

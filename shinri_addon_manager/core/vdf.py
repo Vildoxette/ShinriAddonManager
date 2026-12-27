@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import re
 
+from ..i18n import tr
+
 VdfDict = dict  # dict[str, str | VdfDict]
 
 
@@ -40,7 +42,7 @@ def _tokenize(text: str) -> list[tuple[str, str]]:
     while pos < length:
         match = _TOKEN_RE.match(text, pos)
         if match is None:
-            raise VdfError(f"Caractère inattendu à la position {pos}.")
+            raise VdfError(tr("Caractère inattendu à la position {0}.", pos))
         pos = match.end()
         kind = match.lastgroup
         if kind in ("space", "comment"):
@@ -63,21 +65,21 @@ def parse_vdf(text: str) -> VdfDict:
     def read_block(depth: int) -> VdfDict:
         nonlocal position
         if depth > _MAX_DEPTH:
-            raise VdfError("Imbrication trop profonde.")
+            raise VdfError(tr("Imbrication trop profonde."))
         result: VdfDict = {}
         while position < len(tokens):
             kind, value = tokens[position]
             if kind == "}":
                 if depth == 0:
-                    raise VdfError("Accolade fermante inattendue.")
+                    raise VdfError(tr("Accolade fermante inattendue."))
                 position += 1
                 return result
             if kind == "{":
-                raise VdfError("Accolade ouvrante inattendue.")
+                raise VdfError(tr("Accolade ouvrante inattendue."))
             key = value
             position += 1
             if position >= len(tokens):
-                raise VdfError(f"La clé « {key} » n'a pas de valeur.")
+                raise VdfError(tr("La clé « {0} » n'a pas de valeur.", key))
             next_kind, next_value = tokens[position]
             if next_kind == "{":
                 position += 1
@@ -86,9 +88,9 @@ def parse_vdf(text: str) -> VdfDict:
                 result[key] = next_value
                 position += 1
             else:
-                raise VdfError(f"Valeur inattendue après la clé « {key} ».")
+                raise VdfError(tr("Valeur inattendue après la clé « {0} ».", key))
         if depth > 0:
-            raise VdfError("Accolade fermante manquante.")
+            raise VdfError(tr("Accolade fermante manquante."))
         return result
 
     return read_block(0)

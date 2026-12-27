@@ -22,39 +22,101 @@ ManifestSupportedOS all
 !define PACK_TYPE "${ID}.Pack"
 
 Name "${APP}"
-Caption "Installation de ${APP}"
-UninstallCaption "Désinstallation de ${APP}"
+Caption "$(Caption)"
+UninstallCaption "$(UnCaption)"
 BrandingText "${APP} ${VERSION}"
 OutFile "${OUTFILE}"
 InstallDir "$LOCALAPPDATA\Programs\${ID}"
 
 VIProductVersion "${VERSION}.0"
-VIAddVersionKey /LANG=1036 "ProductName" "${APP}"
-VIAddVersionKey /LANG=1036 "FileDescription" "Installateur de ${APP}"
-VIAddVersionKey /LANG=1036 "FileVersion" "${VERSION}"
-VIAddVersionKey /LANG=1036 "ProductVersion" "${VERSION}"
-VIAddVersionKey /LANG=1036 "LegalCopyright" "Fait par Vildox. Outil communautaire non officiel"
+!macro VersionKeys lang description copyright
+  VIAddVersionKey /LANG=${lang} "ProductName" "${APP}"
+  VIAddVersionKey /LANG=${lang} "FileDescription" "${description}"
+  VIAddVersionKey /LANG=${lang} "FileVersion" "${VERSION}"
+  VIAddVersionKey /LANG=${lang} "ProductVersion" "${VERSION}"
+  VIAddVersionKey /LANG=${lang} "LegalCopyright" "${copyright}"
+!macroend
+!insertmacro VersionKeys 1033 "${APP} installer" "Made by Vildox. Unofficial community tool"
+!insertmacro VersionKeys 1036 "Installateur de ${APP}" "Fait par Vildox. Outil communautaire non officiel"
+!insertmacro VersionKeys 1049 "Установщик ${APP}" "Автор: Vildox. Неофициальный инструмент сообщества"
 
 !define MUI_ICON "..\assets\icon.ico"
 !define MUI_UNICON "..\assets\icon.ico"
 !define MUI_WELCOMEFINISHPAGE_BITMAP "bandeau.bmp"
 
-!define MUI_WELCOMEPAGE_TITLE "Installer ${APP}"
-!define MUI_WELCOMEPAGE_TEXT "Installez des addons du Workshop dans Shinri Trial, changez ses personnages, ses musiques et ses images, et partagez vos créations avec les autres joueurs.$\r$\n$\r$\nAucun droit administrateur n'est nécessaire. Un raccourci sera créé sur le Bureau.$\r$\n$\r$\nCliquez sur Installer pour commencer."
+!define MUI_WELCOMEPAGE_TITLE "$(WelcomeTitle)"
+!define MUI_WELCOMEPAGE_TEXT "$(WelcomeText)"
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfUpdate
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_TITLE "C'est installé !"
-!define MUI_FINISHPAGE_TEXT "Vous retrouverez ${APP} sur le Bureau et dans le menu Démarrer."
+!define MUI_FINISHPAGE_TITLE "$(FinishTitle)"
+!define MUI_FINISHPAGE_TEXT "$(FinishText)"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
-!define MUI_FINISHPAGE_RUN_TEXT "Lancer ${APP} maintenant"
+!define MUI_FINISHPAGE_RUN_TEXT "$(FinishRun)"
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfUpdate
 !insertmacro MUI_PAGE_FINISH
 
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 
+; Langue de Windows si l'installateur la parle, sinon la première : l'anglais.
+!insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "French"
+!insertmacro MUI_LANGUAGE "Russian"
+
+!macro Text name english french russian
+  LangString ${name} ${LANG_ENGLISH} "${english}"
+  LangString ${name} ${LANG_FRENCH} "${french}"
+  LangString ${name} ${LANG_RUSSIAN} "${russian}"
+!macroend
+!insertmacro Text Caption \
+  "Installing ${APP}" \
+  "Installation de ${APP}" \
+  "Установка ${APP}"
+!insertmacro Text UnCaption \
+  "Uninstalling ${APP}" \
+  "Désinstallation de ${APP}" \
+  "Удаление ${APP}"
+!insertmacro Text WelcomeTitle \
+  "Install ${APP}" \
+  "Installer ${APP}" \
+  "Установить ${APP}"
+!insertmacro Text WelcomeText \
+  "Install Workshop addons into Shinri Trial, change its characters, music and images, and share your creations with other players.$\r$\n$\r$\nNo administrator rights are needed. A shortcut will be created on the Desktop.$\r$\n$\r$\nClick Install to begin." \
+  "Installez des addons du Workshop dans Shinri Trial, changez ses personnages, ses musiques et ses images, et partagez vos créations avec les autres joueurs.$\r$\n$\r$\nAucun droit administrateur n'est nécessaire. Un raccourci sera créé sur le Bureau.$\r$\n$\r$\nCliquez sur Installer pour commencer." \
+  "Устанавливайте аддоны Мастерской в Shinri Trial, меняйте персонажей, музыку и изображения игры и делитесь своими работами с другими игроками.$\r$\n$\r$\nПрава администратора не нужны. На рабочем столе появится ярлык.$\r$\n$\r$\nНажмите «Установить», чтобы начать."
+!insertmacro Text FinishTitle \
+  "Installed!" \
+  "C'est installé !" \
+  "Готово!"
+!insertmacro Text FinishText \
+  "You will find ${APP} on the Desktop and in the Start menu." \
+  "Vous retrouverez ${APP} sur le Bureau et dans le menu Démarrer." \
+  "${APP} теперь на рабочем столе и в меню «Пуск»."
+!insertmacro Text FinishRun \
+  "Start ${APP} now" \
+  "Lancer ${APP} maintenant" \
+  "Запустить ${APP} сейчас"
+!insertmacro Text CloseFirst \
+  "${APP} is running.$\r$\n$\r$\nClose it, then click Retry." \
+  "${APP} est ouvert.$\r$\n$\r$\nFermez-le, puis cliquez sur Réessayer." \
+  "${APP} запущен.$\r$\n$\r$\nЗакройте его и нажмите «Повторить»."
+!insertmacro Text StillOpen \
+  "Cancelled: ${APP} is still running." \
+  "Annulé : ${APP} est encore ouvert." \
+  "Отменено: ${APP} всё ещё запущен."
+!insertmacro Text Failed \
+  "The installation failed: check your disk space and your antivirus, then try again." \
+  "L'installation a échoué : vérifiez l'espace disque et votre antivirus, puis réessayez." \
+  "Не удалось установить: проверьте место на диске и антивирус, затем попробуйте ещё раз."
+!insertmacro Text PackType \
+  "${APP} pack" \
+  "Pack ${APP}" \
+  "Пак ${APP}"
+!insertmacro Text EraseToo \
+  "Also erase the settings, the list of addons installed by the software and the state from before your packs?$\r$\n$\r$\nThe addons and replacements in Shinri Trial stay in place in any case." \
+  "Effacer aussi les réglages, la liste des addons installés par le logiciel et l'état d'avant vos packs ?$\r$\n$\r$\nLes addons et les remplacements présents dans Shinri Trial restent en place dans tous les cas." \
+  "Стереть также настройки, список установленных программой аддонов и состояние до ваших паков?$\r$\n$\r$\nАддоны и замены в Shinri Trial в любом случае останутся на месте."
 
 ; « /MAJ=1.5.0 » : lancé par le logiciel lui-même, qui se ferme et veut être mis à jour puis relancé. L'argument est la
 ; version remplacée. Il n'y a alors ni page d'accueil ni page de fin : seule la progression s'affiche.
@@ -93,8 +155,8 @@ Function ${un}WaitForClose
     Sleep 250
     IntCmp $Tries 240 ask retry ask
   ask:
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${APP} est ouvert.$\r$\n$\r$\nFermez-le, puis cliquez sur Réessayer." /SD IDCANCEL IDRETRY retry
-    Abort "Annulé : ${APP} est encore ouvert."
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(CloseFirst)" /SD IDCANCEL IDRETRY retry
+    Abort "$(StillOpen)"
   closed:
     FileClose $0
   done:
@@ -178,7 +240,7 @@ Section "Programme"
       Call Relaunch
       Quit
     ${EndIf}
-    Abort "L'installation a échoué : vérifiez l'espace disque et votre antivirus, puis réessayez."
+    Abort "$(Failed)"
 
   installed:
   WriteUninstaller "$INSTDIR\Desinstaller.exe"
@@ -189,7 +251,7 @@ Section "Programme"
 
   ; Un double-clic sur un pack reçu d'un ami l'ouvre dans le logiciel
   WriteRegStr HKCU "Software\Classes\${PACK_EXT}" "" "${PACK_TYPE}"
-  WriteRegStr HKCU "Software\Classes\${PACK_TYPE}" "" "Pack ${APP}"
+  WriteRegStr HKCU "Software\Classes\${PACK_TYPE}" "" "$(PackType)"
   WriteRegStr HKCU "Software\Classes\${PACK_TYPE}\DefaultIcon" "" "$INSTDIR\${EXE},0"
   WriteRegStr HKCU "Software\Classes\${PACK_TYPE}\shell\open\command" "" '"$INSTDIR\${EXE}" "%1"'
   !insertmacro RefreshIcons
@@ -230,7 +292,7 @@ Section "Uninstall"
   ${EndIf}
   !insertmacro RefreshIcons
 
-  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Effacer aussi les réglages, la liste des addons installés par le logiciel et l'état d'avant vos packs ?$\r$\n$\r$\nLes addons et les remplacements présents dans Shinri Trial restent en place dans tous les cas." /SD IDNO IDNO keep
+  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "$(EraseToo)" /SD IDNO IDNO keep
     ; Uniquement nos fichiers. Restent : « recovered », qui peut contenir d'anciennes versions mises à l'abri, et « auteur.json »,
     ; la clé sans laquelle un joueur ne pourrait plus modifier ni retirer ce qu'il a publié.
     Delete "$LOCALAPPDATA\${ID}\settings.json"

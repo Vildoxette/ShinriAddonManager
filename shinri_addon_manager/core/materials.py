@@ -13,6 +13,7 @@ import zlib
 from dataclasses import dataclass, field
 from typing import Callable, Iterable, Iterator
 
+from ..i18n import tr
 from .content import Content, normalize
 from .errors import SamError
 from .mdl import Model
@@ -172,7 +173,7 @@ def look_there_first(mdl: bytes, folder: str) -> bytes:
     out = bytearray(mdl)
     count, at = struct.unpack_from("<ii", out, 212)
     if count < 0 or at + 4 * count > len(out):
-        raise SamError("Modèle 3D abîmé (dossiers de matériaux).")
+        raise SamError(tr("Modèle 3D abîmé (dossiers de matériaux)."))
     old = bytes(out[at : at + 4 * count])
     out += b"\0" * (-len(out) % 4)
     text_at = len(out)

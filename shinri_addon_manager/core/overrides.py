@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Iterable, Mapping
 
 from ..constants import APP_NAME, APP_VERSION, RESOURCE_PREFIX
+from ..i18n import tr
 from .content import file_exists
 from .errors import InstallError
 from .folder_swap import FolderSwap, Payload, payload_size
@@ -23,6 +24,7 @@ from .placement import Framing
 from .priority import folders_in_mount_order, join_names
 from .replacements import Origin, RestoreResult
 from .resources import Resource, is_picture, is_sound
+from .sound_edit import SoundEdit
 from .store import now_iso
 
 log = logging.getLogger("sam.replacements")
@@ -49,9 +51,11 @@ class ResourceChange:
     fit: str = ""  # image : façon de remplir le cadre
     framing: Framing | None = None
     gain: float = 0.0  # son : correction du volume, en dB
-    kept: str = ""  # image de départ, conservée par le logiciel
-    raw: str = ""  # la même avant suppression du fond
+    kept: str = ""  # image ou son de départ, conservé par le logiciel
+    raw: str = ""  # image avant suppression du fond
     pack: str = ""  # pack qui l'a mise en place
+    level: bool = True  # son : « même volume que l'original »
+    edit: SoundEdit = SoundEdit()  # son : morceaux gardés, fondus, volume
 
     def to_json(self) -> dict:
         data: dict = {"path": self.path, "origin": vars(self.origin), "applied_at": self.applied_at}
@@ -59,6 +63,10 @@ class ResourceChange:
             data["framing"] = self.framing.to_json()
         if self.gain:
             data["gain"] = round(self.gain, 2)
+        if not self.edit.neutral:
+            data["edit"] = self.edit.to_json()
+        if not self.level:
+            data["level"] = False
         return data | {key: value for key in ("fit", "kept", "raw", "pack") if (value := getattr(self, key))}
 
     @classmethod
@@ -66,7 +74,7 @@ class ResourceChange:
         texts = {key: str(data.get(key) or "") for key in ("applied_at", "fit", "kept", "raw", "pack")}
         return cls(
             str(data["path"]), Origin.load(data.get("origin")), framing=Framing.load(data.get("framing")),
-            gain=float(data.get("gain") or 0.0), **texts,
+            gain=float(data.get("gain") or 0.0), level=data.get("level") is not False, edit=SoundEdit.load(data.get("edit")), **texts,
         )
 
 
@@ -89,8 +97,11 @@ class ResourceRecord:
 
     def to_bytes(self) -> bytes:
         return json.dumps({
-            "info": f"Dossier créé par {APP_NAME}. Pour retrouver les ressources d'origine, utilisez « Mes modifications », ou "
-                    "supprimez ce dossier.",
+            "info": tr(
+                "Dossier créé par {0}. Pour retrouver les ressources d'origine, utilisez « Mes modifications », ou "
+                "supprimez ce dossier.",
+                APP_NAME,
+            ),
             "version": 1, "tool_version": APP_VERSION,
             "resources": [change.to_json() for change in self.changes],
             "files": [[rel, size] for rel, size in self.files],
@@ -134,20 +145,20 @@ class ResourcePlan:
     def headline(self) -> str:
         if len(self.changes) == 1:
             change = self.changes[0]
-            return f"Remplacer « {Resource.of(change.path).title} » par « {change.origin.label} »"
-        return f"Remplacer {len(self.changes)} ressources"
+            return tr("Remplacer « {0} » par « {1} »", Resource.of(change.path).title, change.origin.label)
+        return tr("Remplacer {0} ressources", len(self.changes))
 
     def details(self) -> list[str]:
         lines = []
         for change in self.changes[:6]:
-            lines.append(f"{named(change.path)} : {change.origin.describe()}")
+            lines.append(tr("{0} : {1}", named(change.path), change.origin.describe()))
         if len(self.changes) > 6:
-            lines.append(f"et {len(self.changes) - 6} autre(s).")
+            lines.append(tr("et {0} autre(s).", len(self.changes) - 6))
         if self.replaced:
             names = [f"{named(c.path)} ({c.origin.describe()})" for c in self.replaced[:4]]
-            more = f" ; et {len(self.replaced) - 4} autre(s)" if len(self.replaced) > 4 else ""
-            lines.append(f"À la place de vos réglages actuels : {' ; '.join(names)}{more}.")
-        return lines + rivals_line(self.others, "ces ressources")
+            more = tr(" ; et {0} autre(s)", len(self.replaced) - 4) if len(self.replaced) > 4 else ""
+            lines.append(tr("À la place de vos réglages actuels : {0}{1}.", tr(' ; ').join(names), more))
+        return lines + rivals_line(self.others, tr("ces ressources"))
 
 
 class ResourceEngine(OverlayEngine):
@@ -159,7 +170,7 @@ class ResourceEngine(OverlayEngine):
     ) -> ResourcePlan:
         """Prépare ces remplacements sans rien écrire."""
         if not changes:
-            raise InstallError("Choisissez au moins une ressource à remplacer.")
+            raise InstallError(tr("Choisissez au moins une ressource à remplacer."))
         current = resource_changes(self.addons_dir)
         plan = ResourcePlan(changes, files or {}, [current[c.path] for c in changes if c.path in current], list(issues))
         for folder in dict.fromkeys(folder_of(c.path) for c in changes):
@@ -183,7 +194,7 @@ class ResourceEngine(OverlayEngine):
             swap.abort()
             raise
         names = join_names([named(c.path) for c in done], limit=4)
-        self._say("success", f"Ressource{'s' if len(done) > 1 else ''} en place : {names}.")
+        self._say("success", tr("Ressource{0} en place : {1}.", 's' if len(done) > 1 else '', names))
         return done
 
     def stage(
@@ -219,9 +230,9 @@ class ResourceEngine(OverlayEngine):
         current = resource_changes(self.addons_dir)
         paths = [path for path in dict.fromkeys(paths) if path in current]
         if not paths:
-            raise InstallError("Cette ressource est déjà celle d'origine.")
+            raise InstallError(tr("Cette ressource est déjà celle d'origine."))
         names = join_names([named(path) for path in paths], limit=4)
-        self._say("step", f"Restauration de {names}...")
+        self._say("step", tr("Restauration de {0}...", names))
         swap = FolderSwap(self.addons_dir, self.cancel)
         try:
             self.stage(swap, (), {}, paths)
@@ -230,6 +241,6 @@ class ResourceEngine(OverlayEngine):
             swap.abort()
             raise
         self._report_kept(kept)
-        message = f"Retour à l'original : {names}."
+        message = tr("Retour à l'original : {0}.", names)
         self._say("success", message)
         return RestoreResult(message, kept)

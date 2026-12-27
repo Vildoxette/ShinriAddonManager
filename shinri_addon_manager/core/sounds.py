@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import TYPE_CHECKING, Callable
 
+from ..i18n import decimal, tr
 from .errors import SamError
 from .reporter import CancelToken
 
@@ -43,7 +44,7 @@ class SoundInfo:
 
     @property
     def summary(self) -> str:
-        return f"{duration(self.seconds)} · {self.kind} · {'mono' if self.channels == 1 else 'stéréo'}"
+        return f"{duration(self.seconds)} · {self.kind} · {tr('mono') if self.channels == 1 else tr('stéréo')}"
 
 
 @dataclass(frozen=True)
@@ -55,7 +56,7 @@ class Sound:
 def duration(seconds: float) -> str:
     """« 2:05 », « 0:03 », ou « 0,4 s » pour un son très court."""
     if seconds < 1:
-        return f"{seconds:.1f} s".replace(".", ",")
+        return tr("{0} s", decimal(f"{seconds:.1f}"))
     whole = round(seconds)
     return f"{whole // 60}:{whole % 60:02}"
 
@@ -69,17 +70,17 @@ def read_sound(data: bytes) -> Sound:
         with soundfile.SoundFile(io.BytesIO(data)) as file:
             rate, channels, kind = file.samplerate, file.channels, file.format
             if file.frames > MAX_SECONDS * rate:
-                raise UnreadableSoundError(f"Ce son dure plus de {MAX_SECONDS // 60} minutes : raccourcissez-le.")
+                raise UnreadableSoundError(tr("Ce son dure plus de {0} minutes : raccourcissez-le.", MAX_SECONDS // 60))
             if not 4000 <= rate <= 192000:
-                raise UnreadableSoundError("La fréquence de ce son n'est pas prise en charge.")
+                raise UnreadableSoundError(tr("La fréquence de ce son n'est pas prise en charge."))
             samples = file.read(dtype="float32", always_2d=True)
     except (RuntimeError, ValueError, TypeError) as exc:  # LibsndfileError est une RuntimeError
         raise UnreadableSoundError(
-            "Ce son est illisible.", detail=str(exc),
-            hint="Formats acceptés : MP3, OGG, WAV, FLAC, OPUS et AIFF. Convertissez les autres (M4A, WMA…) en MP3.",
+            tr("Ce son est illisible."), detail=str(exc),
+            hint=tr("Formats acceptés : MP3, OGG, WAV, FLAC, OPUS et AIFF. Convertissez les autres (M4A, WMA…) en MP3."),
         ) from exc
     if not len(samples):
-        raise UnreadableSoundError("Ce son est vide.")
+        raise UnreadableSoundError(tr("Ce son est vide."))
     if channels > 2:
         samples = np.stack([samples[:, ::2].mean(axis=1), samples[:, 1::2].mean(axis=1)], axis=1)
     samples = np.nan_to_num(samples, copy=False)
@@ -105,12 +106,13 @@ def loudness(samples: "np.ndarray", rate: int) -> float:
     return 10 * math.log10(float(steady.mean()))
 
 
-def matching_gain(sound: SoundInfo, original: SoundInfo) -> float:
-    """Correction (dB) pour que ce son soit perçu aussi fort que l'original, sans saturer."""
+def matching_gain(sound: SoundInfo, original: SoundInfo, margin: float = 0.0) -> float:
+    """Correction (dB) pour que ce son soit perçu aussi fort que l'original. Ses pointes dépassent le maximum possible
+    d'au plus ``margin`` : elles seront retenues à la conversion."""
     if math.isinf(sound.loudness) or math.isinf(original.loudness):
         return 0.0
     gain = min(MAX_GAIN, max(-MAX_GAIN, original.loudness - sound.loudness))
-    return min(gain, 20 * math.log10(_LOUDEST / max(sound.peak, 1e-6))) if gain > 0 else gain
+    return max(0.0, min(gain, 20 * math.log10(_LOUDEST / max(sound.peak, 1e-6)) + margin)) if gain > 0 else gain
 
 
 # --------------------------------------------------------------------------- conversion
@@ -190,7 +192,7 @@ def convert(
                 if progress is not None:
                     progress(min(1.0, (start + _BLOCK) / len(samples)))
     except RuntimeError as exc:
-        raise UnreadableSoundError("Ce son n'a pas pu être converti pour le jeu.", detail=str(exc)) from exc
+        raise UnreadableSoundError(tr("Ce son n'a pas pu être converti pour le jeu."), detail=str(exc)) from exc
     return buffer.getvalue()
 
 

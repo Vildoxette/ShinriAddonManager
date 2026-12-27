@@ -10,6 +10,7 @@ from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from ..core.sprites import Slot
+from ..i18n import tr
 from .context import AppContext
 from .pictures import DARK, LIGHT, NEUTRAL, Shown, SyncView
 from .sprite_cards import State
@@ -62,7 +63,7 @@ class CompareDialog(QDialog):
         self._source, self._slot = source, slot
         self._loader = LatestTask(ctx, self, delay=60)
         self._loader.done.connect(self._on_full)
-        self.setWindowTitle("Comparer")
+        self.setWindowTitle(tr("Comparer"))
         self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
         host = parent.window().size() if parent is not None else QSize(1160, 880)
         self.resize(max(960, round(host.width() * 0.92)), max(620, round(host.height() * 0.94)))
@@ -71,8 +72,8 @@ class CompareDialog(QDialog):
         root.setSpacing(10)
         head = QHBoxLayout()
         head.setSpacing(10)
-        self.previous = make_button("‹  Précédente", tooltip="Flèche gauche du clavier")
-        self.next = make_button("Suivante  ›", tooltip="Flèche droite du clavier")
+        self.previous = make_button(tr("‹  Précédente"), tooltip=tr("Flèche gauche du clavier"))
+        self.next = make_button(tr("Suivante  ›"), tooltip=tr("Flèche droite du clavier"))
         self.names = QComboBox()
         self.names.setMinimumWidth(230)
         self.names.setMaxVisibleItems(30)
@@ -81,7 +82,7 @@ class CompareDialog(QDialog):
         self.badge.setProperty("role", "badge")
         self.include = QCheckBox()
         self.undo = make_button("")
-        self.adjust = make_button("Ajuster le cadrage", tooltip="Taille et place du personnage en jeu")
+        self.adjust = make_button(tr("Ajuster le cadrage"), tooltip=tr("Taille et place du personnage en jeu"))
         self.pick = make_button("", "accent")
         for widget in (self.previous, self.names, self.next, self.count, self.badge):
             head.addWidget(widget)
@@ -91,7 +92,7 @@ class CompareDialog(QDialog):
         root.addLayout(head)
         titles = QHBoxLayout()
         self.right_title = section_label("")
-        titles.addWidget(section_label("Original"), 1)
+        titles.addWidget(section_label(tr("Original")), 1)
         titles.addSpacing(SyncView.GAP)
         titles.addWidget(self.right_title, 1)
         root.addLayout(titles)
@@ -99,21 +100,21 @@ class CompareDialog(QDialog):
         root.addWidget(self.view, 1)
         tools = QHBoxLayout()
         tools.setSpacing(12)
-        self.frames = Segments(["Personnage entier", "Visage"])
-        self.smaller, self.bigger = make_button("−", "small", tooltip="Réduire"), make_button("+", "small", tooltip="Agrandir")
-        self.backdrops = Segments(["Fond neutre", "Clair", "Sombre"])
-        self.window_box = QCheckBox("Montrer ce que le jeu découpe")
+        self.frames = Segments([tr("Personnage entier"), tr("Visage")])
+        self.smaller, self.bigger = make_button("−", "small", tooltip=tr("Réduire")), make_button("+", "small", tooltip=tr("Agrandir"))
+        self.backdrops = Segments([tr("Fond neutre"), tr("Clair"), tr("Sombre")])
+        self.window_box = QCheckBox(tr("Montrer ce que le jeu découpe"))
         self.window_box.setChecked(True)
-        self.window_box.setToolTip("Pendant une interruption, le jeu ne montre qu'une bande en biais de cette image")
+        self.window_box.setToolTip(tr("Pendant une interruption, le jeu ne montre qu'une bande en biais de cette image"))
         for widget in (self.frames, self.smaller, self.bigger, self.backdrops):
             tools.addWidget(widget)
         tools.addStretch(1)
-        close = make_button("Fermer")
+        close = make_button(tr("Fermer"))
         tools.addWidget(close)
         root.addLayout(tools)
         foot = QHBoxLayout()
         foot.addWidget(hint_label(
-            "Molette : agrandir au même endroit des deux côtés. Glisser : se déplacer. Flèches ← → : image suivante ou précédente."
+            tr("Molette : agrandir au même endroit des deux côtés. Glisser : se déplacer. Flèches ← → : image suivante ou précédente.")
         ), 1)
         foot.addWidget(self.window_box)
         root.addLayout(foot)
@@ -166,7 +167,7 @@ class CompareDialog(QDialog):
         index = slots.index(self._slot)
         pair = self._source.pair(self._slot)
         self.names.setCurrentIndex(index)
-        self.count.setText(f"{index + 1} sur {len(slots)}")
+        self.count.setText(tr("{0} sur {1}", index + 1, len(slots)))
         self.previous.setEnabled(index > 0)
         self.next.setEnabled(index < len(slots) - 1)
         tone = {State.PENDING: "wait", State.ACTIVE: "on"}.get(pair.state, "")
@@ -175,13 +176,13 @@ class CompareDialog(QDialog):
         set_property(self.badge, "tone", tone)
         importing = pair.included is not None
         self.include.setVisible(importing)
-        self.include.setText("Inclure cette expression" if self._slot.is_expression else "Inclure cette image")
+        self.include.setText(tr("Inclure cette expression") if self._slot.is_expression else tr("Inclure cette image"))
         self.include.setChecked(bool(pair.included))
         self.right_title.setText(pair.right_name)
-        self.pick.setText("Choisir une image" if pair.right is None and not pair.right_name else "Changer d'image")
+        self.pick.setText(tr("Choisir une image") if pair.right is None and not pair.right_name else tr("Changer d'image"))
         self.undo.setVisible(not importing and pair.state is not State.ORIGINAL)
         self.undo.setText(
-            "Annuler ce choix" if pair.state is State.PENDING else "Restaurer l'original" if pair.has_original else "Retirer"
+            tr("Annuler ce choix") if pair.state is State.PENDING else tr("Restaurer l'original") if pair.has_original else tr("Retirer")
         )
         self.adjust.setVisible(pair.adjustable)
         self.window_box.setVisible(self._source.visible_part(self._slot) is not None)
@@ -193,8 +194,8 @@ class CompareDialog(QDialog):
 
     def _show(self, pair: Pair, left: Shown | None, right: Shown | None) -> None:
         self.view.set_pair(left, right, (
-            "Chargement…" if pair.has_original else "Ce personnage n'a pas cette image",
-            "Chargement…" if pair.right_name else "Aucun remplacement : le jeu affiche l'original.",
+            tr("Chargement…") if pair.has_original else tr("Ce personnage n'a pas cette image"),
+            tr("Chargement…") if pair.right_name else tr("Aucun remplacement : le jeu affiche l'original."),
         ))
 
     def _on_full(self, result: tuple[Shown | None, Shown | None]) -> None:

@@ -13,8 +13,9 @@ from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QVBoxLayout, QWidget
 from ..constants import APP_NAME, APP_VERSION, AUTHOR
 from ..core.environment import check_environment, normalize_addons_dir
 from ..core.overrides import resource_changes
-from ..core.replacements import active_replacements
+from ..core.replacements import active_replacements, stuck_accessories
 from ..core.reporter import CancelToken, Reporter
+from ..i18n import listed, tr
 from .context import AppContext
 from .theme import COLORS, dot_icon, picture_icon, title_font
 from .widgets import hint_label, make_button, text_label
@@ -53,9 +54,9 @@ class Hero(QWidget):
         column.setSpacing(8)
         column.addStretch(1)
         self.title = text_label(APP_NAME, "hero", wrap=False)
-        self.subtitle = text_label("Addons du Workshop, personnages, musiques, voix et interface de Shinri Trial.")
+        self.subtitle = text_label(tr("Addons du Workshop, personnages, musiques, voix et interface de Shinri Trial."))
         self.subtitle.setMaximumWidth(430)
-        self.credit = text_label(f"Fait par {AUTHOR}", "headline", wrap=False)
+        self.credit = text_label(tr("Fait par {0}", AUTHOR), "headline", wrap=False)
         self.credit.setStyleSheet(f"color: {COLORS['link']};")
         for label in (self.title, self.subtitle, self.credit):
             column.addWidget(label)
@@ -197,21 +198,24 @@ class HomeTab(QWidget):
         body.setContentsMargins(34, 6, 34, 20)
         body.setSpacing(18)
         self.install = ActionCard(
-            "Installer un addon", "Collez un lien du Workshop : un addon, ou une collection entière.", "installer", strong=True,
+            tr("Installer un addon"), tr("Collez un lien du Workshop : un addon, ou une collection entière."), "installer", strong=True,
         )
         self.resource = ActionCard(
-            "Remplacer une ressource", "Musiques, voix de Monokuma, sons, textures et éléments du HUD.", "ressources",
+            tr("Remplacer une ressource"), tr("Musiques, voix de Monokuma, sons, textures et éléments du HUD."), "ressources",
         )
         self.community = ActionCard(
-            "Workshop communautaire", "Les packs des autres joueurs, à installer en quelques clics.", "communaute",
+            tr("Workshop communautaire"), tr("Les packs des autres joueurs, à installer en quelques clics."), "communaute",
         )
         body.addWidget(ActionStrip([self.install, self.resource, self.community]))
         more = QHBoxLayout()
         more.setSpacing(10)
-        self.characters = make_button("  Remplacer un personnage")
+        self.characters = make_button(tr("  Remplacer un personnage"))
         self.changes = make_button("")
-        self.open_pack = make_button("  Ouvrir un pack reçu")
-        for button, icon in ((self.characters, "personnages"), (self.changes, "modifications"), (self.open_pack, "partager")):
+        self.open_pack = make_button(tr("  Ouvrir un pack reçu"))
+        self.enter_code = make_button(tr("  J'ai un code"))
+        for button, icon in (
+            (self.characters, "personnages"), (self.changes, "modifications"), (self.open_pack, "partager"), (self.enter_code, "partager"),
+        ):
             button.setIcon(picture_icon(icon, COLORS["accent_text"], 18))
             more.addWidget(button)
         more.addStretch(1)
@@ -230,15 +234,15 @@ class HomeTab(QWidget):
         self.state = make_button("", "pill")
         foot.addWidget(self.state)
         foot.addStretch(1)
-        foot.addWidget(hint_label(f"Version {APP_VERSION}", wrap=False))
-        self.about = make_button("À propos", "flat")
+        foot.addWidget(hint_label(tr("Version {0}", APP_VERSION), wrap=False))
+        self.about = make_button(tr("À propos"), "flat")
         foot.addWidget(self.about)
         body.addLayout(foot)
         root.addLayout(body)
         for button, goal in (
             (self.install, "installer"), (self.resource, "ressources"), (self.community, "communaute"),
             (self.characters, "personnages"), (self.changes, "modifications"), (self.pending, "attente"), (self.older, "modifications"),
-            (self.open_pack, "pack"), (self.state, "parametres"), (self.about, "apropos"),
+            (self.open_pack, "pack"), (self.enter_code, "code"), (self.state, "parametres"), (self.about, "apropos"),
         ):
             button.clicked.connect(lambda _checked=False, goal=goal: self.opened.emit(goal))
         ctx.replacementsChanged.connect(self.refresh)
@@ -254,18 +258,24 @@ class HomeTab(QWidget):
         active = active_replacements(addons)
         characters = {r.character_id for r in active}
         old = sum(len(r.old_framings) for r in active)
-        self.older.setVisible(bool(old))
-        self.older.setText(f"{old} sprite{'s' if old > 1 else ''} d'une ancienne version : corriger la taille et la place")
+        stuck = sum(stuck_accessories(addons, r) for r in active)
+        self.older.setVisible(bool(old or stuck))
+        self.older.setText(
+            tr("{0} sprite{1} d'une ancienne version : corriger la taille et la place", old, 's' if old > 1 else '') if old
+            else tr("{0} modèle{1} 3D d'une ancienne version : corriger les accessoires", stuck, 's' if stuck > 1 else '')
+        )
         resources = len(resource_changes(addons))
         parts = []
         if characters:
-            parts.append(f"{len(characters)} personnage{'s' if len(characters) > 1 else ''}")
+            parts.append(tr("{0} personnage{1}", len(characters), 's' if len(characters) > 1 else ''))
         if resources:
-            parts.append(f"{resources} ressource{'s' if resources > 1 else ''}")
-        self.changes.setText("  Mes modifications" + (f" : {' et '.join(parts)}" if parts else ""))
+            parts.append(tr("{0} ressource{1}", resources, 's' if resources > 1 else ''))
+        count = len(characters) + resources
+        self.changes.setText(tr("  Mes modifications ({0})", count) if count else tr("  Mes modifications"))
+        self.changes.setToolTip(listed(parts))
         status = check_environment(self.ctx.settings)
         self.state.setIcon(dot_icon(COLORS["ok"] if status.ready else COLORS["err"]))
-        self.state.setText("Shinri Trial et Steam sont détectés" if status.ready else "Configuration incomplète : ouvrir les paramètres")
+        self.state.setText(tr("Shinri Trial et Steam sont détectés") if status.ready else tr("Configuration incomplète : ouvrir les paramètres"))
         if addons is not None and self._seen != addons.parent:
             self._seen = addons.parent
             self._painter.request(picture_job(addons.parent))
@@ -273,7 +283,7 @@ class HomeTab(QWidget):
     def set_pending(self, count: int) -> None:
         self.pending.setVisible(bool(count))
         many = count > 1
-        self.pending.setText(f"{count} modification{'s' if many else ''} en attente : voir et appliquer")
+        self.pending.setText(tr("{0} modification{1} en attente : voir et appliquer", count, 's' if many else ''))
 
 
 __all__ = ["ActionCard", "ActionStrip", "Hero", "HomeTab"]

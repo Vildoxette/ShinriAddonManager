@@ -126,20 +126,28 @@ def ico(images: list[QImage]) -> bytes:
     return out.getvalue() + b"".join(pictures)
 
 
-def banner(width: int, height: int) -> QImage:
-    """Bandeau de l'installateur."""
+def banner(width: int = 164, height: int = 314) -> QImage:
+    """Bandeau vertical de l'installateur (pages d'accueil et de fin)."""
+    family = QFontDatabase.applicationFontFamilies(QFontDatabase.addApplicationFont(str(ASSETS / "titres.ttf")))[0]
     image = QImage(width * 4, height * 4, QImage.Format.Format_RGB32)
     image.fill(QColor(NIGHT))
     painter = QPainter(image)
     painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
     painter.scale(4, 4)
     painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QColor(RED))
-    painter.drawPolygon(QPolygonF([QPointF(width - 52, 0), QPointF(width, 0), QPointF(width, height), QPointF(width - 78, height)]))
-    painter.setBrush(QColor(DEEP))
-    painter.drawPolygon(QPolygonF([QPointF(width - 60, 0), QPointF(width - 52, 0), QPointF(width - 78, height), QPointF(width - 86, height)]))
-    side = height - 14
-    painter.drawImage(QRectF(width - side - 10, 7, side, side), mark(256))
+    for left, wide, color in ((38, 40, "#2a0f16"), (92, 40, "#4d0f1c"), (146, 60, DEEP)):  # les bandes de l'accueil
+        painter.setBrush(QColor(color))
+        lean = 74
+        painter.drawPolygon(QPolygonF([
+            QPointF(left + lean, 0), QPointF(left + wide + lean, 0), QPointF(left + wide - lean, height), QPointF(left - lean, height),
+        ]))
+    painter.drawImage(QRectF((width - 92) / 2, 72, 92, 92), mark(512))
+    font = QFont(family)
+    font.setPixelSize(16)
+    painter.setFont(font)
+    for text, top, color in (("Shinri", 182, WHITE), ("Addon Manager", 203, QColor(RED).lighter(122).name())):
+        painter.setPen(QColor(color))
+        painter.drawText(QRectF(0, top, width, 22), Qt.AlignmentFlag.AlignCenter, text)
     painter.end()
     return image.scaled(width, height, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
 
@@ -172,7 +180,7 @@ def main() -> int:
     app = QGuiApplication(sys.argv[:1])  # noqa: F841 - nécessaire aux polices
     mark(256).save(str(ASSETS / "icon.png"), "PNG")
     (ASSETS / "icon.ico").write_bytes(ico([mark(size) for size in SIZES]))
-    banner(150, 57).save(str(ROOT / "installer" / "bandeau.bmp"), "BMP")
+    banner().convertToFormat(QImage.Format.Format_RGB888).save(str(ROOT / "installer" / "bandeau.bmp"), "BMP")
     (ROOT / "docs").mkdir(exist_ok=True)
     lockup().save(str(ROOT / "docs" / "logo.png"), "PNG")
     return 0

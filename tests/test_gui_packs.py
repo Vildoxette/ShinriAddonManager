@@ -13,10 +13,12 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 pytest.importorskip("soundfile")
 
+from PySide6.QtGui import QGuiApplication  # noqa: E402
 from PySide6.QtWidgets import QPushButton  # noqa: E402
 
 from shinri_addon_manager.core.overrides import resource_changes  # noqa: E402
 from shinri_addon_manager.core.packs import open_pack  # noqa: E402
+from shinri_addon_manager.gui.code_dialogs import CodeDialog, CodeEntry  # noqa: E402
 from shinri_addon_manager.gui.pack_dialogs import ExportDialog, ReviewDialog, file_name  # noqa: E402
 from shinri_addon_manager.gui.packs import PackActions  # noqa: E402
 from shinri_addon_manager.gui.single import PackInbox, asked_pack, hand_over  # noqa: E402
@@ -169,3 +171,119 @@ def test_double_click_reaches_the_open_window(qapp, tmp_path):  # noqa: F811
 
 def test_file_names():
     assert file_name('Yuma : "le" pack ?') == "Yuma    le  pack.shinripack" and file_name(" .. ") == "Mon pack.shinripack"
+
+
+# --------------------------------------------------------------------------- codes et collections
+
+
+def test_share_by_code_then_paste_it(screen, tmp_path):
+    """Un son pris dans un addon tient dans un code. Une image du PC, non : on l'explique, et on propose de la décocher."""
+    addon = "3800000105"
+    screen.steam.add_gma(addon, {kit.VOICE: kit.sound(0.7, pitch=700)}, title="Voix de Yuma")
+    page = screen.window.replacements_tab
+    screen.answers = [lambda dialog: _pick_addon(screen, dialog, addon)]
+    screen.tab.import_from(None)
+    screen.settle()
+    screen.replace(kit.PANEL, "vote.png", kit.plate(120, 60, "#ff0000"))
+    screen.apply()
+    assert set(screen.active) == {kit.VOICE, kit.PANEL}
+    codes: list[str] = []
+
+    def share(dialog: ExportDialog) -> bool:
+        assert dialog.copy.isVisible() and not dialog.copy.isEnabled() and dialog.way.current == 0
+        dialog.title.setText("Voix de Yuma")
+        dialog.author.setText("Vildox")
+        dialog.copy.click()
+        assert "vient de votre PC" in dialog.banner.label.text() and dialog.banner.action.text() == "Le décocher"
+        dialog.banner.action.click()
+        assert [e.key[-1] for e in dialog.tree.chosen] == [kit.VOICE] and dialog.banner.isHidden()
+        dialog.copy.click()
+        screen.settle()
+        return bool(dialog.code)
+
+    def shown(dialog: CodeDialog) -> bool:
+        codes.append(QGuiApplication.clipboard().text())
+        assert codes[0].startswith("SHINRI1") and dialog.view.toPlainText() == codes[0] and dialog.banner.isHidden() and len(codes[0]) < 200
+        return True
+
+    screen.window.tabs.setCurrentWidget(page)
+    screen.settle()
+    screen.answers = [share, shown]
+    page.btn_export.click()
+    assert pump(screen.qapp, lambda: not screen.answers)
+    screen.settle()
+    assert "Code copié" in page.banner.label.text()
+    screen.tab.restore([kit.VOICE, kit.PANEL])
+    screen.settle()
+
+    def paste(dialog: CodeEntry) -> bool:
+        assert dialog.code == codes[0] and dialog.ok.isEnabled()  # le code du presse-papiers est déjà là
+        dialog.edit.setPlainText("bonjour")
+        assert not dialog.ok.isEnabled() and "SHINRI1" in dialog.note.text()
+        dialog.edit.setPlainText(f"Tiens : {codes[0]} à plus")
+        return dialog.ok.isEnabled()
+
+    def review(dialog: ReviewDialog) -> bool:
+        assert dialog.title.text() == "Voix de Yuma" and "Par Vildox" in dialog.author.text() and len(dialog.chosen) == 1
+        return True
+
+    screen.window.tabs.setCurrentWidget(screen.window.home_tab)
+    screen.answers = [paste, review]
+    screen.window.home_tab.enter_code.click()
+    assert pump(screen.qapp, lambda: not screen.answers)
+    screen.settle()
+    assert set(screen.active) == {kit.VOICE} and page.installed[0].title == "Voix de Yuma"
+    screen.answers = [lambda dialog: dialog.edit.setPlainText(codes[0][:-4]) or True]
+    page.btn_code.click()
+    screen.settle()
+    assert "incomplet" in page.banner.label.text() and set(screen.active) == {kit.VOICE}
+
+
+def _pick_addon(screen, dialog, addon: str) -> bool:  # noqa: ANN001
+    dialog.link.edit.setText(addon)
+    dialog.link.button.click()
+    screen.settle()
+    dialog.ok.click()
+    return bool(dialog.drafts)
+
+
+def test_make_a_collection_without_publishing(screen, pack, tmp_path, monkeypatch):
+    """Un pack déjà enregistré et une modification en place, réunis dans un fichier que l'on rouvre ensuite."""
+    page = screen.window.replacements_tab
+    screen.replace(kit.PANEL, "bleu.png", kit.plate(120, 60, "#0000ff"))
+    screen.apply()
+    target = tmp_path / "Mes packs"
+    monkeypatch.setattr(ExportDialog, "_ask_path", lambda _self: str(target))
+    monkeypatch.setattr(ExportDialog, "_ask_packs", lambda _self: [str(pack), str(pack), str(tmp_path / "absent.shinripack")])
+
+    def compose(dialog: ExportDialog) -> bool:
+        assert dialog.windowTitle() == "Créer une collection" and dialog.way.current == 1 and dialog.add_files.isVisible()
+        dialog.title.setText("Mes packs")
+        dialog.author.setText("Vildox")
+        assert not dialog.ok.isEnabled() and "au moins deux" in dialog.way_note.text()
+        dialog.add_files.click()
+        assert "absent.shinripack" in dialog.banner.label.text() and len(dialog.files) == 1  # le même pack n'est pris qu'une fois
+        assert dialog.count.text() == "2 packs dans la collection" and "Procès rouge" in dialog.way_note.text()
+        dialog.ok.click()
+        screen.settle()
+        return dialog.saved is not None
+
+    screen.window.tabs.setCurrentWidget(page)
+    screen.settle()
+    screen.answers = [compose]
+    page.btn_collect.click()
+    assert pump(screen.qapp, lambda: not screen.answers)
+    screen.settle()
+    screen.tab.restore([kit.PANEL])
+    screen.settle()
+
+    def everything(dialog: ReviewDialog) -> bool:
+        assert dialog.title.text() == "Mes packs" and dialog.author.text().startswith("Par Vildox · 2 packs") and dialog.cover.isVisible()
+        return True
+
+    screen.answers = [everything]
+    screen.window.open_pack(target.with_name("Mes packs.shinripack"))
+    assert pump(screen.qapp, lambda: not screen.answers)
+    screen.settle()
+    assert "Collection « Mes packs »" in page.banner.label.text() and set(screen.active) == {kit.MUSIC, kit.PANEL}
+    assert {p.collection_title for p in page.installed} == {"Mes packs"} and len(page.installed) == 2

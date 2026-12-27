@@ -9,6 +9,7 @@ from __future__ import annotations
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QRect, QSize, Qt
 from PySide6.QtGui import QImage, QImageReader, QPainter
 
+from ..i18n import tr
 from .errors import SamError
 from .vtf import decode_file
 
@@ -50,7 +51,7 @@ def read_image(data: bytes) -> QImage:
         reader.setDecideFormatFromContent(True)
         reader.setAutoTransform(True)  # photos prises de côté
         if bytes(reader.format().data()).decode("ascii", "replace") not in _FORMATS:
-            raise _unreadable("format inconnu")
+            raise _unreadable(tr("format inconnu"))
         size = reader.size()
         if size.isValid() and max(size.width(), size.height()) > MAX_SIDE:
             reader.setScaledSize(size.scaled(MAX_SIDE, MAX_SIDE, Qt.AspectRatioMode.KeepAspectRatio))
@@ -64,8 +65,8 @@ def read_image(data: bytes) -> QImage:
 
 def _unreadable(detail: str) -> UnreadableImageError:
     return UnreadableImageError(
-        "Cette image ne peut pas être lue.",
-        hint="Ouvrez-la dans Paint (ou un autre logiciel) et enregistrez-la en PNG, puis réessayez.",
+        tr("Cette image ne peut pas être lue."),
+        hint=tr("Ouvrez-la dans Paint (ou un autre logiciel) et enregistrez-la en PNG, puis réessayez."),
         detail=detail,
     )
 
@@ -225,10 +226,60 @@ def shrink(image: QImage, side: int) -> QImage:
     return source.scaled(side, side, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
 
 
-def to_png(image: QImage, *, quick: bool = False) -> bytes:
-    """``quick`` : à peine moins compact, mais deux fois plus rapide à écrire et à relire."""
+def _written(image: QImage, kind: str, quality: int = -1) -> bytes:
     data = QByteArray()
     buffer = QBuffer(data)
     buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-    image.save(buffer, "PNG", 80 if quick else -1)  # type: ignore[call-overload]
-    return bytes(data.data())
+    done = image.save(buffer, kind, quality)  # type: ignore[call-overload]
+    return bytes(data.data()) if done else b""
+
+
+def to_png(image: QImage, *, quick: bool = False) -> bytes:
+    """``quick`` : à peine moins compact, mais deux fois plus rapide à écrire et à relire."""
+    return _written(image, "PNG", 80 if quick else -1)
+
+
+# --------------------------------------------------------------------------- images à envoyer
+
+_WORTH = 200_000  # octets : en dessous, il n'y a presque rien à gagner
+_FINE, _EXACT = 92, 100  # qualités WebP : sans différence visible (environ dix fois moins lourd qu'un PNG), puis sans aucune perte
+_FAITHFUL = 33.0  # décibels : au-delà, l'œil ne voit pas la différence. Des aplats très colorés et très fins peuvent faire moins
+
+
+def lighter(data: bytes, *, flat: bool = False) -> bytes:
+    """La même image en WebP, pour l'envoyer. Ses dimensions et sa silhouette ne changent pas : son cadrage reste juste.
+
+    ``data`` est rendu tel quel s'il est déjà compressé, ou si l'on n'y gagne pas grand-chose. ``flat`` : l'image peut servir de
+    texture sans transparence. Si elle a des points transparents, leurs couleurs comptent, et on n'y touche pas."""
+    if len(data) < _WORTH or not data.startswith((b"\x89PNG", b"VTF\0", b"BM")):
+        return data
+    try:
+        image = read_image(data)
+    except SamError:
+        return data
+    if flat and min(to_rgba(image)[3::4]) < 255:
+        return data
+    for quality in (_FINE, _EXACT):
+        light = _written(image, "WEBP", quality)
+        if light and _faithful(image, light):
+            return light if len(light) < 0.8 * len(data) else data
+    return data
+
+
+def _faithful(image: QImage, light: bytes) -> bool:
+    import numpy as np
+
+    try:
+        again = read_image(light)
+    except UnreadableImageError:
+        return False
+    if again.size() != image.size():
+        return False
+    before, after = (np.frombuffer(to_rgba(i), np.uint8).reshape(-1, 4) for i in (image, again))
+    if np.abs(before[:, 3].astype(np.int16) - after[:, 3]).max() > 2:  # la silhouette
+        return False
+    seen = before[:, 3] >= _VISIBLE
+    if not seen.any():
+        return True
+    error = float(((before[seen, :3].astype(np.float32) - after[seen, :3]) ** 2).mean())
+    return error < 255.0 ** 2 / 10 ** (_FAITHFUL / 10)

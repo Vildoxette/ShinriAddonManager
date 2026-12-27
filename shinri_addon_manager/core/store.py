@@ -17,6 +17,7 @@ from dataclasses import dataclass, field, fields
 from datetime import datetime
 from pathlib import Path
 
+from ..i18n import tr
 from .config import app_data_dir
 from .safefs import atomic_write_json
 
@@ -67,7 +68,7 @@ class InstalledAddon:
 
     @property
     def display_title(self) -> str:
-        return self.title or f"Addon {self.workshop_id}"
+        return self.title or tr("Addon {0}", self.workshop_id)
 
 
 class InstallStore:
@@ -106,11 +107,14 @@ class InstallStore:
                 try:
                     os.replace(self.index_path, backup)
                     self.load_warning = (
-                        f"L'historique des installations était illisible ({exc}) : "
-                        f"il a été conservé sous « {backup.name} »."
+                        tr(
+                            "L'historique des installations était illisible ({0}) : "
+                            "il a été conservé sous « {1} ».",
+                            exc, backup.name,
+                        )
                     )
                 except OSError:
-                    self.load_warning = f"L'historique des installations est illisible ({exc})."
+                    self.load_warning = tr("L'historique des installations est illisible ({0}).", exc)
                 self._records = {}
 
     def all(self) -> list[InstalledAddon]:

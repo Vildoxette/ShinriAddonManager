@@ -6,7 +6,8 @@ sont adaptés dans la copie (jamais dans l'original du Workshop) :
 
 * le nom du modèle inscrit dans le fichier ;
 * les accessoires (« bodygroups ») et les variantes de couleur : le serveur envoie ceux du personnage d'origine sous la
-  forme d'un nombre, qui activerait au hasard ceux du nouveau modèle ;
+  forme d'un nombre, qui activerait au hasard ceux du nouveau modèle (voir aussi ``accessories.py``, qui les fait
+  correspondre) ;
 * le squelette physique (``.phy``) : c'est lui qui relie la pose des corps au sol, calculée par le serveur, aux os du
   modèle. On reprend celui du personnage d'origine quand le nouveau modèle a les mêmes os.
 
@@ -20,6 +21,7 @@ import re
 import struct
 from dataclasses import dataclass, field
 
+from ..i18n import tr
 from .errors import SamError
 
 SUPPORTED_VERSIONS = range(44, 50)
@@ -103,10 +105,10 @@ class _Reader:
 
     def text(self, offset: int) -> str:
         if not 0 <= offset < len(self.data):
-            raise InvalidModelError("Modèle 3D abîmé (texte hors du fichier).")
+            raise InvalidModelError(tr("Modèle 3D abîmé (texte hors du fichier)."))
         end = self.data.find(b"\0", offset, offset + 1024)
         if end < 0:
-            raise InvalidModelError("Modèle 3D abîmé (texte jamais terminé).")
+            raise InvalidModelError(tr("Modèle 3D abîmé (texte jamais terminé)."))
         return self.data[offset:end].decode("latin-1")
 
     def table(self, count_at: int, index_at: int, stride: int) -> list[int]:
@@ -115,7 +117,7 @@ class _Reader:
         if count == 0:
             return []
         if not 0 < count <= _MAX_COUNT or start < 0 or start + count * stride > len(self.data):
-            raise InvalidModelError("Modèle 3D abîmé (tableau hors du fichier).")
+            raise InvalidModelError(tr("Modèle 3D abîmé (tableau hors du fichier)."))
         return [start + k * stride for k in range(count)]
 
     def label(self, offset: int, field_at: int = 0) -> str:
@@ -125,11 +127,11 @@ class _Reader:
 
 def parse_model(data: bytes) -> Model:
     if len(data) < _HEADER_SIZE or data[:4] != b"IDST":
-        raise InvalidModelError("Ce fichier n'est pas un modèle 3D du moteur Source.")
+        raise InvalidModelError(tr("Ce fichier n'est pas un modèle 3D du moteur Source."))
     read = _Reader(data)
     version, checksum = struct.unpack_from("<ii", data, 4)
     if version not in SUPPORTED_VERSIONS:
-        raise InvalidModelError(f"Version de modèle 3D non prise en charge ({version}).")
+        raise InvalidModelError(tr("Version de modèle 3D non prise en charge ({0}).", version))
     try:
         bones = [
             Bone(read.label(at), read.int(at + 4), struct.unpack_from("<12f", data, at + 96))
@@ -156,31 +158,35 @@ def parse_model(data: bytes) -> Model:
             bone_names={b.name.lower(): i for i, b in reversed(list(enumerate(bones)))},
         )
     except struct.error as exc:
-        raise InvalidModelError("Modèle 3D tronqué.") from exc
+        raise InvalidModelError(tr("Modèle 3D tronqué.")) from exc
 
 
 # --------------------------------------------------------------------------- adaptation
 
 
-def adapt_model(model: Model, target: str, original: Model | None = None, *, skin: int = 0) -> bytes:
+def adapt_model(model: Model, target: str, original: Model | None = None, *, skin: int = 0, arranged: bool = False) -> bytes:
     """Copie du modèle prête à être placée au chemin ``target`` (« models/…/char5.mdl »).
 
     ``original`` est le modèle remplacé : il indique quelles valeurs d'accessoires et de couleur le serveur peut envoyer.
-    ``skin`` est la variante de couleur à afficher.
+    ``skin`` est la variante de couleur à afficher. ``arranged`` : ses accessoires correspondent déjà à ceux d'origine ;
+    sinon ils sont tous figés sur leur apparence par défaut.
     """
     out = bytearray(model.data)
     name = target.removeprefix("models/").encode("latin-1", "replace")[: _NAME_SIZE - 1]
     out[_NAME_AT : _NAME_AT + _NAME_SIZE] = name.ljust(_NAME_SIZE, b"\0")
     if model.anim_file:
         struct.pack_into("<i", out, 348, _append_text(out, target.removesuffix(".mdl") + ".ani"))
-    sent = original.variants if original is not None else 1
+    sent = original.variants if original is not None and not arranged else 1
     if sent > 1:
         for group in model.bodygroups:
             # Tout nombre envoyé par le serveur est inférieur à ``sent`` : divisé par la nouvelle base, il donne
             # toujours 0, l'apparence par défaut.
             struct.pack_into("<i", out, group.offset + 8, min(max(1, group.base) * sent, _HUGE_BASE))
-    if model.skins > 1 and (skin or original is None or original.skins > 1):
-        _keep_one_skin(out, skin if 0 < skin < model.skins else 0)
+    skin = skin if 0 < skin < model.skins else 0
+    if model.skins > 1 and (original is None or original.skins > 1):
+        _keep_one_skin(out, skin)
+    elif skin:
+        _start_with_skin(out, skin)
     struct.pack_into("<i", out, 76, len(out))
     return bytes(out)
 
@@ -193,13 +199,34 @@ def _append_text(out: bytearray, text: str) -> int:
     return at
 
 
+def _families(data: bytes | bytearray) -> tuple[int, list[bytes]]:
+    """(position, matériaux de chaque variante de couleur). Aucune si la description est inutilisable."""
+    references, families, at = struct.unpack_from("<iii", data, 220)
+    size = 2 * references
+    if references <= 0 or at <= 0 or families <= 0 or at + size * families > len(data):
+        return 0, []
+    return at, [bytes(data[at + size * k : at + size * (k + 1)]) for k in range(families)]
+
+
+def distinct_skins(model: Model) -> int:
+    """Nombre de variantes de couleur, si elles sont vraiment différentes. 1 : pas de choix."""
+    return model.skins if len(set(_families(model.data)[1])) > 1 else 1
+
+
 def _keep_one_skin(out: bytearray, skin: int) -> None:
     """Toutes les variantes de couleur affichent celle-ci."""
-    references, families, at = struct.unpack_from("<iii", out, 220)
-    size = 2 * references
-    if references <= 0 or at <= 0 or at + size * families > len(out):
-        return
-    out[at : at + size * families] = bytes(out[at + size * skin : at + size * (skin + 1)]) * families
+    at, families = _families(out)
+    if families:
+        rows = families[skin] * len(families)
+        out[at : at + len(rows)] = rows
+
+
+def _start_with_skin(out: bytearray, skin: int) -> None:
+    """Le jeu affiche la première variante de couleur : celle-ci passe en tête, les autres suivent."""
+    at, families = _families(out)
+    if families:
+        rows = b"".join([families[skin], *families[:skin], *families[skin + 1 :]])
+        out[at : at + len(rows)] = rows
 
 
 # --------------------------------------------------------------------------- squelette physique

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Iterable
 
 from ..constants import SHINRI_BASE_IDS, SHINRI_BASE_TITLE_ENDINGS, SHINRI_TEAM_ACCOUNT
+from ..i18n import tr
 from .characters import Character, Outfit, load_characters, with_outfits
 from .content import Content, GmaContent, file_exists
 from .errors import InvalidGmaError
@@ -26,7 +27,7 @@ from .steam_pages import SteamPages
 log = logging.getLogger("sam.game")
 
 _VPK_MAGIC = 0x55AA1234
-_VARIANT_WORDS = {"big": "grande taille", "jack": "Genocide Jack", "usami": "Usami"}
+_VARIANT_WORDS = {"big": tr("grande taille"), "jack": tr("Genocide Jack"), "usami": tr("Usami")}
 # « UI @ ST », « Skins Sprites 2 @ ST »… et non « 16x Pixel Art over UI @ ST », qui est un addon de joueur
 _BASE_TITLE = re.compile(
     r"^(?:BGM|Environment|Misc|Player ?Animations|PlayerModels|Props|Skins|Sounds|Sprites|UI|Weapons|Christmas|Halloween)\b"
@@ -200,7 +201,7 @@ def complete_characters(characters: list[Character], game: GameFiles) -> list[Ch
                 if path.endswith(".mdl") and path != rest and "/" not in rest and "arms" not in rest and path not in used:
                     used.add(path)
                     words = [_VARIANT_WORDS.get(w, w) for w in rest.removesuffix(".mdl").split("_")]
-                    name_ = f"Variante « {' '.join(words)} »"
+                    name_ = tr("Variante « {0} »", ' '.join(words))
                     outfits.append(Outfit(f"model:{path}", name_, path, _find_arms(path, siblings) or arms))
         complete.append(with_outfits(character, outfits))
     if absent:

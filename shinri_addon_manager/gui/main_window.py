@@ -10,8 +10,11 @@ from PySide6.QtWidgets import QMainWindow, QMessageBox
 
 from ..constants import APP_NAME, APP_VERSION
 from ..core.environment import check_environment
+from ..core.errors import SamError
 from ..core.packs import SUFFIX as PACK_SUFFIX
 from ..core.steam_locator import DetectionReport
+from ..core.updates import relaunch
+from ..i18n import counted, language, system_language, tr
 from ..resources import resource_path
 from .about import AboutDialog
 from .addons_tab import AddonsTab
@@ -20,6 +23,7 @@ from .context import AppContext
 from .game import GameWatcher
 from .home_tab import HomeTab
 from .install_tab import InstallTab
+from .language import LanguageMenu, restart_wanted
 from .links import LinksWatcher
 from .navigation import Pages
 from .pack_dialogs import ExportDialog
@@ -32,7 +36,7 @@ from .updates import UpdateBadge, UpdateDialog, Updater
 from .widgets import Banner, make_button
 from .workers import detect_job, start_job, startup_job, stop_background
 
-PILLS = [("workshop", "Workshop"), ("gmad", "gmad.exe"), ("shinri", "Shinri Trial")]
+PILLS = [("workshop", tr("Workshop")), ("gmad", "gmad.exe"), ("shinri", tr("Shinri Trial"))]
 
 
 class MainWindow(QMainWindow):
@@ -61,15 +65,15 @@ class MainWindow(QMainWindow):
         self.community_tab = CommunityTab(ctx, self.game)
         self.settings_tab = SettingsTab(ctx, self.updater)
         self.tabs = Pages()
-        self.tabs.addTab(self.home_tab, "Accueil", "accueil")
-        self.tabs.addTab(self.install_tab, "Installer un addon", "installer")
-        self.tabs.addTab(self.replace_tab, "Personnages", "personnages")
-        self.tabs.addTab(self.resources_tab, "Ressources", "ressources")
-        self.tabs.addTab(self.community_tab, "Workshop communautaire", "communaute")
+        self.tabs.addTab(self.home_tab, tr("Accueil"), "accueil")
+        self.tabs.addTab(self.install_tab, tr("Installer un addon"), "installer")
+        self.tabs.addTab(self.replace_tab, tr("Personnages"), "personnages")
+        self.tabs.addTab(self.resources_tab, tr("Ressources"), "ressources")
+        self.tabs.addTab(self.community_tab, tr("Workshop communautaire"), "communaute")
         self.tabs.add_gap()
-        self.tabs.addTab(self.replacements_tab, "Mes modifications", "modifications")
-        self.tabs.addTab(self.addons_tab, "Mes addons", "addons")
-        self.tabs.addTab(self.settings_tab, "Paramètres", "parametres")
+        self.tabs.addTab(self.replacements_tab, tr("Mes modifications"), "modifications")
+        self.tabs.addTab(self.addons_tab, tr("Mes addons"), "addons")
+        self.tabs.addTab(self.settings_tab, tr("Paramètres"), "parametres")
         self._build_foot()
         self.news = Banner()
         self.tabs.top.addWidget(self.news)
@@ -82,6 +86,7 @@ class MainWindow(QMainWindow):
         self.resources_tab.requestSettings.connect(lambda: self.tabs.setCurrentWidget(self.settings_tab))
         self.replacements_tab.resourceRequested.connect(self._on_edit_resource)
         self.replacements_tab.shareRequested.connect(self.share)
+        self.replacements_tab.collectionWanted.connect(lambda: self.share(None, collecting=True))
         self.replacements_tab.reframeRequested.connect(self._on_reframe)
         self.replacements_tab.packs.publishWanted.connect(self._on_publish)
         self.install_tab.requestSettings.connect(lambda: self.tabs.setCurrentWidget(self.settings_tab))
@@ -97,6 +102,8 @@ class MainWindow(QMainWindow):
         self.addons_tab.btn_refresh.clicked.connect(self.links.refresh)
         self.tabs.currentChanged.connect(self._on_tab_changed)
         self.settings_tab.updateRequested.connect(self.search_update)
+        self.settings_tab.languageChosen.connect(self.choose_language)
+        self.settings_tab.restartWanted.connect(self.restart)
         self.badge.opened.connect(self.search_update)
         self.updater.restarting.connect(self._on_restarting)
         ctx.settingsChanged.connect(self.refresh_environment)
@@ -112,6 +119,10 @@ class MainWindow(QMainWindow):
             button.clicked.connect(lambda _checked=False: self.tabs.setCurrentWidget(self.settings_tab))
             self.pills[key] = button
             self.tabs.foot.addWidget(button)
+        self.tabs.foot.addSpacing(6)
+        self.language = LanguageMenu()
+        self.language.chosen.connect(self.choose_language)
+        self.tabs.foot.addWidget(self.language)
         self.tabs.foot.addSpacing(6)
         self.badge = UpdateBadge(self.updater)
         self.tabs.foot.addWidget(self.badge)
@@ -137,7 +148,7 @@ class MainWindow(QMainWindow):
         if ctx.settings_store.exists() and check_environment(ctx.settings).ready:
             self._after_detection()
             return
-        ctx.log("step", "Détection automatique de Steam, de gmad.exe et de Shinri Trial...")
+        ctx.log("step", tr("Détection automatique de Steam, de gmad.exe et de Shinri Trial..."))
         started = start_job(
             ctx, detect_job(), self, on_done=self._on_startup_detection, on_failed=lambda _msg: self._after_detection()
         )
@@ -147,17 +158,19 @@ class MainWindow(QMainWindow):
     def _on_startup_detection(self, report: DetectionReport) -> None:
         self.settings_tab.apply_detection(report, announce=False)
         for line in report.summary_lines():
-            self.ctx.log("warning" if line.startswith("Remarque") else "info", line)
+            self.ctx.log("info", line)
+        for note in report.notes:
+            self.ctx.log("warning", tr("Remarque : {0}", note))
         status = check_environment(self.ctx.settings)
         if status.ready:
-            self.ctx.log("success", "Configuration détectée automatiquement.")
+            self.ctx.log("success", tr("Configuration détectée automatiquement."))
         else:
-            self.ctx.log("warning", "La détection est incomplète : vérifiez les Paramètres.")
+            self.ctx.log("warning", tr("La détection est incomplète : vérifiez les Paramètres."))
             self.settings_tab.message.show_message(
                 "warn",
-                "La détection automatique n'a pas tout trouvé : "
-                + " ".join(f"{p.label} : {p.message}" for p in status.problems())
-                + " Indiquez les chemins manquants ci-dessous.",
+                tr("La détection automatique n'a pas tout trouvé : ")
+                + " ".join(tr("{0} : {1}", p.label, p.message) for p in status.problems())
+                + tr(" Indiquez les chemins manquants ci-dessous."),
             )
             self.tabs.setCurrentWidget(self.settings_tab)
         self._after_detection()
@@ -186,9 +199,10 @@ class MainWindow(QMainWindow):
         if goal == "apropos":
             AboutDialog(self.updater.repository, self).exec()
             return
-        if goal == "pack":
+        if goal in ("pack", "code"):
             self.tabs.setCurrentWidget(self.replacements_tab)
-            self.replacements_tab.packs.choose_file()
+            packs = self.replacements_tab.packs
+            (packs.choose_file if goal == "pack" else packs.enter_code)()
             return
         self.tabs.setCurrentWidget({
             "installer": self.install_tab, "ressources": self.resources_tab, "communaute": self.community_tab, "personnages": self.replace_tab,
@@ -204,11 +218,11 @@ class MainWindow(QMainWindow):
         self.tabs.button(self.resources_tab).set_badge(self.resources_tab.pending_count())
         self.home_tab.set_pending(self.pending_count())
 
-    def share(self, only: set[tuple] | None) -> None:
+    def share(self, only: set[tuple] | None, *, collecting: bool = False) -> None:
         """Depuis « Mes modifications » : un élément, ou tout. La publication est proposée dès qu'on sait le Workshop ouvert."""
         community = self.community_tab
         community.look_up()
-        self.replacements_tab.packs.share(only, can_publish=community.api is not None, opened=community.opened)
+        self.replacements_tab.packs.share(only, can_publish=community.api is not None, collecting=collecting, opened=community.opened)
 
     def _on_publish(self, dialog: ExportDialog) -> None:
         self.tabs.setCurrentWidget(self.community_tab)
@@ -273,6 +287,25 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentWidget(self.install_tab)
         self.install_tab.run_install(ids, set())
 
+    # ------------------------------------------------------------------ langue
+
+    def choose_language(self, code: str) -> None:
+        """La langue change au prochain démarrage : tous les textes sont préparés au lancement."""
+        self.ctx.remember(language=code)
+        self.settings_tab.language.refresh()
+        wanted = code or system_language()
+        if wanted != language() and restart_wanted(wanted, self):
+            self.restart()
+
+    def restart(self) -> None:
+        """Ferme le logiciel et le rouvre. Le joueur peut refuser, s'il a des modifications en attente."""
+        if not self.close():
+            return
+        try:
+            relaunch()
+        except SamError as exc:
+            QMessageBox.warning(None, APP_NAME, exc.message)
+
     # ------------------------------------------------------------------ mises à jour
 
     def search_update(self) -> None:
@@ -284,16 +317,19 @@ class MainWindow(QMainWindow):
     def announce_update(self, previous: str) -> None:
         self.news.show_message(
             "ok",
-            f"Mise à jour réussie : vous êtes passé de la version {previous} à la version {APP_VERSION}. Vos réglages, vos "
-            "addons et vos remplacements ont été conservés.",
-            "Fermer", self.news.hide,
+            tr(
+                "Mise à jour réussie : vous êtes passé de la version {0} à la version {1}. Vos réglages, vos "
+                "addons et vos remplacements ont été conservés.",
+                previous, APP_VERSION,
+            ),
+            tr("Fermer"), self.news.hide,
         )
 
     def announce_failed_update(self) -> None:
         self.news.show_message(
             "err",
-            f"La mise à jour n'a pas pu être installée : la version {APP_VERSION} a été conservée. Réessayez plus tard.",
-            "Fermer", self.news.hide,
+            tr("La mise à jour n'a pas pu être installée : la version {0} a été conservée. Réessayez plus tard.", APP_VERSION),
+            tr("Fermer"), self.news.hide,
         )
 
     def _on_restarting(self) -> None:
@@ -307,13 +343,14 @@ class MainWindow(QMainWindow):
         """Boîte de dialogue (remplacée dans les tests)."""
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Question)
-        box.setWindowTitle("Modifications en attente")
-        what = "1 modification n'est pas encore appliquée" if waiting == 1 else f"{waiting} modifications ne sont pas encore appliquées"
-        box.setText(f"{what}.")
-        box.setInformativeText("Si vous quittez maintenant, elles seront perdues et le jeu ne changera pas.".replace(
-            "elles seront perdues", "elle sera perdue" if waiting == 1 else "elles seront perdues"))
-        leave = box.addButton("Quitter sans appliquer", QMessageBox.ButtonRole.DestructiveRole)
-        stay = box.addButton("Revenir aux modifications", QMessageBox.ButtonRole.RejectRole)
+        box.setWindowTitle(tr("Modifications en attente"))
+        box.setText(counted(waiting, "1 modification n'est pas encore appliquée.", "{0} modifications ne sont pas encore appliquées."))
+        box.setInformativeText(
+            tr("Si vous quittez maintenant, elle sera perdue et le jeu ne changera pas.") if waiting == 1
+            else tr("Si vous quittez maintenant, elles seront perdues et le jeu ne changera pas.")
+        )
+        leave = box.addButton(tr("Quitter sans appliquer"), QMessageBox.ButtonRole.DestructiveRole)
+        stay = box.addButton(tr("Revenir aux modifications"), QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(stay)
         box.exec()
         return box.clickedButton() is leave
@@ -328,9 +365,11 @@ class MainWindow(QMainWindow):
         if worker is not None and worker.isRunning():
             answer = QMessageBox.question(
                 self,
-                "Opération en cours",
-                "Une opération est en cours. Voulez-vous l'annuler et quitter ?\n"
-                "Aucun fichier partiel n'est laissé dans Shinri Trial.",
+                tr("Opération en cours"),
+                tr(
+                    "Une opération est en cours. Voulez-vous l'annuler et quitter ?\n"
+                    "Aucun fichier partiel n'est laissé dans Shinri Trial."
+                ),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -339,7 +378,7 @@ class MainWindow(QMainWindow):
                 return
             worker.request_cancel()
             if not worker.wait(20000):
-                QMessageBox.warning(self, APP_NAME, "L'opération n'a pas pu être arrêtée à temps. Réessayez dans un instant.")
+                QMessageBox.warning(self, APP_NAME, tr("L'opération n'a pas pu être arrêtée à temps. Réessayez dans un instant."))
                 event.ignore()
                 return
         stop_background(self.ctx)  # simples lectures : on les arrête sans rien demander

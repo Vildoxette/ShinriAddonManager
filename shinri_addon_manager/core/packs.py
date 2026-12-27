@@ -19,14 +19,16 @@ from typing import Any, Iterable, Mapping
 from uuid import uuid4
 
 from ..constants import APP_VERSION
+from ..i18n import tr
 from .content import Content, normalize
 from .errors import SamError, UnsafePathError
 from .placement import Framing
 from .safefs import atomic_write_bytes, validate_entry_path
+from .sound_edit import SoundEdit
 from .store import now_iso
 
 SUFFIX = ".shinripack"
-FORMAT, VERSION = "shinri-pack", 1
+FORMAT, VERSION = "shinri-pack", 2  # 2 : sons découpés. Un pack qui n'en contient pas reste lisible par la 1.6
 MANIFEST = "pack.json"
 FILES, PREVIEWS = "fichiers", "apercus"
 MAX_FILES, MAX_ONE, MAX_ALL = 4000, 64 * 1024 * 1024, 1024 * 1024 * 1024
@@ -87,6 +89,8 @@ class PackItem:
     fit: str = ""
     gain: float = 0.0
     composed: bool = False  # image déjà cadrée pour le jeu
+    accessories: tuple[tuple, ...] = ()  # modèle : accessoires réglés à la main (groupe, variante, dans l'inventaire)
+    edit: SoundEdit = SoundEdit()  # son : morceaux gardés et fondus. Son volume est dans ``gain``
 
     @property
     def key(self) -> tuple[str, ...]:
@@ -106,6 +110,8 @@ class PackItem:
         data |= {"icon": self.icon.to_json()} if self.icon is not None else {}
         data |= {"framing": self.framing.to_json()} if self.framing is not None else {}
         data |= {"gain": round(self.gain, 2)} if self.gain else {}
+        data |= {"edit": self.edit.to_json()} if self.edit.shaped else {}
+        data |= {"accessories": [list(choice) for choice in self.accessories]} if self.accessories else {}
         return data | ({"composed": True} if self.composed else {})
 
     @classmethod
@@ -119,6 +125,8 @@ class PackItem:
             tuple(str(v) for v in data.get("outfits") or ()), tuple(str(v) for v in data.get("outfit_names") or ()),
             str(data.get("slot") or ""), normalize(str(data.get("path") or "")), icon, Framing.load(data.get("framing")),
             str(data.get("fit") or ""), float(data.get("gain") or 0.0), bool(data.get("composed")),
+            tuple((int(index), int(start), bool(linked)) for index, start, linked in data.get("accessories") or ()),
+            SoundEdit.load(data.get("edit")),
         )
         if kind == RESOURCE and not item.path or kind != RESOURCE and not (item.character and item.outfits):
             raise ValueError("cible")
@@ -139,7 +147,7 @@ class Pack:
 
     def to_bytes(self) -> bytes:
         return json.dumps({
-            "format": FORMAT, "version": VERSION, "id": self.id, "title": self.title, "author": self.author,
+            "format": FORMAT, "version": VERSION if any(i.edit.shaped for i in self.items) else 1, "id": self.id, "title": self.title, "author": self.author,
             "description": self.description, "created_at": self.created_at, "tool": self.tool,
             "dependencies": [vars(d) for d in self.dependencies], "previews": self.previews,
             "items": [item.to_json() for item in self.items],
@@ -153,20 +161,20 @@ class Pack:
                 raise ValueError("format")
             if int(data["version"]) > VERSION:
                 raise InvalidPackError(
-                    "Ce pack a été créé par une version plus récente du logiciel.", hint="Mettez Shinri Addon Manager à jour, puis réessayez.",
+                    tr("Ce pack a été créé par une version plus récente du logiciel."), hint=tr("Mettez Shinri Addon Manager à jour, puis réessayez."),
                 )
             pack_id = str(data["id"])
             if not _ID.fullmatch(pack_id):
                 raise ValueError("identifiant")
             text = lambda key, most: str(data.get(key) or "").strip()[:most]  # noqa: E731
             return cls(
-                text("title", MAX_TITLE) or "Pack sans titre", text("author", MAX_AUTHOR), text("description", MAX_TEXT),
+                text("title", MAX_TITLE) or tr("Pack sans titre"), text("author", MAX_AUTHOR), text("description", MAX_TEXT),
                 [PackItem.load(item) for item in data["items"]],
                 [Dependency(str(d["id"]), str(d.get("title") or d["id"])) for d in data.get("dependencies") or [] if str(d["id"]).isdigit()],
                 pack_id, text("created_at", 40), text("tool", 20), [str(name) for name in data.get("previews") or []][:8],
             )
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
-            raise InvalidPackError("Ce pack est abîmé : sa description est illisible.", detail=str(exc)) from exc
+            raise InvalidPackError(tr("Ce pack est abîmé : sa description est illisible."), detail=str(exc)) from exc
 
 
 def new_id() -> str:
@@ -220,7 +228,7 @@ class PackContent(Content):
             with zipfile.ZipFile(self.path) as archive:
                 entries = [e for e in archive.infolist() if not e.is_dir()]
                 if len(entries) > MAX_FILES or sum(e.file_size for e in entries) > MAX_ALL:
-                    raise InvalidPackError("Ce pack est anormalement volumineux : il n'a pas été ouvert.")
+                    raise InvalidPackError(tr("Ce pack est anormalement volumineux : il n'a pas été ouvert."))
                 for entry in entries:
                     validate_entry_path(entry.filename)
                     suffix = "." + entry.filename.rsplit(".", 1)[-1].lower()
@@ -228,9 +236,9 @@ class PackContent(Content):
                     if allowed and entry.file_size <= MAX_ONE and not entry.flag_bits & 1:
                         self._sizes[entry.filename] = entry.file_size
         except UnsafePathError as exc:
-            raise InvalidPackError("Ce pack contient un chemin dangereux : il n'a pas été ouvert.", detail=exc.message) from exc
+            raise InvalidPackError(tr("Ce pack contient un chemin dangereux : il n'a pas été ouvert."), detail=exc.message) from exc
         except (zipfile.BadZipFile, OSError, ValueError, NotImplementedError) as exc:
-            raise InvalidPackError("Ce fichier n'est pas un pack, ou il est abîmé.", detail=str(exc)) from exc
+            raise InvalidPackError(tr("Ce fichier n'est pas un pack, ou il est abîmé."), detail=str(exc)) from exc
 
     def names(self) -> list[str]:
         return list(self._sizes)
@@ -250,9 +258,9 @@ class PackContent(Content):
             with zipfile.ZipFile(self.path) as archive, archive.open(path) as handle:
                 data = handle.read(size + 1)
         except (zipfile.BadZipFile, OSError, KeyError, RuntimeError, EOFError) as exc:
-            raise InvalidPackError("Ce pack est abîmé.", hint="Redemandez-le, ou téléchargez-le à nouveau.", detail=str(exc)) from exc
+            raise InvalidPackError(tr("Ce pack est abîmé."), hint=tr("Redemandez-le, ou téléchargez-le à nouveau."), detail=str(exc)) from exc
         if len(data) != size:
-            raise InvalidPackError("Ce pack est abîmé : un fichier n'a pas la taille annoncée.")
+            raise InvalidPackError(tr("Ce pack est abîmé : un fichier n'a pas la taille annoncée."))
         return data[offset : offset + length]
 
 
@@ -270,12 +278,12 @@ def open_pack(path: Path) -> OpenedPack:
     """Lit et vérifie un pack, sans rien installer. Lève InvalidPackError."""
     content = PackContent(path)
     if MANIFEST not in content or content.size(MANIFEST) > MAX_MANIFEST:
-        raise InvalidPackError("Ce fichier n'est pas un pack Shinri Addon Manager.")
+        raise InvalidPackError(tr("Ce fichier n'est pas un pack Shinri Addon Manager."))
     pack = Pack.load(content.read(MANIFEST))
     if not pack.items:
-        raise InvalidPackError("Ce pack est vide.")
+        raise InvalidPackError(tr("Ce pack est vide."))
     lost = [s.file for item in pack.items for s in item.sources if s.file and s.file not in content]
     if lost:
-        raise InvalidPackError("Ce pack est incomplet : il lui manque des fichiers.", detail=", ".join(lost[:5]))
+        raise InvalidPackError(tr("Ce pack est incomplet : il lui manque des fichiers."), detail=", ".join(lost[:5]))
     pack.previews = [name for name in pack.previews if name in content and content.size(name) <= 4 * 1024 * 1024]
     return OpenedPack(pack, content)

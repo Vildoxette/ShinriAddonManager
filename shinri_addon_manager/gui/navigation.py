@@ -7,6 +7,7 @@ from PySide6.QtGui import QColor, QFocusEvent, QFont, QFontMetricsF, QPainter, Q
 from PySide6.QtWidgets import QAbstractButton, QButtonGroup, QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout, QWidget
 
 from ..constants import APP_NAME
+from ..i18n import tr
 from ..resources import resource_path
 from .theme import COLORS, picture_icon, title_font
 from .widgets import hint_label
@@ -33,7 +34,7 @@ class NavButton(QAbstractButton):
 
     def set_badge(self, count: int) -> None:
         self.badge = count
-        self.setAccessibleDescription(f"{count} en attente" if count else "")
+        self.setAccessibleDescription(tr("{0} en attente", count) if count else "")
         self.update()
 
     def sizeHint(self) -> QSize:  # noqa: N802

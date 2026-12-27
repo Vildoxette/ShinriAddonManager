@@ -12,6 +12,7 @@ import struct
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .geometry import dress
 from .helpers import FakeSteam
 
 HEADER = 408
@@ -40,6 +41,7 @@ class ModelSpec:
     checksum: int = 1234
     scale: float = 1.0
     anim_file: str = ""
+    wardrobe: list = field(default_factory=list)  # groupes avec de vrais sommets et de vrais triangles (voir geometry.py)
 
 
 def make_mdl(spec: ModelSpec, name: str = "test.mdl") -> bytes:
@@ -108,6 +110,8 @@ def model_files(stem: str, spec: ModelSpec | None = None, *, phy: bool = True, m
         f"{stem}.vvd": struct.pack("<4sii", b"IDSV", 4, spec.checksum) + b"sommets " + mark,
         f"{stem}.dx90.vtx": struct.pack("<iiHHii", 7, 24, 53, 9, 3, spec.checksum) + b"maillage " + mark,
     }
+    if spec.wardrobe:
+        files |= {stem + suffix: data for suffix, data in dress(files[f"{stem}.mdl"], spec.wardrobe, spec.checksum, 2).items()}
     if phy:
         files[f"{stem}.phy"] = make_phy([b for b in spec.bones if b.startswith(BIP)][:12], spec.checksum)
     return files
@@ -148,6 +152,21 @@ def make_vtf(width: int, height: int, colour: tuple[int, int, int, int], *, marg
 
 
 VMT = b'"VertexLitGeneric"\n{\n\t"$basetexture" "models/perso/corps"\n\t"$bumpmap" "models/perso/corps_n"\n}\n'
+
+
+# Comme le vrai modèle de Yuma : un chapeau qui laisse place à des cheveux, une cape en trois versions, des larmes
+YUMA = [
+    ("face", [["corps"]]), ("body", [["corps", "corps"]]), ("hat", [["corps", "corps"], ["corps"]]),
+    ("raincoat", [["corps"], ["corps", "corps"], []]), ("tears", [[], ["corps"]]),
+]
+
+
+def yuma_addon() -> dict[str, bytes]:
+    """Addon dont le modèle porte des accessoires."""
+    files = {name: data for name, data in player_addon().items() if name.startswith("materials/")}
+    files |= model_files("models/raincode/yuma/yuma", ModelSpec(checksum=31, wardrobe=YUMA))
+    files["lua/autorun/yuma.lua"] = b'player_manager.AddValidModel( "Yuma", "models/raincode/yuma/yuma.mdl" );'
+    return files
 
 
 def player_addon(*names: str, arms: bool = True, extra: dict[str, bytes] | None = None) -> dict[str, bytes]:

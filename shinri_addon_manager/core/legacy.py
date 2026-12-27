@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..constants import GMA_MAGIC, MAX_DECOMPRESSED_BYTES
+from ..i18n import tr
 from .errors import DecompressionError, InvalidGmaError, OperationCancelled, SamError
 from .gma import GmaHeader, parse_gma_header, read_gma
 from .reporter import CancelToken
@@ -95,7 +96,7 @@ def _python_decompress(
                         written += len(out)
                         if written > max_output:
                             raise DecompressionError(
-                                f"Le fichier décompressé dépasse la limite de sécurité ({human_size(max_output)})."
+                                tr("Le fichier décompressé dépasse la limite de sécurité ({0}).", human_size(max_output))
                             )
                         fout.write(out)
                     if decompressor.eof or decompressor.needs_input:
@@ -103,15 +104,18 @@ def _python_decompress(
                 if progress is not None:
                     progress(min(consumed / total_in, 1.0), "")
     except lzma.LZMAError as exc:
-        raise DecompressionError(f"Données LZMA invalides : {exc}") from exc
+        raise DecompressionError(tr("Données LZMA invalides : {0}", exc)) from exc
     if not decompressor.eof:
-        raise DecompressionError("Le fichier Legacy est incomplet (flux LZMA tronqué).")
+        raise DecompressionError(tr("Le fichier Legacy est incomplet (flux LZMA tronqué)."))
     leftover = len(decompressor.unused_data) + (total_in - consumed)
     warnings: list[str] = []
     if leftover > 0:
         warnings.append(
-            f"{leftover} octet(s) après la fin des données utiles ont été ignorés "
-            "(équivalent de l'avertissement de 7-Zip : sans gravité si le GMA obtenu est valide)."
+            tr(
+                "{0} octet(s) après la fin des données utiles ont été ignorés "
+                "(équivalent de l'avertissement de 7-Zip : sans gravité si le GMA obtenu est valide).",
+                leftover,
+            )
         )
     return warnings
 
@@ -122,7 +126,7 @@ def _validate_output(path: Path) -> None:
         read_gma(path, verify_crc=False)
     except InvalidGmaError as exc:
         raise DecompressionError(
-            f"Le fichier obtenu après décompression n'est pas un GMA valide : {exc.message}"
+            tr("Le fichier obtenu après décompression n'est pas un GMA valide : {0}", exc.message)
         ) from exc
 
 
@@ -146,7 +150,7 @@ def decompress_legacy(
     failures: list[str] = []
 
     try:
-        ensure_free_space(work, min(max_output, src.stat().st_size * 6), label="le dossier temporaire")
+        ensure_free_space(work, min(max_output, src.stat().st_size * 6), label=tr("le dossier temporaire"))
     except OSError:
         pass  # taille illisible : la suite lèvera une erreur plus parlante
 
@@ -155,7 +159,7 @@ def decompress_legacy(
         shutil.copyfile(src, part)
         _validate_output(part)
         rename_with_retry(part, final, replace=True)
-        return LegacyResult(final, "plain", ["Le fichier Legacy n'était pas compressé : copié tel quel."])
+        return LegacyResult(final, "plain", [tr("Le fichier Legacy n'était pas compressé : copié tel quel.")])
 
     # 1) décompression LZMA en Python
     if kind in ("lzma", "xz"):
@@ -174,7 +178,7 @@ def decompress_legacy(
                 except OSError:
                     pass
     else:
-        failures.append("Le format du fichier Legacy n'est pas reconnu (ni GMA, ni LZMA).")
+        failures.append(tr("Le format du fichier Legacy n'est pas reconnu (ni GMA, ni LZMA)."))
 
     # 2) solution de secours : 7-Zip
     if sevenzip is not None and sevenzip.is_file():
@@ -182,7 +186,7 @@ def decompress_legacy(
             produced, warnings = extract_legacy_with_7zip(sevenzip, src, work, cancel=cancel)
             _validate_output(produced)
             rename_with_retry(produced, final, replace=True)  # signature « GMAD » vérifiée : on peut lui donner l'extension .gma
-            warnings.insert(0, "Décompression réalisée avec 7-Zip (solution de secours).")
+            warnings.insert(0, tr("Décompression réalisée avec 7-Zip (solution de secours)."))
             return LegacyResult(final, "7zip", warnings)
         except OperationCancelled:
             raise
@@ -191,9 +195,9 @@ def decompress_legacy(
 
     hint = None
     if sevenzip is None or not sevenzip.is_file():
-        hint = "Installer 7-Zip (7-zip.org) peut servir de solution de secours : indiquez ensuite son chemin dans les Paramètres."
+        hint = tr("Installer 7-Zip (7-zip.org) peut servir de solution de secours : indiquez ensuite son chemin dans les Paramètres.")
     raise DecompressionError(
-        "Impossible de décompresser le fichier Legacy. " + " | ".join(failures),
+        tr("Impossible de décompresser le fichier Legacy. ") + " | ".join(failures),
         hint=hint,
     )
 

@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..constants import BACKUP_MARKER, REPLACEMENT_PREFIX, RESOURCE_PREFIX, STAGING_MARKER
+from ..i18n import listed, tr
 from .errors import InvalidGmaError
 from .gma import GmaInfo, read_gma
 from .reporter import CancelToken
@@ -274,5 +275,5 @@ def identify_folders(
 
 def join_names(names: list[str], limit: int = 2) -> str:
     """« a », « b » et 3 autre(s)."""
-    shown = " et ".join(f"« {n} »" for n in names[:limit]) if len(names) <= limit else ", ".join(f"« {n} »" for n in names[:limit])
-    return shown if len(names) <= limit else f"{shown} et {len(names) - limit} autre(s)"
+    quoted = [tr("« {0} »", name) for name in names[:limit]]
+    return listed(quoted) if len(names) <= limit else tr("{0} et {1} autre(s)", ", ".join(quoted), len(names) - limit)

@@ -10,6 +10,7 @@ from ..constants import WORKSHOP_PAGE_URL
 from ..core.links import Availability, Companion, LinkReport, Requirement
 from ..core.priority import join_names
 from ..core.steam_pages import AddonRef
+from ..i18n import tr
 from .context import AppContext
 from .widgets import Banner
 from .workers import JobWorker, links_job, start_background
@@ -98,15 +99,22 @@ def save_ignored(ctx: AppContext, keys: set[str]) -> None:
     try:
         ctx.update_settings(settings)
     except OSError as exc:
-        ctx.log("warning", f"Votre choix n'a pas pu être enregistré : {exc.strerror or exc}")
+        ctx.log("warning", tr("Votre choix n'a pas pu être enregistré : {0}", exc.strerror or exc))
 
 
 def needs_text(needs: list[Requirement]) -> str:
     """« X » a besoin de « A » et « B », qui ne sont pas installés dans Shinri Trial."""
     owners = list(dict.fromkeys(need.owner.name for need in needs))
-    subject = f"« {owners[0]} » a besoin" if len(owners) == 1 else "Certains de vos addons ont besoin"
-    state = "qui ne sont pas installés" if len(needs) > 1 else "qui n'est pas installé"
-    return f"{subject} de {join_names([need.addon.name for need in needs], limit=3)}, {state} dans Shinri Trial."
+    names = join_names([need.addon.name for need in needs], limit=3)
+    if len(owners) == 1:
+        return (
+            tr("« {0} » a besoin de {1}, qui ne sont pas installés dans Shinri Trial.", owners[0], names) if len(needs) > 1
+            else tr("« {0} » a besoin de {1}, qui n'est pas installé dans Shinri Trial.", owners[0], names)
+        )
+    return (
+        tr("Certains de vos addons ont besoin de {0}, qui ne sont pas installés dans Shinri Trial.", names) if len(needs) > 1
+        else tr("Certains de vos addons ont besoin de {0}, qui n'est pas installé dans Shinri Trial.", names)
+    )
 
 
 class LinksBanner(Banner):
@@ -127,20 +135,20 @@ class LinksBanner(Banner):
         absent = [n for n in report.lacking if n.state is Availability.NOT_DOWNLOADED]
         if ready:
             ids = [n.addon.workshop_id for n in ready]
-            consequence = "Sans eux" if len(ready) > 1 else "Sans lui"
+            consequence = tr("Sans eux") if len(ready) > 1 else tr("Sans lui")
             self.show_message(
                 "warn",
-                f"{needs_text(ready)} {consequence}, le résultat en jeu peut être incomplet.",
-                "Installer aussi",
+                tr("{0} {1}, le résultat en jeu peut être incomplet.", needs_text(ready), consequence),
+                tr("Installer aussi"),
                 lambda: self.installRequested.emit(ids),
             )
         elif absent:
             ids = [n.addon.workshop_id for n in absent]
-            advice = "Steam ne les a pas encore téléchargés" if len(absent) > 1 else "Steam ne l'a pas encore téléchargé"
+            advice = tr("Steam ne les a pas encore téléchargés") if len(absent) > 1 else tr("Steam ne l'a pas encore téléchargé")
             self.show_message(
                 "warn",
-                f"{needs_text(absent)} {advice} : abonnez-vous-y, puis revenez ici.",
-                "Ouvrir la page Steam" if len(absent) == 1 else "Ouvrir les pages Steam",
+                tr("{0} {1} : abonnez-vous-y, puis revenez ici.", needs_text(absent), advice),
+                tr("Ouvrir la page Steam") if len(absent) == 1 else tr("Ouvrir les pages Steam"),
                 lambda: open_workshop_pages(ids),
             )
         elif report.companions:
@@ -153,14 +161,14 @@ class LinksBanner(Banner):
         names = join_names([c.addon.name for c in companions], limit=3)
         bases = join_names(list(dict.fromkeys(c.base.name for c in companions)), limit=3)
         if len(companions) > 1:
-            text = f"{names}, déjà téléchargés par Steam, sont faits pour aller avec {bases} mais ne sont pas installés."
+            text = tr("{0}, déjà téléchargés par Steam, sont faits pour aller avec {1} mais ne sont pas installés.", names, bases)
         else:
-            text = f"{names}, déjà téléchargé par Steam, est fait pour aller avec {bases} mais n'est pas installé."
+            text = tr("{0}, déjà téléchargé par Steam, est fait pour aller avec {1} mais n'est pas installé.", names, bases)
         ids, keys = [c.addon.workshop_id for c in companions], [c.key for c in companions]
         self.show_message(
             "info", text,
-            "Installer aussi", lambda: self.installRequested.emit(ids),
-            "Ignorer", lambda: self._ignore(keys),
+            tr("Installer aussi"), lambda: self.installRequested.emit(ids),
+            tr("Ignorer"), lambda: self._ignore(keys),
         )
 
     def _ignore(self, keys: list[str]) -> None:

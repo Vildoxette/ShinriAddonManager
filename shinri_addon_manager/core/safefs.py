@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable
 
+from ..i18n import decimal, tr
 from .errors import InsufficientDiskSpace, OperationCancelled, UnsafePathError
 from .reporter import CancelToken
 
@@ -30,16 +31,16 @@ ProgressFn = Callable[[float, str], None]
 
 
 def human_size(num_bytes: float) -> str:
-    """Taille lisible en français : 1536 → « 1,5 Ko »."""
-    units = ["o", "Ko", "Mo", "Go", "To"]
+    """Taille lisible : 1536 → « 1,5 Ko »."""
+    units = [tr("o"), tr("Ko"), tr("Mo"), tr("Go"), tr("To")]
     size = float(num_bytes)
     idx = 0
     while size >= 1024 and idx < len(units) - 1:
         size /= 1024
         idx += 1
     if idx == 0:
-        return f"{int(size)} o"
-    return f"{size:.1f}".replace(".", ",") + f" {units[idx]}"
+        return f"{int(size)} {units[0]}"
+    return decimal(f"{size:.1f}") + f" {units[idx]}"
 
 
 # --------------------------------------------------------------------------- chemins Windows
@@ -136,18 +137,18 @@ def validate_entry_path(name: str) -> str:
     par un point ou une espace.
     """
     if not name:
-        raise UnsafePathError("Chemin vide dans l'archive.")
+        raise UnsafePathError(tr("Chemin vide dans l'archive."))
     if name.startswith("/"):
-        raise UnsafePathError(f"Chemin absolu refusé : {name!r}")
+        raise UnsafePathError(tr("Chemin absolu refusé : {0!r}", name))
     for part in name.split("/"):
         if part in ("", ".", ".."):
-            raise UnsafePathError(f"Chemin dangereux refusé (sortie du dossier d'extraction) : {name!r}")
+            raise UnsafePathError(tr("Chemin dangereux refusé (sortie du dossier d'extraction) : {0!r}", name))
         if any(ch in _FORBIDDEN_CHARS for ch in part):
-            raise UnsafePathError(f"Caractère interdit dans le chemin : {name!r}")
+            raise UnsafePathError(tr("Caractère interdit dans le chemin : {0!r}", name))
         if part.endswith((" ", ".")):
-            raise UnsafePathError(f"Nom de fichier invalide sous Windows : {name!r}")
+            raise UnsafePathError(tr("Nom de fichier invalide sous Windows : {0!r}", name))
         if part.split(".")[0].strip().lower() in _RESERVED_NAMES:
-            raise UnsafePathError(f"Nom réservé par Windows : {name!r}")
+            raise UnsafePathError(tr("Nom réservé par Windows : {0!r}", name))
     return name
 
 
@@ -166,7 +167,7 @@ def safe_join(base: str | os.PathLike[str], rel_posix: str) -> Path:
     validate_entry_path(rel_posix)
     target = Path(base).joinpath(*rel_posix.split("/"))
     if not is_within(base, target):
-        raise UnsafePathError(f"Le chemin sort du dossier autorisé : {rel_posix!r}")
+        raise UnsafePathError(tr("Le chemin sort du dossier autorisé : {0!r}", rel_posix))
     return target
 
 
@@ -248,7 +249,7 @@ def copy_tree(
     scan = scan or scan_tree(src)
     if scan.links:
         raise UnsafePathError(
-            "L'arborescence contient des liens symboliques ou des jonctions, ce qui est refusé par sécurité : "
+            tr("L'arborescence contient des liens symboliques ou des jonctions, ce qui est refusé par sécurité : ")
             + ", ".join(scan.links[:3])
         )
     dst_text = os.fspath(dst)
@@ -433,28 +434,34 @@ def unique_dir_name(parent: str | os.PathLike[str], base: str) -> str:
 def describe_oserror(exc: OSError, path: str | os.PathLike[str] | None = None) -> str:
     """Message français compréhensible pour une erreur système (droits, verrou, disque plein…)."""
     shown = path if path is not None else getattr(exc, "filename", None)
-    where = f" « {shown} »" if shown else ""
+    where = tr(" « {0} »", shown) if shown else ""
     winerror = getattr(exc, "winerror", None)
     code = exc.errno
     if winerror in (32, 33):
         return (
-            f"Le fichier{where} est utilisé par un autre programme (le jeu est-il ouvert ?). "
-            "Fermez-le puis réessayez."
+            tr(
+                "Le fichier{0} est utilisé par un autre programme (le jeu est-il ouvert ?). "
+                "Fermez-le puis réessayez.",
+                where,
+            )
         )
     if isinstance(exc, PermissionError) or winerror == 5 or code in (errno.EACCES, errno.EPERM):
         return (
-            f"Accès refusé{where}. Vérifiez vos droits d'écriture sur ce dossier "
-            "(si le dossier est protégé, relancez le logiciel en tant qu'administrateur)."
+            tr(
+                "Accès refusé{0}. Vérifiez vos droits d'écriture sur ce dossier "
+                "(si le dossier est protégé, relancez le logiciel en tant qu'administrateur).",
+                where,
+            )
         )
     if code == errno.ENOSPC or winerror == 112:
-        return "Espace disque insuffisant."
+        return tr("Espace disque insuffisant.")
     if winerror == 206 or code == errno.ENAMETOOLONG:
-        return f"Chemin trop long{where} : Windows limite les chemins à 260 caractères."
+        return tr("Chemin trop long{0} : Windows limite les chemins à 260 caractères.", where)
     if winerror in (123, 161):
-        return f"Nom de fichier ou de dossier invalide{where}."
+        return tr("Nom de fichier ou de dossier invalide{0}.", where)
     if isinstance(exc, FileNotFoundError) or winerror in (2, 3):
-        return f"Fichier ou dossier introuvable{where}."
-    return f"Erreur système{where} : {exc.strerror or exc}"
+        return tr("Fichier ou dossier introuvable{0}.", where)
+    return tr("Erreur système{0} : {1}", where, exc.strerror or exc)
 
 
 def ensure_free_space(path: str | os.PathLike[str], needed_bytes: int, *, label: str) -> None:
@@ -465,8 +472,11 @@ def ensure_free_space(path: str | os.PathLike[str], needed_bytes: int, *, label:
     free = shutil.disk_usage(probe).free
     if free < needed_bytes:
         raise InsufficientDiskSpace(
-            f"Espace disque insuffisant sur {label} : {human_size(needed_bytes)} nécessaires, "
-            f"{human_size(free)} disponibles."
+            tr(
+                "Espace disque insuffisant sur {0} : {1} nécessaires, "
+                "{2} disponibles.",
+                label, human_size(needed_bytes), human_size(free),
+            )
         )
 
 

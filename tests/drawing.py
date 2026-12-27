@@ -72,6 +72,51 @@ def figure(side: int = 600) -> QImage:
     return image
 
 
+def portrait(side: int = 1000, *, hat: bool = False, hair: str = "#6b4a7a", closed: bool = False, margin: int = 0) -> QImage:
+    """Buste façon manga, grands yeux et frange, avec ou sans un haut chapeau aussi large que la tête."""
+    image = QImage(side + 2 * margin, side + margin, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(0)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.translate(margin, margin)
+    painter.scale(side / 1000, side / 1000)
+
+    def pen(width: float, colour: str = "#2a1c2c") -> QPen:
+        return QPen(QColor(colour), width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.RoundJoin)
+
+    def curve(points: list[tuple[int, ...]], fill: str = "", line: QPen | None = None) -> None:
+        path = QPainterPath(QPointF(*points[0]))
+        for point in points[1:]:
+            path.lineTo(*point) if len(point) == 2 else path.cubicTo(*point)
+        painter.setPen(line or pen(5))
+        painter.setBrush(QColor(fill) if fill else Qt.BrushStyle.NoBrush)
+        painter.drawPath(path)
+
+    curve([(340, 540), (315, 350, 400, 286, 500, 286), (600, 286, 685, 350, 660, 540), (655, 610, 610, 615, 590, 590), (410, 590),
+           (390, 615, 345, 610, 340, 540)], hair)
+    curve([(450, 600), (450, 668), (550, 668), (550, 600)], "#f7ece8")
+    curve([(230, 1000), (235, 780, 320, 690, 440, 655), (500, 690), (560, 655), (680, 690, 765, 780, 770, 1000)], "#35507a")
+    curve([(378, 430), (372, 520, 410, 585, 500, 632), (590, 585, 628, 520, 622, 430), (620, 330, 380, 330, 378, 430)], "#f7ece8")
+    for x in (440, 560):
+        if closed:
+            curve([(x - 36, 500), (x - 18, 520, x + 18, 520, x + 36, 500)], line=pen(8))
+            continue
+        painter.setPen(Qt.PenStyle.NoPen)
+        for shade, box in (("#ffffff", (-36, 462, 72, 68)), ("#5a3a90", (-25, 464, 50, 66)), ("#120818", (-11, 484, 22, 28)), ("#ffffff", (-16, 470, 16, 18))):
+            painter.setBrush(QColor(shade))
+            painter.drawEllipse(QRectF(x + box[0], *box[1:]))
+        curve([(x - 42, 478), (x - 24, 450, x + 24, 450, x + 42, 478)], line=pen(9))
+        curve([(x - 30, 432), (x - 10, 424, x + 10, 424, x + 30, 432)], line=pen(4))
+    curve([(478, 592), (490, 600, 510, 600, 522, 592)], line=pen(4))
+    curve([(366, 470), (350, 350, 420, 300, 500, 300), (580, 300, 650, 350, 634, 470), (618, 420, 604, 400, 590, 392), (584, 430),
+           (560, 392), (530, 436), (500, 388), (468, 436), (444, 392), (416, 430), (410, 392), (396, 400, 382, 420, 366, 470)], hair)
+    if hat:
+        curve([(340, 360), (355, 60), (420, 30, 580, 30, 645, 60), (660, 360), (600, 330, 400, 330, 340, 360)], "#1f3b44")
+        curve([(330, 372), (400, 322, 600, 322, 670, 372), (660, 402), (600, 360, 400, 360, 340, 402)], "#d8a640")
+    painter.end()
+    return image
+
+
 def backdrop(kind: str, side: int) -> QImage:
     image = QImage(side, side, QImage.Format.Format_RGB32)
     painter = QPainter(image)

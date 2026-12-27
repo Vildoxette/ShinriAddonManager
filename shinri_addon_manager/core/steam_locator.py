@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Iterable
 
 from ..constants import GMOD_APP_ID, GMOD_DIR_NAME, SHINRI_DIR_NAME
+from ..i18n import tr
 from .vdf import VdfError, get_ci, parse_vdf
 
 # --------------------------------------------------------------------------- Windows : registre & disques
@@ -59,7 +60,7 @@ def registry_sevenzip_candidates() -> list[Path]:
         return []
     found: list[Path] = []
     for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
-        for value_name in ("Path64", "Path"):
+        for value_name in ("Path64", tr("Path")):
             try:
                 with winreg.OpenKey(hive, r"SOFTWARE\7-Zip") as key:
                     value, _ = winreg.QueryValueEx(key, value_name)
@@ -90,7 +91,7 @@ def fixed_drives() -> list[str]:
 
 
 _DRIVE_SUBFOLDERS = (
-    "Steam",
+    tr("Steam"),
     "SteamLibrary",
     "Program Files (x86)/Steam",
     "Program Files/Steam",
@@ -107,7 +108,7 @@ def default_steam_candidates() -> list[Path]:
     for var in ("ProgramFiles(x86)", "ProgramFiles", "ProgramW6432"):
         base = os.environ.get(var)
         if base:
-            candidates.append(Path(base) / "Steam")
+            candidates.append(Path(base) / tr("Steam"))
     for drive in fixed_drives():
         candidates.extend(Path(drive) / sub for sub in _DRIVE_SUBFOLDERS)
     return candidates
@@ -156,7 +157,7 @@ def read_library_folders(steam_root: Path) -> tuple[list[Path], list[str]]:
         try:
             data = parse_vdf(vdf_file.read_text(encoding="utf-8", errors="replace"))
         except (OSError, VdfError) as exc:
-            notes.append(f"Lecture de {vdf_file} impossible : {exc}")
+            notes.append(tr("Lecture de {0} impossible : {1}", vdf_file, exc))
             continue
         node = get_ci(data, "libraryfolders")
         if not isinstance(node, dict):
@@ -185,7 +186,7 @@ def discover_libraries(roots: Iterable[Path]) -> tuple[list[Path], list[str]]:
             if _has_steamapps(lib):
                 libraries.append(lib)
             else:
-                notes.append(f"Bibliothèque Steam indiquée mais introuvable (disque débranché ?) : {lib}")
+                notes.append(tr("Bibliothèque Steam indiquée mais introuvable (disque débranché ?) : {0}", lib))
     return _dedupe(libraries), notes
 
 
@@ -290,17 +291,16 @@ class DetectionReport:
 
     def summary_lines(self) -> list[str]:
         def show(value: object) -> str:
-            return str(value) if value else "introuvable"
+            return str(value) if value else tr("introuvable")
 
         lines = [
-            f"Steam : {show(self.steam_path)}",
-            "Bibliothèques Steam : " + (", ".join(str(p) for p in self.libraries) if self.libraries else "aucune"),
-            f"Dossier Workshop (4000) : {show(self.workshop_dir)}",
-            f"gmad.exe : {show(self.gmad_path)}",
-            f"Dossier addons de Shinri Trial : {show(self.shinri_addons_dir)}",
-            f"7-Zip (facultatif) : {show(self.sevenzip_path)}",
+            tr("Steam : {0}", show(self.steam_path)),
+            tr("Bibliothèques Steam : ") + (", ".join(str(p) for p in self.libraries) if self.libraries else tr("aucune")),
+            tr("Dossier Workshop (4000) : {0}", show(self.workshop_dir)),
+            tr("gmad.exe : {0}", show(self.gmad_path)),
+            tr("Dossier addons de Shinri Trial : {0}", show(self.shinri_addons_dir)),
+            tr("7-Zip (facultatif) : {0}", show(self.sevenzip_path)),
         ]
-        lines.extend(f"Remarque : {note}" for note in self.notes)
         return lines
 
 
@@ -325,7 +325,7 @@ def detect_all(*, steam_hints: Iterable[Path] | None = None) -> DetectionReport:
         report.steam_path = roots[0]
     if report.steam_path is None:
         report.notes.append(
-            "Steam est introuvable. Indiquez les chemins manuellement dans les Paramètres."
+            tr("Steam est introuvable. Indiquez les chemins manuellement dans les Paramètres.")
         )
 
     ordered_roots = ([report.steam_path] if report.steam_path else []) + [r for r in roots if r != report.steam_path]
@@ -336,14 +336,16 @@ def detect_all(*, steam_hints: Iterable[Path] | None = None) -> DetectionReport:
     report.workshop_dir = workshop_dirs[0] if workshop_dirs else None
     if report.libraries and report.workshop_dir is None:
         report.notes.append(
-            "Aucun dossier « workshop\\content\\4000 » : abonnez-vous à un addon Garry's Mod "
-            "sur le Workshop pour que Steam le crée."
+            tr(
+                "Aucun dossier « workshop\\content\\4000 » : abonnez-vous à un addon Garry's Mod "
+                "sur le Workshop pour que Steam le crée."
+            )
         )
     report.gmad_path = find_gmad(report.libraries)
     if report.libraries and report.gmad_path is None:
-        report.notes.append("gmad.exe est introuvable : Garry's Mod est-il installé via Steam ?")
+        report.notes.append(tr("gmad.exe est introuvable : Garry's Mod est-il installé via Steam ?"))
     report.shinri_addons_dir = find_shinri_addons_dir(report.libraries)
     if report.libraries and report.shinri_addons_dir is None:
-        report.notes.append("Le dossier « Shinri Trial Host » est introuvable dans les bibliothèques Steam.")
+        report.notes.append(tr("Le dossier « Shinri Trial Host » est introuvable dans les bibliothèques Steam."))
     report.sevenzip_path = find_sevenzip()
     return report

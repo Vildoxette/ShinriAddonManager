@@ -11,10 +11,11 @@ from typing import Any, Collection, Iterable, Iterator, Mapping
 
 from PySide6.QtGui import QImage
 
+from ..core.accessories import Choices
 from ..core.characters import Character, Outfit
 from ..core.config import Settings
 from ..core.content import FolderContent, GmaContent
-from ..core.errors import AddonNotFound, OperationCancelled, SamError
+from ..core.errors import AddonNotFound, InstallError, OperationCancelled, SamError
 from ..core.figure import Figure
 from ..core.game_files import Catalog, load_catalog
 from ..core.images import shrink
@@ -36,6 +37,7 @@ from ..core.store import InstallStore
 from ..core.vtf import HEAD_SIZE, read_info
 from ..core.workshop_addon import OpenedAddon, open_addon
 from ..core.workshop_id import extract_workshop_id
+from ..i18n import tr
 from .context import AppContext
 from .pictures import Shown, shown
 from .workers import Job, _pages
@@ -239,7 +241,7 @@ def _render(builder: SpriteBuilder, item: Wanted, side: int) -> Rendered:
     except SamError as exc:
         return Rendered(error=exc.message)
     except OSError as exc:
-        return Rendered(error=f"Lecture impossible : {exc.strerror or exc}")
+        return Rendered(error=tr("Lecture impossible : {0}", exc.strerror or exc))
 
 
 def full_pair_job(
@@ -307,7 +309,7 @@ def recover_job(shop: "Workshop", folder: Path, changes: list[SpriteChange], kep
         for index, change in enumerate(changes):
             if cancel.cancelled:
                 break
-            reporter.progress(index / len(changes), "Lecture des images...")
+            reporter.progress(index / len(changes), tr("Lecture des images..."))
             origin = change.origin
             data = kept.read(change.kept) if change.kept else None
             source = SpriteSource(data, origin) if data else None
@@ -373,10 +375,12 @@ class PlanResult:
     error: str = ""
 
 
-def plan_model_job(shop: Workshop, addon: OpenedAddon, info: ModelInfo, character: Character, outfits: list[Outfit]) -> Job:
+def plan_model_job(
+    shop: Workshop, addon: OpenedAddon, info: ModelInfo, character: Character, outfits: list[Outfit], choices: Choices | None = None,
+) -> Job:
     def job(_reporter: Reporter, cancel: CancelToken) -> PlanResult:
         try:
-            return PlanResult(shop.engine(Reporter(), cancel).plan_model(addon, info, character, outfits))
+            return PlanResult(shop.engine(Reporter(), cancel).plan_model(addon, info, character, outfits, choices))
         except SamError as exc:
             return PlanResult(error=exc.full_message())
 
@@ -386,6 +390,34 @@ def plan_model_job(shop: Workshop, addon: OpenedAddon, info: ModelInfo, characte
 def apply_model_job(shop: Workshop, plan: ModelPlan) -> Job:
     def job(reporter: Reporter, cancel: CancelToken) -> list[Replacement]:
         return shop.engine(reporter, cancel).apply_model(plan)
+
+    return job
+
+
+def dress_job(shop: Workshop, same: list[Replacement], choices: Choices | None, work_root: Path) -> Job:
+    """Remet en place un modèle déjà installé, avec ces accessoires. None : choix automatiques."""
+
+    def job(reporter: Reporter, cancel: CancelToken) -> list[Replacement]:
+        engine, first = shop.engine(reporter, cancel), same[0]
+        character = engine.catalog.character(first.character_id)
+        outfits = [o for o in (character.outfit(r.outfit_id) for r in same) if o is not None] if character is not None else []
+        if character is None or not outfits:
+            raise InstallError(tr("{0} n'existe plus dans cette version du jeu.", first.character))
+        try:
+            addon = open_addon(
+                shop.pipeline(reporter, cancel), first.origin.workshop_id, engine.catalog.characters, work_root / str(os.getpid())
+            )
+        except AddonNotFound as exc:
+            raise InstallError(
+                tr("L'addon « {0} » n'est plus sur votre PC : abonnez-vous-y à nouveau pour changer ce modèle.", first.origin.label),
+                detail=exc.message,
+            ) from exc
+        info = addon.models.get(first.origin.detail)
+        if info is None:
+            raise InstallError(tr("Ce modèle n'existe plus dans l'addon « {0} ».", addon.title))
+        plan = engine.plan_model(addon, info, character, outfits, choices)
+        plan.origin = first.origin
+        return engine.apply_model(plan, first.pack)
 
     return job
 
@@ -426,12 +458,12 @@ def apply_sprites_job(shop: Workshop, order: SpriteOrder) -> Job:
     def job(reporter: Reporter, cancel: CancelToken) -> Replacement:
         kept = KeptImages(shop.store.data_dir / IMAGES)
         engine = shop.engine(reporter, cancel)
-        reporter.step(f"Conversion des images de {order.character.name}...")
+        reporter.step(tr("Conversion des images de {0}...", order.character.name))
         builder = SpriteBuilder(engine.catalog.game, engine.catalog.characters, order.outfit, reporter, cancel)
         changes, files = builder.build(
             order.choices, icons=order.icons, locked=order.locked(engine), framings=order.framings
         )
-        reporter.progress(0.97, "Mise en place...")
+        reporter.progress(0.97, tr("Mise en place..."))
         changes = [_keep(change, order, kept) for change in changes]
         record = engine.apply_sprites(engine.plan_sprites(order.character, order.outfit, changes, files))
         kept.prune(used_images(engine.addons_dir) | PackStore(shop.store.data_dir).used_images())
@@ -476,7 +508,7 @@ def restore_job(
             result = engine.restore_sprites(character_id, *sprites)
         else:
             result = engine.restore_all(character_id)
-        kept = " Les fichiers que vous aviez ajoutés dans son dossier ont été conservés." if result.kept else ""
+        kept = tr(" Les fichiers que vous aviez ajoutés dans son dossier ont été conservés.") if result.kept else ""
         return result.message + kept
 
     return job

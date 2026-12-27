@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.characters import Character
+from ..i18n import tr
 from .theme import COLORS
 from .widgets import hint_label
 
@@ -102,7 +103,7 @@ class CharacterList(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Chercher un personnage…")
+        self.search.setPlaceholderText(tr("Chercher un personnage…"))
         self.search.setClearButtonEnabled(True)
         self.list = QListWidget()
         self.list.setItemDelegate(_Painter(self.list))
@@ -110,7 +111,7 @@ class CharacterList(QWidget):
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
         self.list.verticalScrollBar().setSingleStep(18)
-        self.none = hint_label("Aucun personnage ne porte ce nom.")
+        self.none = hint_label(tr("Aucun personnage ne porte ce nom."))
         self.none.hide()
         layout.addWidget(self.search)
         layout.addWidget(self.none)

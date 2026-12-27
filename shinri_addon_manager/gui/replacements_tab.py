@@ -9,13 +9,16 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QMessageBox, QStackedLayout, QVBoxLayout, QWidget
 
+from ..core.accessories import Choice
 from ..core.environment import normalize_addons_dir
 from ..core.overrides import ResourceChange, resource_changes
 from ..core.pack_store import InstalledPack
 from ..core.packs import MODEL as MODEL_ITEM, RESOURCE, SPRITE
-from ..core.replacements import Layer, Origin, Replacement, SpriteChange, active_replacements
+from ..core.replacements import Layer, Origin, Replacement, SpriteChange, active_replacements, outfit_lines, stuck_accessories
 from ..core.resources import Kind, Resource, ResourceIndex, kind_of, natural
 from ..core.sprites import Slot, SpriteFolder
+from ..i18n import counted, tr
+from .accessories_dialog import AccessoriesDialog
 from .addons_tab import format_date
 from .context import AppContext
 from .game import GameWatcher
@@ -24,7 +27,7 @@ from .navigation import page_header
 from .pack_jobs import installed_packs
 from .packs import PackActions
 from .pictures import PictureView, Shown
-from .replace_jobs import Workshop, applied_previews_job, restore_job, sprite_folder
+from .replace_jobs import Workshop, applied_previews_job, dress_job, restore_job, sprite_folder
 from .replace_tab import MODEL, SPRITES, summary
 from .replace_widgets import JobBar
 from .resource_jobs import restore_resources_job, thumbs_job
@@ -47,9 +50,9 @@ from .workers import Job, LatestTask
 def origins_text(origins: list[Origin]) -> str:
     """« 24 images de « Cissia » (Workshop) et 1 de « surprise.png » (votre PC) »."""
     counts = Counter(o.describe() for o in origins)
-    parts = [f"{n} image{'s' if n > 1 else ''} de {where}" for where, n in counts.most_common(3)]
+    parts = [tr("{0} image{1} de {2}", n, 's' if n > 1 else '', where) for where, n in counts.most_common(3)]
     rest = len(counts) - len(parts)
-    return ", ".join(parts) + (f" et {rest} autre(s) provenance(s)" if rest else "")
+    return ", ".join(parts) + (tr(" et {0} autre(s) provenance(s)", rest) if rest else "")
 
 
 class SpriteTile(QWidget):
@@ -66,8 +69,8 @@ class SpriteTile(QWidget):
         name = text_label(title)
         name.setAlignment(Qt.AlignmentFlag.AlignCenter)
         name.setFixedWidth(self.WIDTH)
-        self.restore = make_button("Restaurer l'original", "link")
-        self.setToolTip(f"{title} : {change.origin.describe()}\nDepuis le {format_date(change.applied_at)}")
+        self.restore = make_button(tr("Restaurer l'original"), "link")
+        self.setToolTip(tr("{0} : {1}\nDepuis le {2}", title, change.origin.describe(), format_date(change.applied_at)))
         layout.addWidget(self.view)
         layout.addWidget(name)
         layout.addWidget(self.restore, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -78,6 +81,7 @@ class ReplacementsTab(QWidget):
     editRequested = Signal(str, int)  # personnage, vue (modèle ou sprites)
     resourceRequested = Signal(str)  # ressource du jeu à modifier
     shareRequested = Signal(object)  # éléments à partager : {clé}, ou None pour tous
+    collectionWanted = Signal()
     reframeRequested = Signal(str, str)  # personnage, tenue : sprites placés par une ancienne version
 
     def __init__(self, ctx: AppContext, game: GameWatcher, parent: QWidget | None = None) -> None:
@@ -105,12 +109,16 @@ class ReplacementsTab(QWidget):
         root.setContentsMargins(22, 16, 22, 14)
         root.setSpacing(10)
         top = QHBoxLayout()
-        header, _note = page_header("Mes modifications", "Ce qui est remplacé dans Shinri Trial. Chaque élément se restaure séparément.")
+        header, _note = page_header(tr("Mes modifications"), tr("Ce qui est remplacé dans Shinri Trial. Chaque élément se restaure séparément."))
         top.addLayout(header, 1)
-        self.btn_refresh = make_button("Actualiser", "flat")
-        self.btn_open = make_button("Ouvrir un pack")
-        self.btn_export = make_button("Partager", "accent", tooltip="Dans un fichier à donner à vos amis, ou dans le Workshop communautaire")
-        for button in (self.btn_refresh, self.btn_open, self.btn_export):
+        self.btn_refresh = make_button(tr("Actualiser"), "flat")
+        self.btn_open = make_button(tr("Ouvrir un pack"), tooltip=tr("Un pack ou une collection enregistrés dans un fichier"))
+        self.btn_code = make_button(tr("J'ai un code"), tooltip=tr("Coller le code qu'un ami vous a envoyé"))
+        self.btn_collect = make_button(
+            tr("Créer une collection"), tooltip=tr("Réunir plusieurs packs, à partager par un fichier, un code ou le Workshop communautaire"),
+        )
+        self.btn_export = make_button(tr("Partager"), "accent", tooltip=tr("Dans un fichier, par un code, ou dans le Workshop communautaire"))
+        for button in (self.btn_refresh, self.btn_open, self.btn_code, self.btn_collect, self.btn_export):
             top.addWidget(button, 0, Qt.AlignmentFlag.AlignBottom)
         root.addLayout(top)
         self.banner = Banner()
@@ -120,8 +128,10 @@ class ReplacementsTab(QWidget):
         placeholder.setProperty("role", "empty")
         empty_layout = QVBoxLayout(placeholder)
         empty = hint_label(
-            "Rien n'est remplacé : le jeu a son apparence et ses sons d'origine.\n"
-            "Ouvrez « Personnages » ou « Ressources » pour faire un premier remplacement."
+            tr(
+                "Rien n'est remplacé : le jeu a son apparence et ses sons d'origine.\n"
+                "Ouvrez « Personnages » ou « Ressources » pour faire un premier remplacement."
+            )
         )
         empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         empty_layout.addWidget(empty)
@@ -140,14 +150,18 @@ class ReplacementsTab(QWidget):
         root.addWidget(self.bar)
         root.addWidget(
             hint_label(
-                "Restaurer retire seulement les fichiers créés par ce logiciel. Les fichiers du jeu, du Steam Workshop et de vos "
-                "autres addons ne sont jamais modifiés."
+                tr(
+                    "Restaurer retire seulement les fichiers créés par ce logiciel. Les fichiers du jeu, du Steam Workshop et de vos "
+                    "autres addons ne sont jamais modifiés."
+                )
             )
         )
         self.packs = PackActions(self.ctx, self._game, self, self.bar)
         self.packs.said.connect(self._on_said)
         self.btn_refresh.clicked.connect(self.refresh)
         self.btn_open.clicked.connect(self.packs.choose_file)
+        self.btn_code.clicked.connect(self.packs.enter_code)
+        self.btn_collect.clicked.connect(self.collectionWanted)
         self.btn_export.clicked.connect(lambda: self.shareRequested.emit(None))
 
     # ------------------------------------------------------------------ contenu
@@ -213,11 +227,11 @@ class ReplacementsTab(QWidget):
         names = QVBoxLayout()
         names.setSpacing(1)
         names.addWidget(text_label(found[0].character, "title"))
-        names.addWidget(hint_label(f"Remplacé : {summary(found)}"))
-        share = make_button("Partager", "small", tooltip="Partager seulement ce personnage")
+        names.addWidget(hint_label(tr("Remplacé : {0}", summary(found))))
+        share = make_button(tr("Partager"), "small", tooltip=tr("Partager seulement ce personnage"))
         share.setObjectName(f"share:{character_id}")
         share.clicked.connect(lambda: self.shareRequested.emit(self._keys(found)))
-        everything = make_button("Tout restaurer", "danger", tooltip="Retrouver toute l'apparence d'origine de ce personnage")
+        everything = make_button(tr("Tout restaurer"), "danger", tooltip=tr("Retrouver toute l'apparence d'origine de ce personnage"))
         everything.setObjectName("restoreAll")
         everything.clicked.connect(lambda: self.restore_all(character_id))
         head.addWidget(portrait)
@@ -244,19 +258,20 @@ class ReplacementsTab(QWidget):
         layout = QVBoxLayout(card)
         layout.setContentsMargins(16, 14, 16, 14)
         layout.setSpacing(8)
-        layout.addWidget(text_label("Packs installés", "title"))
+        layout.addWidget(text_label(tr("Packs installés"), "title"))
         groups: dict[str, list[InstalledPack]] = {}
         for pack in self.installed:
             groups.setdefault(pack.collection, []).append(pack)
         for collection, packs in sorted(groups.items(), key=lambda item: not item[0]):  # les collections d'abord
             if collection:
                 title, ids = packs[0].collection_title, [p.id for p in packs]  # du dernier installé au premier
-                note = f"Collection de {len(packs)} pack{'s' if len(packs) > 1 else ''}"
-                layout.addLayout(self._pack_row(title, note, "Tout retirer", collection, lambda ids=ids, title=title: self.packs.remove(ids, title, collection=True)))
+                note = tr("Collection de {0} pack{1}", len(packs), 's' if len(packs) > 1 else '')
+                remove = lambda ids=ids, title=title: self.packs.remove(ids, title, collection=True)  # noqa: E731
+                layout.addLayout(self._pack_row(title, note, tr("Tout retirer"), collection, remove))
             for pack in packs:
-                note = f"{f'Par {pack.author} · ' if pack.author else ''}appliqué le {format_date(pack.applied_at)}"
+                note = tr("{0}appliqué le {1}", tr('Par {0} · ', pack.author) if pack.author else '', format_date(pack.applied_at))
                 layout.addLayout(self._pack_row(
-                    pack.title, note, "Retirer", pack.id, lambda pack=pack: self.packs.remove([pack.id], pack.title), inside=bool(collection),
+                    pack.title, note, tr("Retirer"), pack.id, lambda pack=pack: self.packs.remove([pack.id], pack.title), inside=bool(collection),
                 ))
         return card
 
@@ -269,7 +284,7 @@ class ReplacementsTab(QWidget):
         texts.addWidget(text_label(title, "" if inside else "headline"))
         texts.addWidget(hint_label(note))
         row.addLayout(texts, 1)
-        remove = make_button(label, "small", tooltip="Retrouver votre configuration d'avant")
+        remove = make_button(label, "small", tooltip=tr("Retrouver votre configuration d'avant"))
         remove.setObjectName(f"remove:{name}")
         remove.clicked.connect(lambda _on=False: action())
         row.addWidget(remove)
@@ -302,7 +317,7 @@ class ReplacementsTab(QWidget):
         head = QHBoxLayout()
         head.addWidget(text_label(kind.label, "title"), 1)
         if len(changes) > 1:
-            everything = make_button("Tout restaurer", "danger", tooltip=f"Retrouver l'original de ces {len(changes)} ressources")
+            everything = make_button(tr("Tout restaurer"), "danger", tooltip=tr("Retrouver l'original de ces {0} ressources", len(changes)))
             everything.setObjectName("restoreAll")
             everything.clicked.connect(lambda: self._restore_resources([c.path for c in changes], kind.label))
             head.addWidget(everything)
@@ -318,17 +333,17 @@ class ReplacementsTab(QWidget):
             texts = QVBoxLayout()
             texts.setSpacing(1)
             texts.addWidget(text_label(resource.title, "headline"))
-            texts.addWidget(hint_label(f"{resource.place} · {change.origin.describe()} · depuis le {format_date(change.applied_at)}"))
+            texts.addWidget(hint_label(tr("{0} · {1} · depuis le {2}", resource.place, change.origin.describe(), format_date(change.applied_at))))
             row.addLayout(texts, 1)
             if change.origin.workshop_id:
-                page = make_button("Page Workshop", "flat")
+                page = make_button(tr("Page Workshop"), "flat")
                 page.clicked.connect(lambda _on=False, wid=change.origin.workshop_id: open_workshop_pages([wid]))
                 row.addWidget(page)
-            edit, restore = make_button("Modifier", "small"), make_button("Restaurer l'original", "small")
+            edit, restore = make_button(tr("Modifier"), "small"), make_button(tr("Restaurer l'original"), "small")
             edit.clicked.connect(lambda _on=False, path=change.path: self.resourceRequested.emit(path))
             restore.setObjectName(f"restore:{change.path}")
             restore.clicked.connect(lambda _on=False, path=change.path: self._restore(restore_resources_job(Workshop.of(self.ctx), [path])))
-            share = make_button("Partager", "small", tooltip="Partager seulement cette ressource")
+            share = make_button(tr("Partager"), "small", tooltip=tr("Partager seulement cette ressource"))
             share.setObjectName(f"share:{change.path}")
             share.clicked.connect(lambda _on=False, path=change.path: self.shareRequested.emit({(RESOURCE, "", "", path)}))
             edit.setObjectName(f"edit:{change.path}")
@@ -339,7 +354,7 @@ class ReplacementsTab(QWidget):
         return card
 
     def _restore_resources(self, paths: list[str], label: str) -> None:
-        if self._confirm(label, f"{len(paths)} remplacements", what_for="Rendre à cette rubrique ses fichiers d'origine ?"):
+        if self._confirm(label, tr("{0} remplacements", len(paths)), what_for=tr("Rendre à cette rubrique ses fichiers d'origine ?")):
             self._restore(restore_resources_job(Workshop.of(self.ctx), paths))
 
     def _on_thumb(self, path: str, _kind: str, info: dict) -> None:
@@ -351,10 +366,10 @@ class ReplacementsTab(QWidget):
         lines = []
         missing = sum(r.missing(addons_dir) for r in found) if addons_dir is not None else 0
         if missing:
-            lines.append(f"{missing} fichier(s) ont disparu du dossier du jeu. Refaites ce remplacement, ou restaurez l'original.")
+            lines.append(tr("{0} fichier(s) ont disparu du dossier du jeu. Refaites ce remplacement, ou restaurez l'original.", missing))
         catalog = self._game.catalog
         if catalog is not None and any(r.outdated(catalog) for r in found):
-            lines.append("Le jeu a changé les fichiers de ce personnage : ce remplacement n'a plus d'effet. Refaites-le.")
+            lines.append(tr("Le jeu a changé les fichiers de ce personnage : ce remplacement n'a plus d'effet. Refaites-le."))
         return lines
 
     def _model_row(self, same: list[Replacement]) -> QHBoxLayout:
@@ -363,20 +378,62 @@ class ReplacementsTab(QWidget):
         row.setSpacing(10)
         texts = QVBoxLayout()
         texts.setSpacing(2)
-        texts.addWidget(section_label("Modèle 3D"))
+        texts.addWidget(section_label(tr("Modèle 3D")))
         texts.addWidget(text_label(first.model, "headline"))
         names = ", ".join(r.outfit for r in same)
-        arms = "bras remplacés aussi" if first.arms else "bras d'origine"
-        texts.addWidget(hint_label(f"Provenance : {first.origin.describe()}\n{names} · {arms} · depuis le {format_date(first.applied_at)}"))
+        arms = tr("bras remplacés aussi") if first.arms else tr("bras d'origine")
+        texts.addWidget(hint_label(tr("Provenance : {0}\n{1} · {2} · depuis le {3}", first.origin.describe(), names, arms, format_date(first.applied_at))))
         for note in first.notes[:3]:
             texts.addWidget(text_label(f"⚠  {note}", "warning"))
+        stuck = any(stuck_accessories(normalize_addons_dir(self.ctx.settings.shinri_addons_dir), r) for r in same)
+        if stuck:
+            texts.addWidget(text_label(
+                tr(
+                    "⚠  Une version précédente du logiciel a posé ce modèle : ses accessoires se retirent dans l'aperçu de l'inventaire, mais "
+                    "pas en jeu."
+                ), "warning",
+            ))
         row.addLayout(texts, 1)
+        if stuck or any(r.accessories for r in same):
+            dress = make_button(tr("Corriger les accessoires") if stuck else tr("Accessoires…"), "small")
+            dress.setToolTip(
+                tr("Prépare à nouveau ce modèle pour que ses accessoires se retirent vraiment en jeu") if stuck
+                else tr("Choisir ce que porte ce modèle, et ce qui se retire dans l'inventaire du jeu")
+            )
+            dress.setObjectName(f"accessories:{first.character_id}")
+            if stuck:
+                set_property(dress, "highlight", "yes")
+            dress.clicked.connect(lambda: self._dress(same) if stuck else self.choose_accessories(same))
+            row.addWidget(dress, 0, Qt.AlignmentFlag.AlignTop)
         self._add_buttons(row, first.character_id, MODEL, [first.origin])
-        restore = make_button("Restaurer le modèle d'origine", "small")
+        restore = make_button(tr("Restaurer le modèle d'origine"), "small")
         restore.setObjectName("restoreModel")
         restore.clicked.connect(lambda: self._restore(restore_job(Workshop.of(self.ctx), first.character_id, model=[r.outfit_id for r in same])))
         row.addWidget(restore, 0, Qt.AlignmentFlag.AlignTop)
         return row
+
+    def _accessories_dialog(self, same: list[Replacement]) -> AccessoriesDialog:
+        first = max(same, key=lambda r: len(r.switches))
+        return AccessoriesDialog(
+            first.model, first.character, first.accessories or [], [(r.outfit, r.switches) for r in same], first.choices,
+            action=tr("Appliquer les changements"), parent=self.window(),
+        )
+
+    def choose_accessories(self, same: list[Replacement]) -> None:
+        dialog = self._accessories_dialog(same)
+        if dialog.exec() and dialog.choices != dict(same[0].choices):
+            self._dress(same, dialog.choices)
+
+    def _dress(self, same: list[Replacement], choices: dict[int, Choice] | None = None) -> None:
+        if not self.ctx.busy:
+            self.banner.hide()
+            self.bar.run(dress_job(Workshop.of(self.ctx), same, choices, self.ctx.previews_dir), self._on_dressed, self._on_failed)
+
+    def _on_dressed(self, done: list[Replacement]) -> None:
+        first = max(done, key=lambda r: len(r.switches))
+        lines = outfit_lines(first.character, first.accessories or [], first.choices, [(r.outfit, r.switches) for r in done])
+        self.ctx.replacementsChanged.emit()
+        self.banner.show_message("ok", " ".join([tr("Accessoires de « {0} » à jour.", first.model), *lines, tr("Si le jeu est ouvert, relancez-le.")]))
 
     def _sprites_row(self, replacement: Replacement) -> QVBoxLayout:
         column = QVBoxLayout()
@@ -386,26 +443,28 @@ class ReplacementsTab(QWidget):
         row.setSpacing(10)
         texts = QVBoxLayout()
         texts.setSpacing(2)
-        texts.addWidget(section_label("Sprites de procès"))
+        texts.addWidget(section_label(tr("Sprites de procès")))
         outfit = f"\n{replacement.outfit}" if replacement.outfit_id else ""
         icons = len(replacement.sprites) - len(main)
-        created = "" if not icons else (" Sa petite icône a été refaite." if icons == 1 else f" Leurs {icons} petites icônes ont été refaites.")
-        texts.addWidget(hint_label(f"Provenance : {origins_text([c.origin for c in main])}.{created}{outfit}"))
+        created = "" if not icons else (tr(" Sa petite icône a été refaite.") if icons == 1 else tr(" Leurs {0} petites icônes ont été refaites.", icons))
+        texts.addWidget(hint_label(tr("Provenance : {0}.{1}{2}", origins_text([c.origin for c in main]), created, outfit)))
         old = len(replacement.old_framings)
         if old:
             texts.addWidget(text_label(
-                f"⚠  {old} image{'s viennent' if old > 1 else ' vient'} d'une version précédente du logiciel : le personnage peut y être trop "
-                "petit ou décalé.", "warning",
+                counted(
+                    old, "⚠  1 image vient d'une version précédente du logiciel : le personnage peut y être trop petit ou décalé.",
+                    "⚠  {0} images viennent d'une version précédente du logiciel : le personnage peut y être trop petit ou décalé.",
+                ), "warning",
             ))
         row.addLayout(texts, 1)
         if old:
-            again = make_button("Recadrer automatiquement", "small", tooltip="Vous verrez le résultat avant de l'appliquer")
+            again = make_button(tr("Recadrer automatiquement"), "small", tooltip=tr("Vous verrez le résultat avant de l'appliquer"))
             again.setObjectName(f"reframe:{replacement.character_id}")
             set_property(again, "highlight", "yes")
             again.clicked.connect(lambda: self.reframeRequested.emit(replacement.character_id, replacement.outfit_id))
             row.addWidget(again, 0, Qt.AlignmentFlag.AlignTop)
         self._add_buttons(row, replacement.character_id, SPRITES, [c.origin for c in main])
-        restore = make_button("Restaurer tous les sprites", "small")
+        restore = make_button(tr("Restaurer tous les sprites"), "small")
         restore.setObjectName("restoreSprites")
         restore.clicked.connect(lambda: self._restore_slots(replacement, None))
         row.addWidget(restore, 0, Qt.AlignmentFlag.AlignTop)
@@ -432,10 +491,10 @@ class ReplacementsTab(QWidget):
     def _add_buttons(self, row: QHBoxLayout, character_id: str, view: int, origins: list[Origin]) -> None:
         pages = list(dict.fromkeys(o.workshop_id for o in origins if o.workshop_id))
         if pages:
-            page = make_button("Page Workshop", "flat")
+            page = make_button(tr("Page Workshop"), "flat")
             page.clicked.connect(lambda: open_workshop_pages(pages))
             row.addWidget(page, 0, Qt.AlignmentFlag.AlignTop)
-        change = make_button("Modifier", "small")
+        change = make_button(tr("Modifier"), "small")
         change.clicked.connect(lambda: self.editRequested.emit(character_id, view))
         row.addWidget(change, 0, Qt.AlignmentFlag.AlignTop)
 
@@ -449,7 +508,7 @@ class ReplacementsTab(QWidget):
 
     def _on_busy(self, busy: bool) -> None:
         self._canvas.setEnabled(not busy)
-        for button in (self.btn_refresh, self.btn_open):
+        for button in (self.btn_refresh, self.btn_open, self.btn_code, self.btn_collect):
             button.setEnabled(not busy)
         self.btn_export.setEnabled(not busy and bool(self._active or self.resources))
 
@@ -475,18 +534,18 @@ class ReplacementsTab(QWidget):
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Question)
         box.setTextFormat(Qt.TextFormat.PlainText)
-        box.setWindowTitle("Tout restaurer")
-        box.setText(f"{name}\n{what_for}" if what_for else f"Rendre à {name} son apparence d'origine ?")
-        box.setInformativeText(f"Sera retiré : {what}. Vos images et les addons du Workshop ne sont pas touchés.")
-        yes = box.addButton("Tout restaurer", QMessageBox.ButtonRole.AcceptRole)
-        box.addButton("Annuler", QMessageBox.ButtonRole.RejectRole)
+        box.setWindowTitle(tr("Tout restaurer"))
+        box.setText(f"{name}\n{what_for}" if what_for else tr("Rendre à {0} son apparence d'origine ?", name))
+        box.setInformativeText(tr("Sera retiré : {0}. Vos images et les addons du Workshop ne sont pas touchés.", what))
+        yes = box.addButton(tr("Tout restaurer"), QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(tr("Annuler"), QMessageBox.ButtonRole.RejectRole)
         box.exec()
         return box.clickedButton() is yes
 
     def _on_restored(self, message: str) -> None:
         self.ctx.replacementsChanged.emit()
-        self.banner.show_message("ok", f"{message} Si le jeu est ouvert, relancez-le.")
+        self.banner.show_message("ok", tr("{0} Si le jeu est ouvert, relancez-le.", message))
 
     def _on_failed(self, message: str, cancelled: bool) -> None:
         self.refresh()
-        self.banner.show_message("info" if cancelled else "err", f"{message}\nRien n'a été changé.")
+        self.banner.show_message("info" if cancelled else "err", tr("{0}\nRien n'a été changé.", message))

@@ -25,6 +25,7 @@ from typing import Iterable
 from urllib.parse import urlsplit
 
 from ..constants import APP_NAME, APP_VERSION, UPDATE_REPOSITORY
+from ..i18n import tr
 from .errors import NetworkError, SamError
 from .safefs import describe_oserror
 
@@ -37,6 +38,7 @@ UNINSTALLER = "Desinstaller.exe"
 OLD_SUFFIX, NEW_SUFFIX = ".ancien", ".nouveau"
 AFTER_UPDATE = "--apres-maj"  # suivi de la version précédente
 UPDATE_FAILED = "--maj-echouee"
+RESTARTED = "--relance"
 
 _REPOSITORY = re.compile(r"(?:https?://)?(?:www\.)?(?:github\.com/)?([A-Za-z0-9][\w.-]*)/([\w.-]+?)(?:\.git)?(?:/.*)?$")
 _VERSION = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?")
@@ -54,9 +56,9 @@ class UpdateError(SamError):
 class Form(Enum):
     """Façon dont le logiciel est installé sur ce PC."""
 
-    INSTALLED = "installée"
+    INSTALLED = tr("installée")
     PORTABLE = "portable"
-    SOURCE = "code source"
+    SOURCE = tr("code source")
 
 
 def parse_version(text: str) -> Version | None:
@@ -125,7 +127,7 @@ def parse_releases(text: str) -> list[Release]:
     try:
         items = json.loads(text)
     except ValueError as exc:
-        raise UpdateError("La réponse de GitHub est illisible.", detail=str(exc)) from exc
+        raise UpdateError(tr("La réponse de GitHub est illisible."), detail=str(exc)) from exc
     found = []
     for item in items if isinstance(items, list) else ():
         version = parse_version(str(item.get("tag_name") or "")) if isinstance(item, dict) else None
@@ -150,12 +152,12 @@ def newest(releases: Iterable[Release], *, tests: bool, current: str = APP_VERSI
 def explain(error: NetworkError) -> str:
     """Raison d'une recherche infructueuse, en clair."""
     if error.status == 404:
-        return "L'adresse des mises à jour n'existe pas, ou n'est pas publique."
+        return tr("L'adresse des mises à jour n'existe pas, ou n'est pas publique.")
     if error.status in (403, 429):
-        return "GitHub limite le nombre de recherches. Réessayez dans une heure."
+        return tr("GitHub limite le nombre de recherches. Réessayez dans une heure.")
     if error.status is not None:
-        return f"GitHub ne répond pas correctement (code {error.status}). Réessayez plus tard."
-    return "Pas de connexion à Internet, ou GitHub est injoignable."
+        return tr("GitHub ne répond pas correctement (code {0}). Réessayez plus tard.", error.status)
+    return tr("Pas de connexion à Internet, ou GitHub est injoignable.")
 
 
 # --------------------------------------------------------------------------- vérification du fichier
@@ -188,21 +190,21 @@ def check_package(path: Path, release: Release, package: Package) -> None:
     size = path.stat().st_size
     if size != package.size:
         raise UpdateError(
-            f"Le téléchargement est incomplet ({size} octets reçus sur {package.size}).", hint="Réessayez dans un instant."
+            tr("Le téléchargement est incomplet ({0} octets reçus sur {1}).", size, package.size), hint=tr("Réessayez dans un instant.")
         )
     if not package.sha256:
-        raise UpdateError("GitHub n'a pas fourni l'empreinte de ce fichier : il ne peut pas être vérifié.")
+        raise UpdateError(tr("GitHub n'a pas fourni l'empreinte de ce fichier : il ne peut pas être vérifié."))
     if file_hash(path) != package.sha256:
         raise UpdateError(
-            "Le fichier reçu est différent de celui qui a été publié : il n'a pas été installé.",
-            hint="Réessayez. Si cela se reproduit, un antivirus ou votre connexion modifie peut-être les téléchargements.",
+            tr("Le fichier reçu est différent de celui qui a été publié : il n'a pas été installé."),
+            hint=tr("Réessayez. Si cela se reproduit, un antivirus ou votre connexion modifie peut-être les téléchargements."),
         )
     found = program_version(path)
     if found is None or not found[1]:
-        raise UpdateError(f"Le fichier publié n'est pas {APP_NAME}.")
+        raise UpdateError(tr("Le fichier publié n'est pas {0}.", APP_NAME))
     if found[0] != release.version:
         raise UpdateError(
-            f"Le fichier publié contient la version {version_text(found[0])}, et non la version {release.label} annoncée."
+            tr("Le fichier publié contient la version {0}, et non la version {1} annoncée.", version_text(found[0]), release.label)
         )
 
 
@@ -229,13 +231,23 @@ def _launch(command: str | list[str], folder: Path) -> None:
     subprocess.Popen(command, env=environment, close_fds=True, creationflags=flags, cwd=str(folder))
 
 
+def relaunch() -> None:
+    """Démarre à nouveau le logiciel tel qu'il est. Il attendra que celui-ci soit fermé."""
+    program = Path(sys.executable)
+    command = [str(program)] if getattr(sys, "frozen", False) else [str(program), str(Path(sys.argv[0]).resolve())]
+    try:
+        _launch([*command, RESTARTED], program.parent if getattr(sys, "frozen", False) else Path.cwd())
+    except OSError as exc:
+        raise UpdateError(tr("Le logiciel n'a pas pu redémarrer : {0}", describe_oserror(exc))) from exc
+
+
 def start_installer(setup: Path, folder: Path) -> None:
     """Lance l'installateur, qui attend la fermeture du logiciel, le met à jour puis le relance."""
     options = [f"/MAJ={APP_VERSION}", f"/D={folder}"]  # « /D » en dernier et sans guillemets, même avec des espaces
     try:
         _launch(" ".join([f'"{setup}"', *options]) if sys.platform == "win32" else [str(setup), *options], setup.parent)
     except OSError as exc:
-        raise UpdateError(f"L'installation n'a pas pu démarrer : {describe_oserror(exc)}") from exc
+        raise UpdateError(tr("L'installation n'a pas pu démarrer : {0}", describe_oserror(exc))) from exc
 
 
 def replace_portable(new: Path, program: Path, *, launch: bool = True) -> None:
@@ -250,7 +262,7 @@ def replace_portable(new: Path, program: Path, *, launch: bool = True) -> None:
         old.unlink(missing_ok=True)
         shutil.copyfile(new, staged)
         if file_hash(staged) != file_hash(new):
-            raise UpdateError("La copie de la nouvelle version est abîmée.", hint="Vérifiez l'espace disque, puis réessayez.")
+            raise UpdateError(tr("La copie de la nouvelle version est abîmée."), hint=tr("Vérifiez l'espace disque, puis réessayez."))
         os.rename(program, old)
         moved = True
         os.rename(staged, program)
@@ -263,8 +275,8 @@ def replace_portable(new: Path, program: Path, *, launch: bool = True) -> None:
         if isinstance(exc, SamError):
             raise
         raise UpdateError(
-            f"La nouvelle version n'a pas pu être mise en place : {describe_oserror(exc)}",
-            hint=f"Le dossier « {program.parent} » est peut-être protégé : déplacez le programme ailleurs, puis réessayez.",
+            tr("La nouvelle version n'a pas pu être mise en place : {0}", describe_oserror(exc)),
+            hint=tr("Le dossier « {0} » est peut-être protégé : déplacez le programme ailleurs, puis réessayez.", program.parent),
         ) from exc
 
 

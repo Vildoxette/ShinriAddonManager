@@ -12,6 +12,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..i18n import tr
 from .errors import InvalidGmaError, UnsafePathError, VerificationError
 from .gma import GmaInfo, read_gma, validate_entries
 from .legacy import decompress_legacy
@@ -99,12 +100,12 @@ class GmaContent(Content):
     def read(self, path: str) -> bytes:
         entry = self._entries[path]
         if entry.size > MAX_FILE:
-            raise VerificationError(f"« {path} » est anormalement volumineux : fichier ignoré.")
+            raise VerificationError(tr("« {0} » est anormalement volumineux : fichier ignoré.", path))
         data = self.head(path, entry.size)
         if len(data) != entry.size or zlib.crc32(data) & 0xFFFFFFFF != entry.crc:
             raise VerificationError(
-                f"« {path} » est abîmé dans l'addon téléchargé.",
-                hint="Faites vérifier les fichiers de Garry's Mod par Steam, ou réabonnez-vous à l'addon.",
+                tr("« {0} » est abîmé dans l'addon téléchargé.", path),
+                hint=tr("Faites vérifier les fichiers de Garry's Mod par Steam, ou réabonnez-vous à l'addon."),
             )
         return data
 
@@ -115,7 +116,7 @@ class FolderContent(Content):
         self.title = title
         scan = scan_tree(self.root)
         if scan.links:
-            raise UnsafePathError("Le dossier de l'addon contient des liens symboliques : il ne peut pas être utilisé.")
+            raise UnsafePathError(tr("Le dossier de l'addon contient des liens symboliques : il ne peut pas être utilisé."))
         self._files = {normalize(rel): (rel, size) for rel, size in scan.files}
 
     def names(self) -> list[str]:
@@ -135,7 +136,7 @@ class FolderContent(Content):
     def read(self, path: str) -> bytes:
         rel, size = self._files[path]
         if size > MAX_FILE:
-            raise VerificationError(f"« {path} » est anormalement volumineux : fichier ignoré.")
+            raise VerificationError(tr("« {0} » est anormalement volumineux : fichier ignoré.", path))
         with open(long_path(safe_join(self.root, rel)), "rb") as handle:
             return handle.read()
 
@@ -157,7 +158,7 @@ def open_source(
         path = decompress_legacy(path, work_dir, sevenzip=sevenzip, progress=progress, cancel=cancel).gma_path
     info = read_gma(path, verify_crc=False)
     if not info.entries:
-        raise InvalidGmaError("Cet addon ne contient aucun fichier.")
+        raise InvalidGmaError(tr("Cet addon ne contient aucun fichier."))
     validate_entries(info.entries)  # refuse l'addon s'il contient un chemin dangereux
     return GmaContent(path, info)
 

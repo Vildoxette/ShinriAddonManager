@@ -16,6 +16,7 @@ from ..core.sprites import (
     AddonImage, Group, ImageSet, Slot, complete_debate, fill_interruptions, guess_slots, match_slots,
 )
 from ..core.workshop_addon import OpenedAddon
+from ..i18n import tr
 from .compare_dialog import CompareDialog, Pair
 from .photos import Photo
 from .replace_widgets import AddonLink
@@ -27,8 +28,10 @@ if TYPE_CHECKING:
     from .sprites_panel import SpritesPanel
 
 START = (
-    "Collez le lien d'un pack de sprites, puis cliquez sur « Analyser ».\n"
-    "Chaque image s'affichera à côté de celle qu'elle remplace."
+    tr(
+        "Collez le lien d'un pack de sprites, puis cliquez sur « Analyser ».\n"
+        "Chaque image s'affichera à côté de celle qu'elle remplace."
+    )
 )
 MAX_IMAGES = 250  # certains addons contiennent des milliers de textures sans rapport
 MAX_LOOSE = 60
@@ -65,7 +68,7 @@ class ImportPage(QWidget):
         row = QHBoxLayout(self.set_row)
         row.setContentsMargins(0, 0, 0, 0)
         self.set_combo = QComboBox()
-        row.addWidget(section_label("Images du pack à utiliser"))
+        row.addWidget(section_label(tr("Images du pack à utiliser")))
         row.addWidget(self.set_combo, 1)
         root.addWidget(self.set_row)
         self.set_row.hide()
@@ -74,13 +77,13 @@ class ImportPage(QWidget):
         tools = QHBoxLayout(self.tools)
         tools.setContentsMargins(0, 0, 0, 0)
         tools.setSpacing(16)
-        self.all_button = make_button("Tout inclure", "link")
-        self.none_button = make_button("Ne rien inclure", "link")
+        self.all_button = make_button(tr("Tout inclure"), "link")
+        self.none_button = make_button(tr("Ne rien inclure"), "link")
         self.fill_button = make_button("", "link")
         self.models_button = make_button("", "link")
-        self.decor_button = make_button("Garder le décor de certaines images…", "link")
+        self.decor_button = make_button(tr("Garder le décor de certaines images…"), "link")
         self.decor_button.clicked.connect(panel.choose_kept)
-        self.remove_box = QCheckBox("Supprimer automatiquement le fond des images")
+        self.remove_box = QCheckBox(tr("Supprimer automatiquement le fond des images"))
         self.remove_box.setChecked(panel.ctx.settings.remove_background)
         for widget in (self.remove_box, self.decor_button, self.all_button, self.none_button, self.fill_button, self.models_button):
             tools.addWidget(widget)
@@ -102,7 +105,7 @@ class ImportPage(QWidget):
         footer = QHBoxLayout()
         footer.setSpacing(12)
         self.summary = hint_label("")
-        self.cancel_button = make_button("Annuler")
+        self.cancel_button = make_button(tr("Annuler"))
         self.prepare_button = make_button("", "primary")
         footer.addWidget(self.summary, 1)
         footer.addWidget(self.cancel_button)
@@ -138,7 +141,7 @@ class ImportPage(QWidget):
             self.link.edit.setFocus()
 
     def _show_kind(self) -> None:
-        self.title.setText("Importer des images de mon PC" if self._from_pc else "Importer un pack : collez son lien Workshop")
+        self.title.setText(tr("Importer des images de mon PC") if self._from_pc else tr("Importer un pack : collez son lien Workshop"))
         self.link.setVisible(not self._from_pc)
         self.set_row.setVisible(not self._from_pc and self.set_combo.count() > 1)
         self.banner.hide()
@@ -182,10 +185,10 @@ class ImportPage(QWidget):
         own = next((n for n, s in enumerate(addon.images) if outfit is not None and s.folder == outfit.sprites), 0)
         self.set_combo.setCurrentIndex(own if addon.images else -1)
         if not addon.images:
-            self.link.banner.show_message("warn", "Cet addon ne contient aucune image utilisable comme sprite de procès.")
+            self.link.banner.show_message("warn", tr("Cet addon ne contient aucune image utilisable comme sprite de procès."))
         elif not any(image.sure for images in addon.images for image in images.images):
             self.link.banner.show_message(
-                "info", "Ce pack n'a pas été préparé pour Shinri Trial : vérifiez, pour chaque image, celle qu'elle remplace.",
+                "info", tr("Ce pack n'a pas été préparé pour Shinri Trial : vérifiez, pour chaque image, celle qu'elle remplace."),
             )
         else:
             self.link.banner.hide()
@@ -269,13 +272,13 @@ class ImportPage(QWidget):
             slots = sorted((s for s in self.pairs if s.group is group), key=lambda s: s.order)
             if not slots:
                 continue
-            section = self.area.add_section(group.value if len(slots) == 1 else f"{group.value} ({len(slots)})")
+            section = self.area.add_section(group.label if len(slots) == 1 else f"{group.label} ({len(slots)})")
             for slot in slots:
                 self._add_card(section, slot, target.title(slot))
         if not self._from_pc:
             if missing and self.pairs:
-                kept = "Elle gardera son image actuelle." if len(missing) == 1 else "Elles garderont leur image actuelle."
-                section = self.area.add_section(f"Sans image dans ce pack ({len(missing)})", kept, folded=len(missing) > 4)
+                kept = tr("Elle gardera son image actuelle.") if len(missing) == 1 else tr("Elles garderont leur image actuelle.")
+                section = self.area.add_section(tr("Sans image dans ce pack ({0})", len(missing)), kept, folded=len(missing) > 4)
                 for slot in missing:
                     self._add_card(section, slot, target.title(slot))
             self._add_loose(loose)
@@ -295,10 +298,13 @@ class ImportPage(QWidget):
     def _add_loose(self, loose: list[Draft]) -> None:
         if not loose:
             return
-        what = "Images à associer" if self._from_pc else "Images du pack sans correspondance"
+        what = tr("Images à associer") if self._from_pc else tr("Images du pack sans correspondance")
         note = "" if self._from_pc or len(loose) <= MAX_LOOSE else (
-            f"Les {MAX_LOOSE} premières sont affichées ici. Pour voir les autres, cliquez sur « Choisir dans le pack » ou "
-            "« Changer d'image » sous l'expression voulue."
+            tr(
+                "Les {0} premières sont affichées ici. Pour voir les autres, cliquez sur « Choisir dans le pack » ou "
+                "« Changer d'image » sous l'expression voulue.",
+                MAX_LOOSE,
+            )
         )
         section = self.area.add_section(f"{what} ({len(loose)})", note, folded=not self._from_pc and bool(self.pairs))
         for draft in loose[:MAX_LOOSE]:
@@ -325,9 +331,9 @@ class ImportPage(QWidget):
             note = f"⚠  {found.error}"
             self.included.discard(key)
         elif draft is not None and self._in_place(key, draft):
-            note = "Déjà active en jeu"
+            note = tr("Déjà active en jeu")
         elif draft is not None and key in sheet.active and key in self.included:
-            note = f"À la place de votre image actuelle ({sheet.active[key].origin.label})"
+            note = tr("À la place de votre image actuelle ({0})", sheet.active[key].origin.label)
         card.show_choice(
             sheet.look.originals.get(key), found.shown if found else None, draft.name if draft else "",
             included=key in self.included, usable=draft is not None and not (found and found.error), note=note,
@@ -338,7 +344,7 @@ class ImportPage(QWidget):
 
     def _refresh_footer(self) -> None:
         count = len(self.included)
-        self.prepare_button.setText("Préparer l'image" if count == 1 else f"Préparer les {count} images" if count else "Préparer")
+        self.prepare_button.setText(tr("Préparer l'image") if count == 1 else tr("Préparer les {0} images", count) if count else tr("Préparer"))
         self.prepare_button.setEnabled(bool(count) and not self._panel.ctx.busy)  # les fonds sont peut-être en cours d'examen
         loose = len(self._loose()) if self._from_pc else 0
         self.tools.setVisible(bool(self.pool))
@@ -349,19 +355,21 @@ class ImportPage(QWidget):
         first, missing = self._filler(), [s for s in self._missing() if s.is_expression]
         self.fill_button.setVisible(first is not None and bool(missing) and not self._from_pc)
         if first is not None:
-            rest = "l'expression" if len(missing) == 1 else f"les {len(missing)} expressions"
-            self.fill_button.setText(f"Utiliser aussi « {first.label} » pour {rest} sans image")
+            self.fill_button.setText(
+                tr("Utiliser aussi « {0} » pour l'expression sans image", first.label) if len(missing) == 1
+                else tr("Utiliser aussi « {0} » pour les {1} expressions sans image", first.label, len(missing))
+            )
         models = len(self.addon.models.usable) if self.addon is not None and not self._from_pc else 0
         self.models_button.setVisible(bool(models))
-        self.models_button.setText(f"Ce pack contient aussi {models} playermodel(s) : en utiliser un")
+        self.models_button.setText(tr("Ce pack contient aussi {0} playermodel(s) : en utiliser un", models))
         if not self.pool:
             self.summary.setText("")
         elif loose == 1:
-            self.summary.setText("1 image reste à associer : indiquez ce qu'elle remplace, ou ignorez-la.")
+            self.summary.setText(tr("1 image reste à associer : indiquez ce qu'elle remplace, ou ignorez-la."))
         elif loose:
-            self.summary.setText(f"{loose} images restent à associer : indiquez ce qu'elles remplacent, ou ignorez-les.")
+            self.summary.setText(tr("{0} images restent à associer : indiquez ce qu'elles remplacent, ou ignorez-les.", loose))
         else:
-            self.summary.setText("Vous pourrez encore tout vérifier : rien ne change en jeu avant « Appliquer ».")
+            self.summary.setText(tr("Vous pourrez encore tout vérifier : rien ne change en jeu avant « Appliquer »."))
 
     def on_rendered(self, slot: Slot | None, source: SpriteSource) -> None:
         if slot is None:

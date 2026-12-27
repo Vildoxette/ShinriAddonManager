@@ -13,15 +13,16 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Callable
 
+from ..i18n import tr
 from .content import Content, normalize
 from .errors import VerificationError
 from .mdl import MAX_BONES, InvalidModelError, Model, parse_model
 
 MAX_SCRIPT = 1024 * 1024
 # Fichiers qui accompagnent un .mdl et portent le même nom
-_GEOMETRY = ".vvd"
+GEOMETRY = ".vvd"
 MESHES = (".dx90.vtx", ".vtx", ".dx80.vtx", ".sw.vtx")  # maillage, selon la carte graphique ; le premier est le plus courant
-_COMPANIONS = (_GEOMETRY, *MESHES, ".phy", ".ani")
+_COMPANIONS = (GEOMETRY, *MESHES, ".phy", ".ani")
 
 _HEAD, _PELVIS, _HAND = "valvebiped.bip01_head1", "valvebiped.bip01_pelvis", "valvebiped.bip01_r_hand"
 _LIMBS = {
@@ -50,13 +51,13 @@ class ModelKind(str, Enum):
     @property
     def label(self) -> str:
         return {
-            ModelKind.PLAYER: "Playermodel",
-            ModelKind.ARMS: "Bras (vue subjective)",
-            ModelKind.NPC: "Personnage non-joueur",
-            ModelKind.RAGDOLL: "Ragdoll",
-            ModelKind.PROP: "Accessoire",
-            ModelKind.ANIMATIONS: "Animations",
-            ModelKind.BROKEN: "Illisible",
+            ModelKind.PLAYER: tr("Playermodel"),
+            ModelKind.ARMS: tr("Bras (vue subjective)"),
+            ModelKind.NPC: tr("Personnage non-joueur"),
+            ModelKind.RAGDOLL: tr("Ragdoll"),
+            ModelKind.PROP: tr("Objet"),
+            ModelKind.ANIMATIONS: tr("Animations"),
+            ModelKind.BROKEN: tr("Illisible"),
         }[self]
 
 
@@ -131,15 +132,15 @@ def _check_files(content: Content, path: str, model: Model) -> str:
     """Un modèle est fait de trois fichiers issus de la même compilation : sans eux, il est invisible en jeu."""
     files = companions(content, path)
     meshes = next((files[s] for s in MESHES if s in files), None)
-    if _GEOMETRY not in files or meshes is None:
-        return "Il manque une partie des fichiers de ce modèle (.vvd ou .vtx)."
+    if GEOMETRY not in files or meshes is None:
+        return tr("Il manque une partie des fichiers de ce modèle (.vvd ou .vtx).")
     try:
-        geometry = struct.unpack("<4sii", content.head(files[_GEOMETRY], 12))
+        geometry = struct.unpack("<4sii", content.head(files[GEOMETRY], 12))
         mesh_sum = struct.unpack_from("<i", content.head(meshes, 20), 16)[0]
     except struct.error:
-        return "Les fichiers de ce modèle sont incomplets."
+        return tr("Les fichiers de ce modèle sont incomplets.")
     if geometry[2] != model.checksum or mesh_sum != model.checksum:
-        return "Les fichiers de ce modèle ne vont pas ensemble : le jeu refuserait de l'afficher."
+        return tr("Les fichiers de ce modèle ne vont pas ensemble : le jeu refuserait de l'afficher.")
     return ""
 
 
@@ -171,7 +172,7 @@ def analyze_models(
         if info.kind in (ModelKind.PLAYER, ModelKind.ARMS):
             info.problem = _check_files(content, path, model)
             if not info.problem and len(model.bones) > MAX_BONES:
-                info.problem = f"Ce modèle a trop d'os ({len(model.bones)}) pour le jeu."
+                info.problem = tr("Ce modèle a trop d'os ({0}) pour le jeu.", len(model.bones))
         found.append(info)
     _pair_arms(found, named)
     _tell_apart(found)
@@ -226,24 +227,26 @@ def compatibility(info: ModelInfo, original: Model | None, available: Callable[[
     if missing:
         issues.append(Issue(
             "warn",
-            f"Son squelette est incomplet ({', '.join(missing[:4])}{'…' if len(missing) > 4 else ''}) : certaines "
-            "animations de Shinri Trial, comme porter un corps, peuvent mal s'afficher.",
+            tr(
+                "Son squelette est incomplet ({0}{1}) : certaines "
+                "animations de Shinri Trial, comme porter un corps, peuvent mal s'afficher.",
+                ', '.join(missing[:4]), '…' if len(missing) > 4 else '',
+            ),
         ))
     animations = [i for i in (normalize(i) for i in model.includes) if i.endswith(".mdl") and not available(i)]
     if animations:
         issues.append(Issue(
             "info",
-            "Il fait appel à des animations supplémentaires que vous n'avez pas "
-            f"({animations[0].rsplit('/', 1)[-1]}{'…' if len(animations) > 1 else ''}) : les animations du jeu suffisent "
-            "en principe.",
+            tr(
+                "Il fait appel à des animations supplémentaires que vous n'avez pas "
+                "({0}{1}) : les animations du jeu suffisent "
+                "en principe.",
+                animations[0].rsplit('/', 1)[-1], '…' if len(animations) > 1 else '',
+            ),
         ))
     if original is not None and original.height > 20 and model.height > 20:
         ratio = model.height / original.height
         if ratio > 1.25 or ratio < 0.8:
-            size = "plus grand" if ratio > 1 else "plus petit"
-            issues.append(Issue(
-                "info",
-                f"Il est nettement {size} que le personnage d'origine. La caméra et les collisions restent celles "
-                "d'origine, car elles dépendent du serveur.",
-            ))
+            size = tr("Il est nettement plus grand que le personnage d'origine.") if ratio > 1 else tr("Il est nettement plus petit que le personnage d'origine.")
+            issues.append(Issue("info", tr("{0} La caméra et les collisions restent celles d'origine, car elles dépendent du serveur.", size)))
     return issues

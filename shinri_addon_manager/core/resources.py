@@ -18,6 +18,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Iterable
 
+from ..i18n import phrase, tr
 from .characters import Character
 from .content import Content, normalize
 from .errors import InstallError
@@ -50,21 +51,21 @@ class Kind(str, Enum):
 
     @property
     def label(self) -> str:
-        return _KIND_LABELS[self]
+        return tr(_KIND_LABELS[self])
 
 
 _KIND_LABELS = {
-    Kind.MUSIC: "Musiques",
-    Kind.VOICE: "Voix de Monokuma",
-    Kind.SOUND: "Effets sonores",
-    Kind.HUD: "HUD et écran de jeu",
-    Kind.TRIAL: "Procès et événements",
-    Kind.ITEMS: "Objets et inventaire",
-    Kind.MENUS: "Menus et MonoPad",
-    Kind.EMOTES: "Émotes et émojis",
-    Kind.EFFECTS: "Sang, impacts et effets",
-    Kind.TEXTURES: "Textures 3D",
-    Kind.OTHER: "Autres images",
+    Kind.MUSIC: phrase("Musiques"),
+    Kind.VOICE: phrase("Voix de Monokuma"),
+    Kind.SOUND: phrase("Effets sonores"),
+    Kind.HUD: phrase("HUD et écran de jeu"),
+    Kind.TRIAL: phrase("Procès et événements"),
+    Kind.ITEMS: phrase("Objets et inventaire"),
+    Kind.MENUS: phrase("Menus et MonoPad"),
+    Kind.EMOTES: phrase("Émotes et émojis"),
+    Kind.EFFECTS: phrase("Sang, impacts et effets"),
+    Kind.TEXTURES: phrase("Textures 3D"),
+    Kind.OTHER: phrase("Autres images"),
 }
 
 # Dossier → catégorie. Le premier motif trouvé dans le chemin l'emporte.
@@ -114,7 +115,7 @@ def _family(path: str) -> str:
 def plain(text: str) -> str:
     """Pour les recherches : sans accents, sans majuscules, sans ponctuation."""
     text = unicodedata.normalize("NFKD", text.lower())
-    return re.sub(r"[^a-z0-9]+", " ", "".join(c for c in text if not unicodedata.combining(c))).strip()
+    return re.sub(r"[\W_]+", " ", "".join(c for c in text if not unicodedata.combining(c))).strip()
 
 
 @dataclass(frozen=True)
@@ -186,8 +187,11 @@ class ResourceIndex:
         character = self.character_of(path)
         if character is not None:
             raise InstallError(
-                f"Cette image appartient à {character.name} : remplacez-la dans « Remplacer un personnage », où elle sera "
-                "placée à la bonne taille."
+                tr(
+                    "Cette image appartient à {0} : remplacez-la dans « Remplacer un personnage », où elle sera "
+                    "placée à la bonne taille.",
+                    character.name,
+                )
             )
         known = self._by_path.get(path) or Resource.of(path)
         return known, path in self._by_path or path in self.contents or path in self.others
@@ -209,14 +213,14 @@ def clean_path(typed: str) -> str:
         path = ("sound/" if is_sound(path) else "materials/") + path
     parts = path.split("/")
     if not path or any(part in ("", ".", "..") or part != part.strip() or re.search(r'[<>:"|?*\x00-\x1f]', part) for part in parts):
-        raise InstallError("Ce chemin n'est pas valable. Exemple : materials/dro/sprites/hud2/notify_gradient.png")
+        raise InstallError(tr("Ce chemin n'est pas valable. Exemple : materials/dro/sprites/hud2/notify_gradient.png"))
     if not path.endswith((*SOUND_SUFFIXES, *PICTURE_SUFFIXES, *RAW_SUFFIXES)):
         raise InstallError(
-            "Ce type de fichier ne peut pas être remplacé ici. Sont acceptés : "
+            tr("Ce type de fichier ne peut pas être remplacé ici. Sont acceptés : ")
             + ", ".join((*SOUND_SUFFIXES, *PICTURE_SUFFIXES, *RAW_SUFFIXES)) + "."
         )
     if is_sound(path) != path.startswith("sound/"):
-        raise InstallError("Un son se trouve toujours dans « sound/ », une image dans « materials/ ».")
+        raise InstallError(tr("Un son se trouve toujours dans « sound/ », une image dans « materials/ »."))
     return path
 
 
@@ -226,7 +230,7 @@ def clean_path(typed: str) -> str:
 class LooseFiles(Content):
     """Images et sons posés directement dans le dossier du jeu (menus de Shinri Trial Host)."""
 
-    title = "Shinri Trial Host"
+    title = tr("Shinri Trial Host")
 
     def __init__(self, root: Path) -> None:
         self.root = Path(root)

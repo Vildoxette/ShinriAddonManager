@@ -20,12 +20,14 @@ from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequ
 
 from ..constants import UPDATE_REPOSITORY
 from ..core.community import (
-    MAX_SIZE, PART, Card, Collection, CommunityError, Page, Sheet, answer, author_key, clean_address, described, load_page,
+    MAX_SIZE, PART, Card, Collection, CommunityError, Page, Sheet, answer, author_key, clean_address, described,
+    load_page, refusal,
 )
 from ..core.errors import NetworkError, OperationCancelled, SamError
 from ..core.packs import Pack
 from ..core.reporter import CancelToken, Reporter
 from ..core.safefs import atomic_write_bytes
+from ..i18n import decimal, tr
 from .net import _request, _status, _use_system_proxy, fetch_pages
 from .pack_jobs import Parcel, Part
 from .workers import Job
@@ -37,7 +39,7 @@ ADDRESS_FILE = "https://raw.githubusercontent.com/{}/main/communaute.json"
 PUBLICATIONS = "publications"  # description de ce que le joueur a publié, pour préparer sa prochaine mise à jour
 _QUIET = 30.0  # secondes sans nouvelles
 _ANSWER = 4 * 1024 * 1024
-NOT_OPEN = "Le Workshop communautaire n'est pas encore ouvert."
+NOT_OPEN = tr("Le Workshop communautaire n'est pas encore ouvert.")
 
 
 def exchange(
@@ -66,7 +68,7 @@ def exchange(
             if reply.bytesAvailable():
                 received += bytes(reply.readAll().data())
                 if len(received) > limit:
-                    raise NetworkError("La réponse du serveur est anormalement volumineuse.")
+                    raise NetworkError(tr("La réponse du serveur est anormalement volumineuse."))
             done = sent[0] if body else len(received)
             if done != seen:
                 seen, moved = done, time.monotonic()
@@ -75,12 +77,15 @@ def exchange(
             if finished:
                 break
             if time.monotonic() - moved > 2 * _QUIET:
-                raise NetworkError("Le Workshop communautaire met trop de temps à répondre.")
+                raise NetworkError(tr("Le Workshop communautaire met trop de temps à répondre."))
             QThread.msleep(4)
         status = _status(reply)
         if not status:
             offline = reply.error() != QNetworkReply.NetworkError.NoError
-            raise NetworkError("Connexion au Workshop communautaire impossible. Vérifiez votre accès à Internet.", detail=reply.errorString() if offline else None)
+            raise NetworkError(
+                tr("Connexion au Workshop communautaire impossible. Vérifiez votre accès à Internet."),
+                detail=reply.errorString() if offline else None,
+            )
         return status, received
     finally:
         reply.abort()
@@ -110,9 +115,9 @@ class CommunityApi:
         if 200 <= status < 300:
             return answer(text.decode("utf-8", "replace"))
         try:
-            message = str(answer(text.decode("utf-8", "replace"))["error"])[:300]
+            message = refusal(str(answer(text.decode("utf-8", "replace"))["error"])[:300])
         except (NetworkError, KeyError):
-            message = f"Le Workshop communautaire a répondu par une erreur (code {status})."
+            message = tr("Le Workshop communautaire a répondu par une erreur (code {0}).", status)
         raise CommunityError(message, status)
 
     def raw(self, path: str, limit: int, cancel: CancelToken | None = None, progress: Callable[[int], None] | None = None) -> bytes:
@@ -148,7 +153,7 @@ def place_job(setting: str, remembered: str) -> Job:
             if found.status == 404:
                 return Place(message=NOT_OPEN)
             log.info("Adresse du Workshop communautaire introuvable : %s", found.message)
-            return Place(remembered, "" if remembered else "Connexion impossible. Vérifiez votre accès à Internet, puis réessayez.")
+            return Place(remembered, "" if remembered else tr("Connexion impossible. Vérifiez votre accès à Internet, puis réessayez."))
         try:
             data = answer(found)
         except NetworkError as exc:
@@ -226,7 +231,7 @@ def _sheet(api: CommunityApi, pack_id: str, cancel: CancelToken | None = None) -
     try:
         return Sheet.load(api.call("GET", f"packs/{pack_id}", signed=True, cancel=cancel))
     except (KeyError, TypeError, ValueError) as exc:
-        raise NetworkError("La fiche de ce pack est illisible.") from exc
+        raise NetworkError(tr("La fiche de ce pack est illisible.")) from exc
 
 
 @dataclass
@@ -260,7 +265,7 @@ def download_job(api: CommunityApi, sheet: Sheet, folder: Path) -> Job:
                 log.warning("« %s » n'a pas pu être téléchargé : %s", card.title, exc)
                 one.error = str(exc)
         if not any(one.path for one in found):
-            raise CommunityError(found[0].error if found else "Cette collection est vide.")
+            raise CommunityError(found[0].error if found else tr("Cette collection est vide."))
         return found
 
     return job
@@ -274,8 +279,8 @@ def _fetch(api: CommunityApi, sheet: Sheet, folder: Path, reporter: Reporter, ca
     target, check, done = folder / f"{card.id}.shinripack", hashlib.sha256(), 0
 
     def show(received: int) -> None:
-        amount = f"{(done + received) / 1e6:.1f} Mo sur {max(total / 1e6, 0.1):.1f} Mo".replace(".", ",")
-        reporter.progress(0.98 * (done + received) / max(total, 1), f"Téléchargement : {amount}")
+        amount = decimal(tr("{0:.1f} Mo sur {1:.1f} Mo", (done + received) / 1e6, max(total / 1e6, 0.1)))
+        reporter.progress(0.98 * (done + received) / max(total, 1), tr("Téléchargement : {0}", amount))
 
     try:
         with os.fdopen(handle, "wb") as file:
@@ -287,7 +292,7 @@ def _fetch(api: CommunityApi, sheet: Sheet, folder: Path, reporter: Reporter, ca
                 done += len(data)
                 file.write(data)
         if done != total or check.hexdigest() != sheet.sha256:
-            raise CommunityError("Le pack téléchargé est abîmé : il n'a pas été ouvert. Réessayez.")
+            raise CommunityError(tr("Le pack téléchargé est abîmé : il n'a pas été ouvert. Réessayez."))
         os.replace(name, target)
     finally:
         Path(name).unlink(missing_ok=True)
@@ -324,7 +329,7 @@ def publish_job(address: str, data_dir: Path, parcels: list[Parcel], collection:
         for parcel in parcels:  # avant d'envoyer quoi que ce soit
             if parcel.file.stat().st_size > MAX_SIZE:
                 raise CommunityError(
-                    f"« {parcel.pack.title} » dépasse {MAX_SIZE // 1048576} Mo : retirez-en quelques éléments, ou publiez-les séparément."
+                    tr("« {0} » dépasse {1} Mo : retirez-en quelques éléments, ou publiez-les séparément.", parcel.pack.title, MAX_SIZE // 1048576)
                 )
         for number, parcel in enumerate(parcels):
             name = f"{number + 1}/{steps} · {parcel.pack.title}" if steps > 1 else ""
@@ -341,14 +346,14 @@ def publish_job(address: str, data_dir: Path, parcels: list[Parcel], collection:
 
 def _send(api: CommunityApi, parcel: Parcel, reporter: Reporter, cancel: CancelToken) -> dict[str, Any]:
     pack, data = parcel.pack, parcel.file.read_bytes()
-    reporter.progress(0.02, "Envoi de la fiche...")
+    reporter.progress(0.02, tr("Envoi de la fiche..."))
     sheet = described(pack, len(data), hashlib.sha256(data).hexdigest(), len(parcel.previews))
     version = int(api.call("POST", "packs", sheet, signed=True, cancel=cancel)["version"])
     done = 0
 
     def show(sent: int) -> None:
-        amount = f"{(done + sent) / 1e6:.1f} Mo sur {max(len(data) / 1e6, 0.1):.1f} Mo".replace(".", ",")
-        reporter.progress(0.03 + 0.9 * (done + sent) / len(data), f"Envoi : {amount}")
+        amount = decimal(tr("{0:.1f} Mo sur {1:.1f} Mo", (done + sent) / 1e6, max(len(data) / 1e6, 0.1)))
+        reporter.progress(0.03 + 0.9 * (done + sent) / len(data), tr("Envoi : {0}", amount))
 
     for number, start in enumerate(range(0, len(data), PART), 1):
         part = data[start : start + PART]
@@ -364,7 +369,7 @@ def _finish(api: CommunityApi, pack_id: str, version: int, previews: Iterable[by
         _patiently(lambda n=number, picture=picture: api.call(
             "PUT", f"packs/{pack_id}/apercus/{n}?v={version}", picture, signed=True, cancel=cancel,
         ), cancel)
-    reporter.progress(0.98, "Mise en ligne...")
+    reporter.progress(0.98, tr("Mise en ligne..."))
     return api.call("POST", f"packs/{pack_id}/publier?v={version}", signed=True, cancel=cancel)
 
 

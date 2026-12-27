@@ -11,6 +11,7 @@ from ..core.environment import normalize_addons_dir
 from ..core.game_files import Catalog
 from ..core.replacements import Layer, Replacement, active_replacements
 from ..core.workshop_addon import OpenedAddon
+from ..i18n import listed, tr
 from .character_list import CharacterList
 from .context import AppContext
 from .game import GameWatcher
@@ -26,10 +27,10 @@ MODEL, SPRITES = 0, 1
 def summary(replacements: list[Replacement]) -> str:
     """« modèle 3D et 3 images » pour les remplacements d'un même personnage."""
     images = sum(1 for r in replacements for c in r.sprites if not c.follows)
-    parts = ["modèle 3D"] if any(r.layer is Layer.MODEL for r in replacements) else []
+    parts = [tr("modèle 3D")] if any(r.layer is Layer.MODEL for r in replacements) else []
     if images:
-        parts.append(f"{images} image{'s' if images > 1 else ''} de procès")
-    return " et ".join(parts)
+        parts.append(tr("{0} image{1} de procès", images, 's' if images > 1 else ''))
+    return listed(parts)
 
 
 class ReplaceTab(QWidget):
@@ -52,7 +53,7 @@ class ReplaceTab(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 16, 22, 14)
         root.setSpacing(10)
-        header, _note = page_header("Remplacer un personnage", "Modèle 3D, expressions de procès et visuel d'interruption.")
+        header, _note = page_header(tr("Remplacer un personnage"), tr("Modèle 3D, expressions de procès et visuel d'interruption."))
         root.addLayout(header)
         self.banner = Banner()
         root.addWidget(self.banner)
@@ -78,16 +79,16 @@ class ReplaceTab(QWidget):
         header = QHBoxLayout()
         titles = QVBoxLayout()
         titles.setSpacing(1)
-        self.title = text_label("Aucun personnage choisi", "title")
-        self.status = hint_label("Cliquez sur un personnage dans la liste : elle suit les noms affichés en jeu.")
+        self.title = text_label(tr("Aucun personnage choisi"), "title")
+        self.status = hint_label(tr("Cliquez sur un personnage dans la liste : elle suit les noms affichés en jeu."))
         titles.addWidget(self.title)
         titles.addWidget(self.status)
         header.addLayout(titles, 1)
-        self.btn_restore = make_button("Voir ou restaurer", "small")
+        self.btn_restore = make_button(tr("Voir ou restaurer"), "small")
         self.btn_restore.hide()
         header.addWidget(self.btn_restore)
         right.addLayout(header)
-        self.segments = Segments(["Modèle 3D", "Sprites de procès"])
+        self.segments = Segments([tr("Modèle 3D"), tr("Sprites de procès")])
         views = QWidget()
         bar = FlowLayout(views, 14, even=True)  # sur une petite fenêtre, la taille des images passe dessous
         bar.addWidget(self.segments)
@@ -118,7 +119,7 @@ class ReplaceTab(QWidget):
         super().showEvent(event)
         self.refresh_state()
         if self._game.catalog is None:
-            self.status.setText("Lecture des personnages du jeu…")
+            self.status.setText(tr("Lecture des personnages du jeu…"))
         self._game.refresh()
 
     def _on_game(self, catalog: Catalog) -> None:
@@ -127,12 +128,14 @@ class ReplaceTab(QWidget):
         self.characters.set_characters(catalog.characters)
         self.characters.set_portraits(self._game.portraits)
         self.origin_hint.setVisible(not catalog.live)
-        self.origin_hint.setText("Liste livrée avec le logiciel. Rejoignez une partie de Shinri Trial pour qu'elle se mette à jour.")
+        self.origin_hint.setText(tr("Liste livrée avec le logiciel. Rejoignez une partie de Shinri Trial pour qu'elle se mette à jour."))
         if not catalog.game.packages:
             self.banner.show_message(
                 "warn",
-                "Les fichiers officiels de Shinri Trial (modèles et sprites) n'ont pas été trouvés dans le Workshop de Steam. "
-                "Lancez le jeu une fois pour qu'il les télécharge : sans eux, un remplacement peut rester sans effet.",
+                tr(
+                    "Les fichiers officiels de Shinri Trial (modèles et sprites) n'ont pas été trouvés dans le Workshop de Steam. "
+                    "Lancez le jeu une fois pour qu'il les télécharge : sans eux, un remplacement peut rester sans effet."
+                ),
             )
         if current is None or self.characters.current is None:
             self._on_character(None)
@@ -140,7 +143,7 @@ class ReplaceTab(QWidget):
 
     def _on_game_failed(self, message: str) -> None:
         self.status.setText("")
-        self.banner.show_message("err", message, "Ouvrir les paramètres", self.requestSettings.emit)
+        self.banner.show_message("err", message, tr("Ouvrir les paramètres"), self.requestSettings.emit)
 
     # ------------------------------------------------------------------ personnage choisi
 
@@ -155,22 +158,22 @@ class ReplaceTab(QWidget):
         marks: dict[str, list[Replacement]] = {}
         for replacement in self._active:
             marks.setdefault(replacement.character_id, []).append(replacement)
-        self._marks = {cid: f"Remplacé : {summary(found)}" for cid, found in marks.items()}
+        self._marks = {cid: tr("Remplacé : {0}", summary(found)) for cid, found in marks.items()}
         self._show_state()
 
     def _show_state(self) -> None:
         pending = self.sprites_panel.pending_by_character()
-        self.characters.set_marks(self._marks, {cid: f"{n} modification{'s' if n > 1 else ''} en attente" for cid, n in pending.items()})
+        self.characters.set_marks(self._marks, {cid: tr("{0} modification{1} en attente", n, 's' if n > 1 else '') for cid, n in pending.items()})
         character = self.characters.current
         mine = [r for r in self._active if character is not None and r.character_id == character.id]
         self.btn_restore.setVisible(bool(mine))
         if character is None:
-            self.title.setText("Aucun personnage choisi")
-            self.status.setText("Cliquez sur un personnage dans la liste : elle suit les noms affichés en jeu.")
+            self.title.setText(tr("Aucun personnage choisi"))
+            self.status.setText(tr("Cliquez sur un personnage dans la liste : elle suit les noms affichés en jeu."))
             return
         self.title.setText(character.name)
         where = " · ".join(t for t in (character.title, character.series) if t)
-        look = f"Remplacé : {summary(mine)}" if mine else "Apparence d'origine"
+        look = tr("Remplacé : {0}", summary(mine)) if mine else tr("Apparence d'origine")
         self.status.setText(f"{where}\n{look}")
 
     def _on_restore(self) -> None:

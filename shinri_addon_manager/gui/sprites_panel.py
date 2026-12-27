@@ -31,6 +31,7 @@ from ..core.sprites import (
     fill_interruptions, guess_slots, needs_whole_debate,
 )
 from ..core.workshop_addon import OpenedAddon
+from ..i18n import counted, tr
 from .compare_dialog import CompareDialog, Pair
 from .context import AppContext
 from .cutout_dialog import CutoutDialog
@@ -49,10 +50,10 @@ from .sprite_import import ImportPage
 from .widgets import Banner, FlowLayout, hint_label, make_button, section_label
 from .workers import Job, LatestTask
 
-FROM_PC, FROM_PACK, FROM_OTHER_PACK = "pc", "pack", "autre pack"
-HOSTS = "Hôtes"  # série des animateurs (Monokuma…) : leur bande d'interruption est plus large
-_FILTER = "Images (" + " ".join(f"*{suffix}" for suffix in IMAGE_SUFFIXES) + ")"
-_INTERRUPTION = "L'image en biais qui traverse l'écran quand ce personnage interrompt un débat."
+FROM_PC, FROM_PACK, FROM_OTHER_PACK = "pc", "pack", tr("autre pack")
+HOSTS = tr("Hôtes")  # série des animateurs (Monokuma…) : leur bande d'interruption est plus large
+_FILTER = tr("Images (") + " ".join(f"*{suffix}" for suffix in IMAGE_SUFFIXES) + ")"
+_INTERRUPTION = tr("L'image en biais qui traverse l'écran quand ce personnage interrompt un débat.")
 
 
 @dataclass
@@ -133,9 +134,9 @@ class SpritesPanel(QWidget):
         outfits.setSpacing(12)
         self.outfit_combo = QComboBox()
         self.outfit_combo.setMinimumWidth(220)
-        outfits.addWidget(section_label("Tenue"))
+        outfits.addWidget(section_label(tr("Tenue")))
         outfits.addWidget(self.outfit_combo)
-        outfits.addWidget(hint_label("Chaque tenue a ses propres images : choisissez celle que vous portez en jeu."), 1)
+        outfits.addWidget(hint_label(tr("Chaque tenue a ses propres images : choisissez celle que vous portez en jeu.")), 1)
         self.outfit_row.hide()
         root.addWidget(self.outfit_row)
         self.pages = QStackedWidget()
@@ -158,13 +159,13 @@ class SpritesPanel(QWidget):
         layout.setSpacing(10)
         tools_host = QWidget()
         tools = FlowLayout(tools_host, 12, even=True)
-        self.btn_pack = make_button("Importer un pack", "accent", tooltip="Un addon de sprites du Workshop")
+        self.btn_pack = make_button(tr("Importer un pack"), "accent", tooltip=tr("Un addon de sprites du Workshop"))
         self.btn_files = make_button(
-            "Importer des images de mon PC", tooltip="PNG, JPG ou WebP, une ou plusieurs à la fois. Vous pouvez aussi les glisser ici."
+            tr("Importer des images de mon PC"), tooltip=tr("PNG, JPG ou WebP, une ou plusieurs à la fois. Vous pouvez aussi les glisser ici.")
         )
-        self.remove_box = QCheckBox("Supprimer automatiquement le fond des images")
+        self.remove_box = QCheckBox(tr("Supprimer automatiquement le fond des images"))
         self.remove_box.setChecked(self.ctx.settings.remove_background)
-        self.remove_box.setToolTip("Pour les images de votre PC. Un fond déjà transparent est conservé tel quel.")
+        self.remove_box.setToolTip(tr("Pour les images de votre PC. Un fond déjà transparent est conservé tel quel."))
         for widget in (self.btn_pack, self.btn_files, self.remove_box):
             tools.addWidget(widget)
         layout.addWidget(tools_host)
@@ -242,7 +243,7 @@ class SpritesPanel(QWidget):
         if self.sheet.target.images:
             return True
         self.banner.show_message(
-            "warn", "Choisissez d'abord un personnage dans la liste de gauche." if self.sheet.character is None else self.empty.text()
+            "warn", tr("Choisissez d'abord un personnage dans la liste de gauche.") if self.sheet.character is None else self.empty.text()
         )
         return False
 
@@ -362,31 +363,34 @@ class SpritesPanel(QWidget):
         target = sheet.target
         self._stack.setCurrentIndex(1 if target.images else 0)
         if sheet.character is None:
-            self.empty.setText("Choisissez d'abord un personnage dans la liste de gauche.")
+            self.empty.setText(tr("Choisissez d'abord un personnage dans la liste de gauche."))
         else:
             self.empty.setText(
-                f"Les sprites de {sheet.character.name} sont introuvables dans les fichiers du jeu.\n"
-                "Lancez Shinri Trial une fois pour que Steam les télécharge, puis revenez ici."
+                tr(
+                    "Les sprites de {0} sont introuvables dans les fichiers du jeu.\n"
+                    "Lancez Shinri Trial une fois pour que Steam les télécharge, puis revenez ici.",
+                    sheet.character.name,
+                )
             )
         if not target.images:
             return
         groups = {group: self._slots_of(group) for group in Group}
-        self._interruption = self._add_section(Group.INTERRUPTION.value, groups[Group.INTERRUPTION])
-        self._spread = self._interruption.add_action("Mettre la même image partout")
+        self._interruption = self._add_section(Group.INTERRUPTION.label, groups[Group.INTERRUPTION])
+        self._spread = self._interruption.add_action(tr("Mettre la même image partout"))
         self._spread.clicked.connect(self._spread_interruption)
         self._expressions = self._add_section(
-            f"{Group.EXPRESSIONS.value} ({len(groups[Group.EXPRESSIONS])})", groups[Group.EXPRESSIONS]
+            f"{Group.EXPRESSIONS.label} ({len(groups[Group.EXPRESSIONS])})", groups[Group.EXPRESSIONS]
         )
-        self._reframe = self._expressions.add_action("Recadrer automatiquement")
+        self._reframe = self._expressions.add_action(tr("Recadrer automatiquement"))
         self._reframe.clicked.connect(self.reframe)
-        others = self._add_section(Group.OTHERS.value, groups[Group.OTHERS])
+        others = self._add_section(Group.OTHERS.label, groups[Group.OTHERS])
         if any(slot not in groups[Group.OTHERS] for slot in sheet.optional()):
-            more = others.add_action("Ajouter une image que ce personnage n'a pas", "Objection, débat d'équipe")
+            more = others.add_action(tr("Ajouter une image que ce personnage n'a pas"), tr("Objection, débat d'équipe"))
             more.clicked.connect(self._show_more)
         if groups[Group.ICONS]:
             self._icons = self.area.add_section(
-                f"{Group.ICONS.value} ({len(groups[Group.ICONS])})",
-                "Elles servent à choisir son expression en jeu, et changent toutes seules avec elle.", folded=True,
+                f"{Group.ICONS.label} ({len(groups[Group.ICONS])})",
+                tr("Elles servent à choisir son expression en jeu, et changent toutes seules avec elle."), folded=True,
             )
             self._icons.unfolded.connect(self._add_icons)
 
@@ -427,9 +431,9 @@ class SpritesPanel(QWidget):
         pair, draft, change = self.pair(slot), self.drafts.get(slot), sheet.active.get(slot)
         note = ""
         if draft is not None and change is not None:
-            note = f"À la place de votre image actuelle ({change.origin.label})"
+            note = tr("À la place de votre image actuelle ({0})", change.origin.label)
         elif slot.kind == "ct_spriteico" and Slot("ct_sprite", slot.index) in self.drafts and not (change and not change.follows):
-            note = f"Changera avec l'expression {slot.index}"
+            note = tr("Changera avec l'expression {0}", slot.index)
         card.show_state(
             pair.state, pair.left, pair.right, pair.right_name, has_original=pair.has_original, loading=sheet.loading, note=note,
         )
@@ -456,10 +460,9 @@ class SpritesPanel(QWidget):
             return
         count = len(self._old_framings())
         self._reframe.setVisible(count > 0)
-        many = count > 1
-        self._expressions.set_note("", (
-            f"{count} image{'s' if many else ''} en place {'viennent' if many else 'vient'} d'une version précédente du logiciel : "
-            "le personnage peut y être trop petit ou décalé."
+        self._expressions.set_note("", counted(
+            count, "1 image en place vient d'une version précédente du logiciel : le personnage peut y être trop petit ou décalé.",
+            "{0} images en place viennent d'une version précédente du logiciel : le personnage peut y être trop petit ou décalé.",
         ) if count else "")
 
     def _refresh_interruption(self) -> None:
@@ -468,17 +471,19 @@ class SpritesPanel(QWidget):
             return
         slots = self.sheet.target.interruptions
         if not slots:
-            self._interruption.set_note("Cette tenue n'a pas de visuel d'interruption dans les fichiers du jeu.")
+            self._interruption.set_note(tr("Cette tenue n'a pas de visuel d'interruption dans les fichiers du jeu."))
             self._spread.hide()
             return
         left = [slot for slot in slots if self.state(slot) is State.ORIGINAL]
-        several = f" Il en a {len(slots)} : le jeu en montre un à chaque interruption." if len(slots) > 1 else ""
+        several = tr(" Il en a {0} : le jeu en montre un à chaque interruption.", len(slots)) if len(slots) > 1 else ""
         partly = 0 < len(left) < len(slots)
         warning = ""
         if partly:
             names = describe_slots(left, self.sheet.target)
-            still, them = ("sont encore", "les") if len(left) > 1 else ("est encore", "le")
-            warning = f"{names} {still} d'origine : vous {them} verrez donc de temps en temps en jeu."
+            warning = (
+                tr("{0} sont encore d'origine : vous les verrez donc de temps en temps en jeu.", names) if len(left) > 1
+                else tr("{0} est encore d'origine : vous le verrez donc de temps en temps en jeu.", names)
+            )
         self._interruption.set_note(_INTERRUPTION + several, warning)
         self._spread.setVisible(partly)
 
@@ -638,10 +643,10 @@ class SpritesPanel(QWidget):
             Choice(s, target.title(s), lambda s=s, d=d: picture(s, d.source)) for s, d in sorted(others.items(), key=lambda i: i[0].order)
         ]
         dialog = ChoiceDialog(
-            "Appliquer ce réglage à d'autres expressions",
-            Choice(slot, target.title(slot), lambda: picture(slot, draft.source), "Réglage de"),
-            "Même agrandissement et même décalage pour les expressions sélectionnées", choices, list(others),
-            several=True, toggles=True, action="Appliquer le réglage", parent=self._host,
+            tr("Appliquer ce réglage à d'autres expressions"),
+            Choice(slot, target.title(slot), lambda: picture(slot, draft.source), tr("Réglage de")),
+            tr("Même agrandissement et même décalage pour les expressions sélectionnées"), choices, list(others),
+            several=True, toggles=True, action=tr("Appliquer le réglage"), parent=self._host,
         )
         found = dialog.chosen if self._run_dialog(dialog) else []
         dialog.deleteLater()
@@ -684,7 +689,7 @@ class SpritesPanel(QWidget):
         where = self._ask_where()
         if where == FROM_PC:
             path, _filter = QFileDialog.getOpenFileName(
-                self._host, f"Nouvelle image : {self.sheet.target.title(slot)}", self._folder, _FILTER
+                self._host, tr("Nouvelle image : {0}", self.sheet.target.title(slot)), self._folder, _FILTER
             )
             if path:
                 self._folder = str(Path(path).parent)
@@ -699,13 +704,14 @@ class SpritesPanel(QWidget):
     def _ask_where(self) -> str:
         """Menu sous le bouton « Choisir une image » (remplacé dans les tests)."""
         menu = QMenu(self._host)
-        actions = {menu.addAction("Une image de mon PC…"): FROM_PC}
+        actions = {menu.addAction(tr("Une image de mon PC…")): FROM_PC}
         if self.importer.pack_images and self.importer.addon is not None:
             title = self.importer.addon.title
-            actions[menu.addAction(f"Une image du pack « {title if len(title) < 40 else title[:38] + '…'} »…".replace("&", "&&"))] = FROM_PACK
-            actions[menu.addAction("Une image d'un autre pack du Workshop…")] = FROM_OTHER_PACK
+            shown = title if len(title) < 40 else title[:38] + "…"
+            actions[menu.addAction(tr("Une image du pack « {0} »…", shown).replace("&", "&&"))] = FROM_PACK
+            actions[menu.addAction(tr("Une image d'un autre pack du Workshop…"))] = FROM_OTHER_PACK
         else:
-            actions[menu.addAction("Une image d'un pack du Workshop…")] = FROM_OTHER_PACK
+            actions[menu.addAction(tr("Une image d'un pack du Workshop…"))] = FROM_OTHER_PACK
         return actions.get(menu.exec(QCursor.pos()), "")
 
     def _pick_in_pack(self, slot: Slot) -> bool:
@@ -716,7 +722,7 @@ class SpritesPanel(QWidget):
 
     def choose_files(self) -> None:
         if self._ready():
-            paths, _filter = QFileDialog.getOpenFileNames(self, "Importer des images de mon PC", self._folder, _FILTER)
+            paths, _filter = QFileDialog.getOpenFileNames(self, tr("Importer des images de mon PC"), self._folder, _FILTER)
             if paths:
                 self._folder = str(Path(paths[0]).parent)
                 self.add_files([Path(p) for p in paths])
@@ -732,10 +738,10 @@ class SpritesPanel(QWidget):
             try:
                 photos.append(read_photo(path))
             except OSError as exc:
-                problems.append(f"« {path.name} » : {exc.strerror or exc}")
+                problems.append(tr("« {0} » : {1}", path.name, exc.strerror or exc))
         banner = self.importer.banner if self.importing else self.banner
         if problems:
-            banner.show_message("err", "Lecture impossible. " + " ; ".join(problems))
+            banner.show_message("err", tr("Lecture impossible. ") + tr(" ; ").join(problems))
         else:
             banner.hide()
         if len(photos) == 1 and not (self.importing and self.importer.accepts_photos):
@@ -753,8 +759,8 @@ class SpritesPanel(QWidget):
         def finish(_result: object) -> None:
             broken = [photo for photo in photos if photo.error]
             if broken:
-                names = ", ".join(f"« {photo.name} »" for photo in broken[:3]) + ("…" if len(broken) > 3 else "")
-                banner.show_message("err", f"Image illisible : {names}. {broken[0].error}")
+                names = ", ".join(tr("« {0} »", photo.name) for photo in broken[:3]) + ("…" if len(broken) > 3 else "")
+                banner.show_message("err", tr("Image illisible : {0}. {1}", names, broken[0].error))
             elif then is not None:
                 then()
 
@@ -796,17 +802,17 @@ class SpritesPanel(QWidget):
         target = sheet.target
         slots = target.interruptions + target.expressions
         slots += [s for s in target.ordered() if s.group is Group.OTHERS] + sheet.optional()
-        notes = {State.PENDING: "en attente", State.ACTIVE: "déjà remplacée", State.ORIGINAL: ""}
+        notes = {State.PENDING: tr("en attente"), State.ACTIVE: tr("déjà remplacée"), State.ORIGINAL: ""}
         choices = [
             Choice(
                 slot, target.title(slot), lambda s=slot: sheet.look.originals.get(s),
-                notes[self.state(slot)] if slot in target.images else "ce personnage n'en a pas",
+                notes[self.state(slot)] if slot in target.images else tr("ce personnage n'en a pas"),
             )
             for slot in slots
         ]
-        reference = Choice(None, draft.name, lambda: self._picture(draft), "Votre image" if draft.photo else "Image du pack")
+        reference = Choice(None, draft.name, lambda: self._picture(draft), tr("Votre image") if draft.photo else tr("Image du pack"))
         name = sheet.character.name if sheet.character is not None else ""
-        found = self._choose("Que remplace cette image ?", reference, f"Images de {name}", choices, chosen, [draft], several=True)
+        found = self._choose(tr("Que remplace cette image ?"), reference, tr("Images de {0}", name), choices, chosen, [draft], several=True)
         return set(found)
 
     def ask_image(self, slot: Slot, pool: list[Draft], current: Draft | None) -> Draft | None:
@@ -822,9 +828,9 @@ class SpritesPanel(QWidget):
             for draft in pool
         ]
         title = self.sheet.target.title(slot)
-        reference = Choice(slot, title, lambda: self.sheet.look.originals.get(slot), "Image à remplacer")
+        reference = Choice(slot, title, lambda: self.sheet.look.originals.get(slot), tr("Image à remplacer"))
         same = [draft for draft in pool if current is not None and draft.source.origin == current.source.origin]
-        found = self._choose("Choisir une image du pack", reference, "Images du pack", choices, same, pool)
+        found = self._choose(tr("Choisir une image du pack"), reference, tr("Images du pack"), choices, same, pool)
         return found[0] if found else None
 
     def _picture(self, draft: Draft):  # noqa: ANN202
@@ -903,8 +909,8 @@ class SpritesPanel(QWidget):
 
         choices = [Choice(draft, draft.name, lambda draft=draft: picture(draft)) for draft in photos]
         dialog = ChoiceDialog(
-            "Garder le décor", None, "Sélectionnez les images dont il faut garder le décor", choices,
-            [draft for draft in photos if draft.photo is not None and draft.photo.keep], toggles=True, action="Valider", parent=self._host,
+            tr("Garder le décor"), None, tr("Sélectionnez les images dont il faut garder le décor"), choices,
+            [draft for draft in photos if draft.photo is not None and draft.photo.keep], toggles=True, action=tr("Valider"), parent=self._host,
         )
         accepted, chosen = self._run_dialog(dialog), dialog.chosen
         dialog.deleteLater()
@@ -974,8 +980,8 @@ class SpritesPanel(QWidget):
         self.drafts.clear()
         self._changed()
         count = len(dropped)
-        text = "1 modification annulée." if count == 1 else f"{count} modifications annulées."
-        self.banner.show_message("info", f"{text} Rien n'a changé en jeu.", "Rétablir", bring_back)
+        text = tr("1 modification annulée.") if count == 1 else tr("{0} modifications annulées.", count)
+        self.banner.show_message("info", tr("{0} Rien n'a changé en jeu.", text), tr("Rétablir"), bring_back)
 
     def _changed(self) -> None:
         """À appeler après tout changement des choix ou de ce qui est en place."""
@@ -1043,23 +1049,27 @@ class SpritesPanel(QWidget):
         if self._done:
             return  # le bilan reste affiché jusqu'au prochain choix
         elif sheet.character is None:
-            self.recap.show_hint("Choisissez le personnage à modifier dans la liste de gauche.")
+            self.recap.show_hint(tr("Choisissez le personnage à modifier dans la liste de gauche."))
         elif not sheet.target.images:
-            self.recap.show_hint("Rien à remplacer pour l'instant.")
+            self.recap.show_hint(tr("Rien à remplacer pour l'instant."))
         else:
             self.recap.show_hint(
-                "Cliquez sur « Choisir une image » sous l'expression à changer, ou importez un pack. Une seule image suffit : "
-                "les autres ne changeront pas."
+                tr(
+                    "Cliquez sur « Choisir une image » sous l'expression à changer, ou importez un pack. Une seule image suffit : "
+                    "les autres ne changeront pas."
+                )
             )
 
     def _show_plan(self, details: list[str], issues: list) -> None:
         count = len(self.drafts)
-        waiting = "1 modification en attente" if count == 1 else f"{count} modifications en attente"
-        self.recap.show_plan(waiting, details, issues, "Appliquer les changements", discardable=True)
+        waiting = tr("1 modification en attente") if count == 1 else tr("{0} modifications en attente", count)
+        self.recap.show_plan(waiting, details, issues, tr("Appliquer les changements"), discardable=True)
         if self._too_wide():
             self.recap.offer(
-                "Élargir leur cadre", self.widen, "L'image enregistrée est deux fois plus large : plus rien n'est coupé sur les côtés, et le "
-                "personnage garde sa taille et sa place en jeu.",
+                tr("Élargir leur cadre"), self.widen, tr(
+                    "L'image enregistrée est deux fois plus large : plus rien n'est coupé sur les côtés, et le "
+                    "personnage garde sa taille et sa place en jeu."
+                ),
             )
 
     def _too_wide(self) -> dict[Slot, Framing]:
@@ -1109,9 +1119,10 @@ class SpritesPanel(QWidget):
                 self.sheet.look.replaced[slot] = found.shown  # en attendant de relire les fichiers écrits
                 self.sheet.active.setdefault(slot, SpriteChange(slot, "", order.choices[slot].origin))
         count = len(order.choices)
-        done = "1 modification appliquée" if count == 1 else f"{count} modifications appliquées"
+        name = order.character.name
+        done = tr("1 modification appliquée à {0}", name) if count == 1 else tr("{0} modifications appliquées à {1}", count, name)
         self._done = True
-        self.recap.show_done(f"{done} à {order.character.name}", SEE_IN_GAME)
+        self.recap.show_done(done, SEE_IN_GAME)
         self.ctx.replacementsChanged.emit()
         self.applied.emit(order.character)
 
@@ -1125,8 +1136,9 @@ class SpritesPanel(QWidget):
     def _on_restored(self, message: str) -> None:
         self._done = False
         self.ctx.replacementsChanged.emit()
-        self.banner.show_message("ok", f"{message} Si le jeu est ouvert, relancez-le.")
+        self.banner.show_message("ok", tr("{0} Si le jeu est ouvert, relancez-le.", message))
 
     def _on_failed(self, message: str, cancelled: bool) -> None:
-        name = self.sheet.character.name if self.sheet.character is not None else "ce personnage"
-        self.banner.show_message("info" if cancelled else "err", f"{message}\nLes sprites de {name} n'ont pas été modifiés.")
+        character = self.sheet.character
+        unchanged = tr("Les sprites de {0} n'ont pas été modifiés.", character.name) if character is not None else tr("Les sprites n'ont pas été modifiés.")
+        self.banner.show_message("info" if cancelled else "err", f"{message}\n{unchanged}")

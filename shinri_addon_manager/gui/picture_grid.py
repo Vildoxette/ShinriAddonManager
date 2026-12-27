@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from ..i18n import tr
 from .pictures import NEUTRAL, PictureView, Shown, common_view, draw_picture, fill_pane
 from .theme import COLORS
 from .widgets import Segments, hint_label, make_button, section_label, text_label
@@ -148,7 +149,7 @@ class ChoiceDialog(QDialog):
         several: bool = False,
         toggles: bool = False,
         faces: bool = False,
-        action: str = "Choisir",
+        action: str = tr("Choisir"),
         parent: QWidget | None = None,
     ) -> None:
         """``toggles`` : un clic ajoute ou retire l'image de la sélection, qui peut être vide."""
@@ -176,7 +177,7 @@ class ChoiceDialog(QDialog):
         right.setSpacing(10)
         head = QHBoxLayout()
         head.addWidget(section_label(question), 1)
-        self.views = Segments(["Personnage entier", "Visage"])
+        self.views = Segments([tr("Personnage entier"), tr("Visage")])
         head.addWidget(self.views)
         right.addLayout(head)
         self.grid = PictureGrid()
@@ -186,16 +187,16 @@ class ChoiceDialog(QDialog):
         self.grid.choose(chosen)
         right.addWidget(self.grid, 1)
         if several and not toggles:
-            right.addWidget(hint_label("Pour l'utiliser plusieurs fois, maintenez Ctrl en cliquant."))
+            right.addWidget(hint_label(tr("Pour l'utiliser plusieurs fois, maintenez Ctrl en cliquant.")))
         buttons = QHBoxLayout()
         if toggles:
-            every, none = make_button("Tout sélectionner", "link"), make_button("Ne rien sélectionner", "link")
+            every, none = make_button(tr("Tout sélectionner"), "link"), make_button(tr("Ne rien sélectionner"), "link")
             every.clicked.connect(self.grid.selectAll)
             none.clicked.connect(self.grid.clearSelection)
             buttons.addWidget(every)
             buttons.addWidget(none)
         buttons.addStretch(1)
-        cancel = make_button("Annuler")
+        cancel = make_button(tr("Annuler"))
         self.ok = make_button(action, "primary")
         buttons.addWidget(cancel)
         buttons.addWidget(self.ok)

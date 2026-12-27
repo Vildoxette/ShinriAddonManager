@@ -12,6 +12,7 @@ from enum import Enum
 from pathlib import Path
 
 from ..constants import ADDON_ROOT_NAMES, LEGACY_SUFFIX
+from ..i18n import tr
 from .legacy import sniff_kind
 
 
@@ -24,8 +25,8 @@ class SourceKind(str, Enum):
     def label(self) -> str:
         return {
             SourceKind.GMA: "GMA",
-            SourceKind.LEGACY_BIN: "Legacy BIN",
-            SourceKind.FOLDER: "Dossier extrait",
+            SourceKind.LEGACY_BIN: tr("Legacy BIN"),
+            SourceKind.FOLDER: tr("Dossier extrait"),
         }[self]
 
 
@@ -100,21 +101,21 @@ def identify_source(item_dir: Path) -> SourceInfo | None:
         kind = sniff_kind(path)
         if kind == "gma":
             if len(gma_files) > 1:
-                notes.append(f"{len(gma_files)} fichiers .gma présents : le plus volumineux est utilisé.")
+                notes.append(tr("{0} fichiers .gma présents : le plus volumineux est utilisé.", len(gma_files)))
             return _info(SourceKind.GMA, path, notes)
         if kind in ("lzma", "xz"):
-            notes.append("Le fichier .gma est en réalité compressé : traité comme un fichier Legacy.")
+            notes.append(tr("Le fichier .gma est en réalité compressé : traité comme un fichier Legacy."))
             return _info(SourceKind.LEGACY_BIN, path, notes)
-        notes.append(f"« {path.name} » n'a pas la signature d'un GMA : ignoré.")
+        notes.append(tr("« {0} » n'a pas la signature d'un GMA : ignoré.", path.name))
 
     for path in legacy_files + other_bins:
         kind = sniff_kind(path)
         if kind in ("lzma", "xz"):
             return _info(SourceKind.LEGACY_BIN, path, notes)
         if kind == "gma":
-            notes.append(f"« {path.name} » n'est pas compressé (GMA brut) : copié puis extrait normalement.")
+            notes.append(tr("« {0} » n'est pas compressé (GMA brut) : copié puis extrait normalement.", path.name))
             return _info(SourceKind.LEGACY_BIN, path, notes)
-        notes.append(f"« {path.name} » n'est pas un fichier Legacy reconnu : ignoré.")
+        notes.append(tr("« {0} » n'est pas un fichier Legacy reconnu : ignoré.", path.name))
 
     if looks_like_addon_tree(item_dir) or find_addon_root(item_dir) != item_dir:
         return _info(SourceKind.FOLDER, find_addon_root(item_dir), notes)

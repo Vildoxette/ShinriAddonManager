@@ -19,11 +19,11 @@ Python 3.14 et les suivants ne conviennent pas encore. Inutile si quelqu'un d'au
 
 **1. Préparer.** Double-cliquez sur **`preparer_version.bat`**. Il demande :
 
-- le numéro de la version (il propose le suivant : `1.6.1`) ;
+- le numéro de la version (il propose le suivant : `1.7.1`) ;
 - les nouveautés, une par ligne : c'est ce que liront les joueurs.
 
 Il lance ensuite les tests, fabrique l'installateur et vérifie son numéro : comptez quelques minutes. À la fin, il ouvre le
-dossier qui le contient (`dist\Version 1.6.1`) et la page GitHub déjà remplie. Si une étape échoue, il dit laquelle et remet
+dossier qui le contient (`dist\Version 1.7.1`) et la page GitHub déjà remplie. Si une étape échoue, il dit laquelle et remet
 l'ancien numéro.
 
 **2. Publier en version d'essai**, sur la page GitHub qui vient de s'ouvrir :
@@ -33,8 +33,8 @@ l'ancien numéro.
 
 Personne d'autre que vous ne la voit dans l'application.
 
-> La page ne s'est pas ouverte ? Sur le dépôt, à droite : **Releases** → **Draft a new release**. Tapez `v1.6.1` dans **Choose a
-> tag** → **Create new tag**, mettez `Version 1.6.1` comme titre et les nouveautés dans la description, choisissez
+> La page ne s'est pas ouverte ? Sur le dépôt, à droite : **Releases** → **Draft a new release**. Tapez `v1.7.1` dans **Choose a
+> tag** → **Create new tag**, mettez `Version 1.7.1` comme titre et les nouveautés dans la description, choisissez
 > **Pre-release**, puis suivez les mêmes étapes.
 
 **3. L'essayer vous-même.** Dans votre logiciel : *Paramètres* → cochez **Recevoir aussi les versions d'essai** →

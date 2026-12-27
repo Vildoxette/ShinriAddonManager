@@ -7,6 +7,7 @@ Si l'un d'eux échoue (jeu ouvert, disque plein…), tout est remis comme avant.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import secrets
@@ -15,6 +16,7 @@ from pathlib import Path
 from typing import Iterable, Mapping, Union
 
 from ..constants import BACKUP_MARKER, STAGING_MARKER
+from ..i18n import tr
 from .content import Content
 from .errors import InstallError, VerificationError
 from .reporter import CancelToken
@@ -31,7 +33,8 @@ from .safefs import (
 log = logging.getLogger("sam.swap")
 
 Payload = Union[bytes, tuple[Content, str], Path]  # contenu, fichier d'un addon, ou fichier existant à reprendre
-GAME_OPEN_HINT = "Si Shinri Trial est ouvert, fermez-le puis réessayez."
+_WORTH_SHARING = 256 * 1024
+GAME_OPEN_HINT = tr("Si Shinri Trial est ouvert, fermez-le puis réessayez.")
 
 
 def payload_size(payload: Payload) -> int:
@@ -62,7 +65,7 @@ class FolderSwap:
     def add(self, name: str, files: Mapping[str, Payload]) -> list[tuple[str, int]]:
         """Prépare un dossier avec ce contenu. Retourne la liste vérifiée des fichiers écrits."""
         ensure_free_space(
-            self._root, int(sum(map(payload_size, files.values())) * 1.05) + 16 * 1024 * 1024, label="le disque de Shinri Trial"
+            self._root, int(sum(map(payload_size, files.values())) * 1.05) + 16 * 1024 * 1024, label=tr("le disque de Shinri Trial")
         )
         staging = self._root / f"{name}.{STAGING_MARKER}{self._token}"
         self._new[name] = staging
@@ -73,33 +76,33 @@ class FolderSwap:
                 self._cancel.raise_if_cancelled()
                 self._write(safe_join(staging, rel), payload)
         except OSError as exc:
-            raise InstallError(f"Écriture impossible : {describe_oserror(exc)}", hint=GAME_OPEN_HINT) from exc
+            raise InstallError(tr("Écriture impossible : {0}", describe_oserror(exc)), hint=GAME_OPEN_HINT) from exc
         expected = sorted((rel, payload_size(payload)) for rel, payload in files.items())
         found = scan_tree(staging).files
         if [(r.lower(), s) for r, s in found] != sorted((r.lower(), s) for r, s in expected):
             raise VerificationError(
-                "Les fichiers écrits dans Shinri Trial ne correspondent pas à ce qui était prévu.",
-                hint="Vérifiez l'espace disque et qu'aucun antivirus ne bloque les fichiers, puis réessayez.",
+                tr("Les fichiers écrits dans Shinri Trial ne correspondent pas à ce qui était prévu."),
+                hint=tr("Vérifiez l'espace disque et qu'aucun antivirus ne bloque les fichiers, puis réessayez."),
             )
         return found
 
     def _write(self, target: Path, payload: Payload) -> None:
         os.makedirs(long_path(target.parent), exist_ok=True)
-        if isinstance(payload, bytes):
-            with open(long_path(target), "wb") as handle:
-                handle.write(payload)
-            return
         if isinstance(payload, Path):
             _link_or_copy(payload, target)
             return
-        content, path = payload
-        known = self._written.get((id(content), path))  # même fichier pour plusieurs tenues : une seule copie sur le disque
+        if isinstance(payload, bytes):
+            key = (len(payload), hashlib.sha1(payload).hexdigest()) if len(payload) > _WORTH_SHARING else None
+        else:
+            key = (id(payload[0]), payload[1])
+        known = self._written.get(key) if key is not None else None  # même fichier pour plusieurs tenues : une seule copie
         if known is not None:
             _link_or_copy(known, target)
             return
         with open(long_path(target), "wb") as handle:
-            handle.write(content.read(path))
-        self._written[id(content), path] = target
+            handle.write(payload if isinstance(payload, bytes) else payload[0].read(payload[1]))
+        if key is not None:
+            self._written[key] = target
 
     # ------------------------------------------------------------------ échange
 
@@ -121,7 +124,7 @@ class FolderSwap:
                 if not os.path.lexists(final):
                     continue
                 if name not in self._old:
-                    raise InstallError(f"Un dossier « {name} » existe déjà dans addons et n'a pas été créé par ce logiciel.")
+                    raise InstallError(tr("Un dossier « {0} » existe déjà dans addons et n'a pas été créé par ce logiciel.", name))
                 self._rename(final, self._backup(name), done)
             for name, staging in self._new.items():
                 self._rename(staging, self._root / name, done)
@@ -130,7 +133,7 @@ class FolderSwap:
             self.abort()
             if isinstance(exc, OSError):
                 raise InstallError(
-                    f"Mise en place impossible, rien n'a été changé : {describe_oserror(exc)}", hint=GAME_OPEN_HINT
+                    tr("Mise en place impossible, rien n'a été changé : {0}", describe_oserror(exc)), hint=GAME_OPEN_HINT
                 ) from exc
             raise
         return self._clean()

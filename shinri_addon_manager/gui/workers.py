@@ -34,6 +34,7 @@ from ..core.steam_pages import SteamPages
 from ..core.store import InstallStore
 from ..core.updates import clean_leftovers
 from ..core.workshop_addon import clean_previews
+from ..i18n import tr
 from .context import AppContext
 
 log = logging.getLogger("sam.gui")
@@ -96,7 +97,7 @@ class JobWorker(QThread):
             return
         except Exception as exc:  # noqa: BLE001 - dernier filet de sécurité
             log.exception("Erreur inattendue dans le thread de travail")
-            self.sig_failed.emit(f"Erreur inattendue : {exc}. Consultez le fichier journal pour plus de détails.")
+            self.sig_failed.emit(tr("Erreur inattendue : {0}. Consultez le fichier journal pour plus de détails.", exc))
             return
         self.sig_done.emit(result)
 
@@ -263,9 +264,9 @@ class SearchOutcome:
 
 # état d'un addon requis, dans le tableau de recherche : (état de la ligne, explication)
 _REQUIREMENT_ROWS = {
-    Availability.INSTALLED: ("installed", "Requis par « {} » : déjà installé."),
-    Availability.DOWNLOADED: ("available", "Requis par « {} » : sera installé en même temps."),
-    Availability.NOT_DOWNLOADED: ("not_found", "Requis par « {} », mais pas encore téléchargé par Steam."),
+    Availability.INSTALLED: ("installed", tr("Requis par « {} » : déjà installé.")),
+    Availability.DOWNLOADED: ("available", tr("Requis par « {} » : sera installé en même temps.")),
+    Availability.NOT_DOWNLOADED: ("not_found", tr("Requis par « {} », mais pas encore téléchargé par Steam.")),
 }
 
 
@@ -293,7 +294,7 @@ def search_job(
         results: dict[str, LookupResult] = {}
         for index, workshop_id in enumerate(ids):
             if cancel.cancelled:
-                reporter.item(workshop_id, "cancelled", "Annulé.", {})
+                reporter.item(workshop_id, "cancelled", tr("Annulé."), {})
                 continue
             reporter.progress(index / len(ids), "")
             try:
@@ -358,7 +359,7 @@ def uninstall_job(settings: Settings, store: InstallStore, ids: list[str]) -> Jo
         pipeline = AddonPipeline(settings, store, reporter, cancel)
         results: list[UninstallResult] = []
         for index, workshop_id in enumerate(ids):
-            reporter.progress(index / max(len(ids), 1), "Désinstallation…")
+            reporter.progress(index / max(len(ids), 1), tr("Désinstallation…"))
             try:
                 results.append(pipeline.uninstall(workshop_id))
             except SamError as exc:

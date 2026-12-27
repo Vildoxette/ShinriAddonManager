@@ -52,14 +52,14 @@
     },
     {
      "id": "skin_1_2_3",
-     "name": "Бордовый шик",
+     "name": "Chic Bordeaux",
      "model": "models/dro/player/characters1/byakuya_female/byakuya_female_red.mdl",
      "arms": "models/dro/player/characters1/byakuya_female/byakuya_female_red_arms.mdl",
      "sprites": "materials/dro/sprites/characters/dr_1/byakuya_togami_skin_3"
     },
     {
      "id": "skin_1_2_4",
-     "name": "Оттенок власти",
+     "name": "Nuance de Pouvoir",
      "model": "models/dro/player/characters1/byakuya_female/byakuya_female_black.mdl",
      "arms": "models/dro/player/characters1/byakuya_female/byakuya_female_black_arms.mdl",
      "sprites": "materials/dro/sprites/characters/dr_1/byakuya_togami_skin_4"
@@ -1113,6 +1113,27 @@
      "model": "models/dro/player/characters4/char2/char2.mdl",
      "arms": "",
      "sprites": "materials/dro/sprites/characters/dr_ae/jataro kemuri"
+    },
+    {
+     "id": "skin4_2_1",
+     "name": "Casse-Noisette",
+     "model": "models/dro/player/characters3/jotaro_nutcracker/jotaro_nutcracker.mdl",
+     "arms": "models/dro/player/characters3/jotaro_nutcracker/jotaro_nutcracker_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_ae/jataro_kemuri_skin_1"
+    },
+    {
+     "id": "skin4_2_2",
+     "name": "Casse-Noisette de Noël",
+     "model": "models/dro/player/characters3/jotaro_nutcracker/jotaro_nutcracker_evergreen.mdl",
+     "arms": "models/dro/player/characters3/jotaro_nutcracker/jotaro_nutcracker_evergreen_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_ae/jataro_kemuri_skin_2"
+    },
+    {
+     "id": "skin4_2_3",
+     "name": "Casse-Noisette au Caramel",
+     "model": "models/dro/player/characters3/jotaro_nutcracker/jotaro_nutcracker_caramel.mdl",
+     "arms": "models/dro/player/characters3/jotaro_nutcracker/jotaro_nutcracker_caramel_arms.mdl",
+     "sprites": "materials/dro/sprites/characters/dr_ae/jataro_kemuri_skin_3"
     }
    ]
   },

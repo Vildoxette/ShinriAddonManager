@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import shutil
+
 import pytest
 
 pytest.importorskip("PySide6")
@@ -11,19 +14,21 @@ from PySide6.QtWidgets import QLabel, QPushButton  # noqa: E402
 
 from shinri_addon_manager.constants import REPLACEMENT_PREFIX  # noqa: E402
 from shinri_addon_manager.core import folder_swap  # noqa: E402
-from shinri_addon_manager.core.replacements import RECORD_FILE  # noqa: E402
+from shinri_addon_manager.core.accessories import Choice  # noqa: E402
+from shinri_addon_manager.core.replacements import RECORD_FILE, active_replacements  # noqa: E402
 from shinri_addon_manager.core.sprites import Slot  # noqa: E402
 from shinri_addon_manager.gui import replace_widgets, replacements_tab  # noqa: E402
+from shinri_addon_manager.gui.accessories_dialog import AccessoriesDialog  # noqa: E402
 from shinri_addon_manager.gui.replace_tab import MODEL, SPRITES  # noqa: E402
 from shinri_addon_manager.gui.replacements_tab import ReplacementsTab  # noqa: E402
 from shinri_addon_manager.gui.workers import LatestTask  # noqa: E402
 
-from .gamekit import KOTOKO, KOTOKO_SPRITES, install_game, player_addon, png, snapshot  # noqa: E402
+from .gamekit import KOTOKO, KOTOKO_SPRITES, install_game, player_addon, png, snapshot, yuma_addon  # noqa: E402
 from .test_gui import dialogs, pump, qapp, ready_window  # noqa: E402,F401
 
 pytestmark = pytest.mark.gui
 
-PACK, SPRITE_PACK = "3800000101", "3800000102"
+PACK, SPRITE_PACK, YUMA = "3800000101", "3800000102", "3800000104"
 PAGE = "https://steamcommunity.com/sharedfiles/filedetails/?id="
 
 
@@ -146,6 +151,73 @@ def test_replace_a_model_then_restore_it(player):
     player.settle()
     assert player.folders == [] and not player.done.cards
     assert "de retour" in player.done.banner.label.text()
+
+
+def dressed(monkeypatch, choices: dict[int, Choice], seen: list) -> None:
+    """Le joueur ouvre « Accessoires », fait ces choix et valide."""
+
+    def answer(dialog) -> int:
+        seen.append((dialog.windowTitle(), dialog.summary.text(), {i: box.isChecked() for i, box in dialog.boxes.items()}))
+        for index, choice in choices.items():
+            dialog.lists[index].setCurrentIndex(choice.start)
+            dialog.boxes[index].setChecked(choice.linked)
+        seen.append(dialog.summary.text())
+        return 1
+
+    monkeypatch.setattr(AccessoriesDialog, "exec", answer)
+
+
+def test_accessories_are_chosen_before_and_after(player, web, monkeypatch):
+    player.steam.add_gma(YUMA, yuma_addon(), title="Rain Code")
+    web.add(YUMA, "Rain Code")
+    player.choose(KOTOKO)
+    player.analyze(player.model, PAGE + YUMA)
+    recap = player.model.recap
+    assert recap.extra.isVisible() and "« hat » et « raincoat »" in recap.details.text()
+    seen: list = []
+    dressed(monkeypatch, {2: Choice(0, True), 3: Choice(2, False), 4: Choice(0, False)}, seen)
+    recap.extra.click()
+    player.settle()
+    assert seen[0][0] == "Accessoires de « Yuma »" and seen[0][2] == {2: True, 3: True, 4: False}
+    assert "« hat »" in seen[1] and "raincoat" not in seen[1] and "raincoat" not in recap.details.text()
+    player.apply(player.model)
+    record = active_replacements(player.steam.addons)[0]
+    assert dict(record.choices) == {2: Choice(0, True), 3: Choice(2, False), 4: Choice(0, False)}
+
+    player.show_replacements()
+    dressed(monkeypatch, {2: Choice(1, False), 3: Choice(0, True), 4: Choice(0, False)}, seen)
+    player.button(f"accessories:{KOTOKO}").click()
+    player.settle()
+    record = active_replacements(player.steam.addons)[0]
+    assert dict(record.choices)[3] == Choice(0, True) and record.model == "Yuma" and record.origin.workshop_id == YUMA
+    assert "« raincoat »" in player.done.banner.label.text() and "à jour" in player.done.banner.label.text()
+
+
+def test_model_from_an_older_version_is_fixed_in_one_click(player, web):
+    player.steam.add_gma(YUMA, yuma_addon(), title="Rain Code")
+    web.add(YUMA, "Rain Code")
+    player.choose(KOTOKO)
+    player.analyze(player.model, PAGE + YUMA)
+    player.apply(player.model)
+    path = player.steam.addons / f"{REPLACEMENT_PREFIX}4_5_kotoko_utsugi_modele" / RECORD_FILE
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for key in ("accessories", "switches", "choices"):
+        del data[key]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    player.ctx.replacementsChanged.emit()
+    assert player.window.home_tab.older.text().startswith("1 modèle 3D d'une ancienne version")
+    player.show_replacements()
+    assert any("pas en jeu" in label.text() for label in player.done.cards[KOTOKO].findChildren(QLabel))
+    player.button(f"accessories:{KOTOKO}").click()
+    player.settle()
+    assert "« hat » et « raincoat »" in player.done.banner.label.text() and player.window.home_tab.older.isHidden()
+    assert active_replacements(player.steam.addons)[0].accessories
+    # L'addon a disparu de Steam : on l'explique, sans rien casser
+    shutil.rmtree(player.steam.workshop / YUMA)
+    before = snapshot(player.steam.addons)
+    player.done._dress(active_replacements(player.steam.addons))
+    player.settle()
+    assert "n'est plus sur votre PC" in player.done.banner.label.text() and snapshot(player.steam.addons) == before
 
 
 def test_missing_addon_is_picked_up_when_steam_is_done(player, web, monkeypatch):

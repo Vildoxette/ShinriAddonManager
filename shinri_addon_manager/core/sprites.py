@@ -11,8 +11,10 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from enum import Enum
+from functools import lru_cache
 from typing import Iterable, TypeVar
 
+from ..i18n import in_french, phrase, tr
 from .characters import Character
 from .content import Content
 
@@ -23,21 +25,21 @@ IMAGE_SUFFIXES = (".vtf", ".png", ".jpg", ".jpeg", ".webp", ".bmp")
 
 # Rôle → libellé (d'après la traduction française officielle de l'éditeur de personnages du jeu)
 _LABELS = {
-    "ct_sprite": "Expression {}",
-    "ct_spriteico": "Icône de l'expression {}",
-    "ct_argue": "Visuel d'interruption {}",
-    "ct_objection": "Objection",
-    "scrum_sprite": "Débat d'équipe {}",
-    "vote_sprite": "Vote",
-    "vote_ico": "Icône de vote",
-    "ct_hudico": "Icône pendant le procès",
-    "hud_ico": "Icône du personnage",
-    "sprite_white": "Fin de partie",
-    "dead": "Personnage mort",
-    "pixel_sprite": "Pixel art (portes et arguments)",
-    "pixel_ico": "Pixel art du menu",
+    "ct_sprite": phrase("Expression {}"),
+    "ct_spriteico": phrase("Icône de l'expression {}"),
+    "ct_argue": phrase("Visuel d'interruption {}"),
+    "ct_objection": phrase("Objection"),
+    "scrum_sprite": phrase("Débat d'équipe {}"),
+    "vote_sprite": phrase("Vote"),
+    "vote_ico": phrase("Icône de vote"),
+    "ct_hudico": phrase("Icône pendant le procès"),
+    "hud_ico": phrase("Icône du personnage"),
+    "sprite_white": phrase("Fin de partie"),
+    "dead": phrase("Personnage mort"),
+    "pixel_sprite": phrase("Pixel art (portes et arguments)"),
+    "pixel_ico": phrase("Pixel art du menu"),
 }
-_SCRUM = {1: "à gauche, silencieux", 2: "à gauche, qui parle", 3: "à droite, silencieux", 4: "à droite, qui parle"}
+_SCRUM = {1: phrase("à gauche, silencieux"), 2: phrase("à gauche, qui parle"), 3: phrase("à droite, silencieux"), 4: phrase("à droite, qui parle")}
 _NUMBERED = {"ct_sprite", "ct_spriteico"}  # numéro écrit dans le nom du fichier
 _LISTED = {"ct_argue", "scrum_sprite"}  # numéro = rang du fichier dans le dossier
 _NORMAL_MAP = re.compile(r"_n\.[^.]+$")
@@ -56,10 +58,14 @@ HOST_INTERRUPTION_WINDOW = [(-0.6417, 0.0), (0.6490, 0.0), (0.1023, 0.8696), (-0
 class Group(Enum):
     """Rubriques de la fiche d'un personnage."""
 
-    INTERRUPTION = "Visuel d'interruption"
-    EXPRESSIONS = "Expressions"
-    OTHERS = "Autres images"
-    ICONS = "Petites icônes des expressions"
+    INTERRUPTION = phrase("Visuel d'interruption")
+    EXPRESSIONS = phrase("Expressions")
+    OTHERS = phrase("Autres images")
+    ICONS = phrase("Petites icônes des expressions")
+
+    @property
+    def label(self) -> str:
+        return tr(self.value)
 
 
 @dataclass(frozen=True, order=True)
@@ -75,8 +81,15 @@ class Slot:
 
     @property
     def label(self) -> str:
-        detail = f"({_SCRUM.get(self.index, self.index)})" if self.kind == "scrum_sprite" else self.index
-        return _LABELS[self.kind].format(detail)
+        detail: object = self.index
+        if self.kind == "scrum_sprite":
+            detail = f"({tr(_SCRUM[self.index]) if self.index in _SCRUM else self.index})"
+        return tr(_LABELS[self.kind]).format(detail)
+
+    @classmethod
+    def named(cls, text: str) -> "Slot | None":
+        """Image que désigne ce libellé français (« Expression 3 »), pour le relire dans une autre langue."""
+        return _by_name().get(text)
 
     @property
     def order(self) -> tuple[int, int]:
@@ -96,6 +109,13 @@ class Slot:
     def parse(cls, key: str) -> "Slot | None":
         kind, _, index = key.partition(":")
         return cls(kind, int(index)) if kind in _LABELS and index.isdigit() and 0 < int(index) < 1000 else None
+
+
+@lru_cache(maxsize=1)
+def _by_name() -> dict[str, Slot]:
+    with in_french():
+        slots = [Slot(kind, n) for kind, text in _LABELS.items() for n in range(1, 100 if "{}" in text else 2)]
+        return {slot.label: slot for slot in slots}
 
 
 @dataclass
@@ -120,7 +140,7 @@ class SpriteFolder:
 
     def title(self, slot: Slot) -> str:
         """Nom affiché : inutile de numéroter un visuel d'interruption unique."""
-        return Group.INTERRUPTION.value if slot.kind == "ct_argue" and len(self.interruptions) < 2 else slot.label
+        return Group.INTERRUPTION.label if slot.kind == "ct_argue" and len(self.interruptions) < 2 else slot.label
 
     def file_for(self, slot: Slot) -> str:
         """Fichier à écrire pour ce rôle : celui du jeu, ou un nouveau si le personnage n'en a pas."""
@@ -286,7 +306,7 @@ def find_images(content: Content, characters: Iterable[Character] = ()) -> list[
             continue
         plain = [p for p in sorted(paths, key=_natural) if not _NORMAL_MAP.search(p) and "preview_" not in p]
         images = [AddonImage(p, slot, folder, "", sure) for p, (slot, sure) in zip(plain, name_slots(plain))]
-        others.append(ImageSet(folder, folder.removeprefix("materials/") or "Racine de l'addon", images))
+        others.append(ImageSet(folder, folder.removeprefix("materials/") or tr("Racine de l'addon"), images))
     return [s for s in sorted(game, key=lambda s: -s.expressions) if s.images] + [s for s in others if s.images]
 
 

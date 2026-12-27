@@ -9,12 +9,13 @@ from PySide6.QtGui import QColor, QFont, QImage, QMouseEvent, QPainter, QPen, QP
 from PySide6.QtWidgets import QListView, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QWidget
 
 from ..core.resources import Kind, Resource
+from ..i18n import tr
 from .pictures import NEUTRAL, fill_pane
 from .theme import COLORS, picture_icon
 
 ROW, TILE = 56, 122
 _LABEL = 36
-STATES = {"wait": ("En attente", COLORS["amber"]), "on": ("Actif", COLORS["ok"])}
+STATES = {"wait": (tr("En attente"), COLORS["amber"]), "on": (tr("Actif"), COLORS["ok"])}
 _ICONS = {
     Kind.MUSIC: "musiques", Kind.VOICE: "voix", Kind.SOUND: "sons", Kind.HUD: "hud", Kind.TRIAL: "proces", Kind.ITEMS: "objets",
     Kind.MENUS: "menus", Kind.EMOTES: "emotes", Kind.EFFECTS: "effets", Kind.TEXTURES: "textures", Kind.OTHER: "autres",

@@ -24,6 +24,7 @@ from .images import clean_edges, from_rgba, to_rgba
 
 _STEADY = 0.04  # écart de taille toléré entre deux expressions d'un même personnage
 _SAME = 0.06  # têtes de même taille, à une mesure près : les images ont la même échelle
+_ROUGH = 0.08  # la même chose quand un chapeau cache la tête : sa taille est estimée d'après le visage
 _DRIFT = 0.04  # décalage de la tête d'une expression à l'autre que l'on reprend de l'original (part du cadre)
 _ALPHA_TEST = 204  # en procès, le jeu n'affiche que les points au moins aussi opaques (« $alphatestreference 0.8 »)
 MAX_SIDE = 4096
@@ -120,6 +121,11 @@ class Measure:
     head: float
     body: float  # des yeux aux pieds ; 0 : l'image s'arrête avant
     placed: float = 0.0  # taille de sa tête dans le cadre du jeu, une fois l'image placée
+    hat: float = 0.0  # hauteur de la tête coiffée, s'il porte un chapeau
+
+    def alike(self, other: "Measure") -> bool:
+        """Les deux images sont à la même échelle : la silhouette, elle, se mesure toujours avec précision."""
+        return bool(self.hat) == bool(other.hat) and abs((other.hat or other.head) / (self.hat or self.head) - 1) <= _SAME
 
 
 @dataclass(frozen=True)
@@ -155,13 +161,13 @@ class Usual:
 
 
 def measure(figure: Figure) -> Measure:
-    return Measure(figure.head.size, 0.0 if figure.cut else figure.floor - figure.head.eyes)
+    return Measure(figure.head.size, 0.0 if figure.cut else figure.floor - figure.head.eyes, hat=figure.hat)
 
 
 def head_size(usual: Usual, company: Iterable[Measure]) -> float:
     """Taille de la tête dans le cadre, commune à toutes les images d'un même personnage."""
     company = list(company)
-    placed = [m.placed for m in company if m.placed]
+    placed = [m.placed for m in company if m.placed and m.body]  # les bustes ont pu être agrandis
     if placed:
         return median(placed)
     if not usual.cut:
@@ -186,23 +192,28 @@ def automatic(
     """Placement d'un personnage détouré. ``company`` : les autres images du même personnage, y compris celle-ci.
     ``bottom`` : ligne que l'image doit atteindre pour que sa coupe ne se voie pas (par défaut, d'après la caméra)."""
     width, height = usual.size
-    company = [*company] or [measure(figure)]
+    mine = measure(figure)
+    company = [*company] or [mine]
     head, target = figure.head, head_size(usual, company)
+    same = [m for m in company if mine.alike(m)] or [mine]
+    size = median(m.head for m in ([m for m in same if m.placed] or same))  # d'abord comme celles qui sont déjà en place
     if not figure.cut and not usual.cut:
-        by_head = target / head.size
+        by_head, steady = target / size, _ROUGH if figure.hat else _STEADY
         zoom = usual.body / max(figure.floor - head.eyes, 1.0)
-        zoom = min(max(zoom, by_head * (1 - _STEADY)), by_head * (1 + _STEADY))
+        zoom = min(max(zoom, by_head * (1 - steady)), by_head * (1 + steady))
         y = usual.floor - figure.floor * zoom
     else:
-        heads = [m.head for m in company]
-        common = median(heads)
-        zoom = target / (common if abs(head.size / common - 1) <= _SAME else head.size)
+        zoom = target / size
         eyes = _near(original.head.eyes, usual.eyes, _DRIFT * height) if original is not None else usual.eyes
-        if figure.cut:
+        busts = [m for m in company if m.placed and not m.body]
+        if figure.cut and busts:  # comme les bustes déjà en place, qui ont été agrandis s'il le fallait
+            mates = [m.placed / m.head for m in busts if mine.alike(m)]
+            zoom = median(mates) if mates else median(m.placed for m in busts) / size
+        elif figure.cut:
             top = eyes - (head.eyes - figure.box[1]) * zoom
             needed = min(height, on_screen(max(top, 0.0), height) + 0.03 * height) if bottom is None else bottom
             reached = figure.floor - head.eyes
-            if eyes + reached * zoom < needed:  # buste : on l'agrandit un peu pour que sa coupe ne se voie pas
+            if eyes + reached * zoom < needed:  # on l'agrandit un peu pour que sa coupe ne se voie pas
                 zoom = min((needed - eyes) / max(reached, 1.0), zoom * (1.3 if bottom is None else 1.6))
         y = eyes - head.eyes * zoom
     above = -(figure.top * zoom + y)
@@ -309,7 +320,7 @@ def figure_in_frame(figure: Figure, placement: Placement) -> Figure:
     return Figure(
         placement.size, (round(left * zoom + x), round(top * zoom + y), round(right * zoom + x), round(bottom * zoom + y)),
         figure.floor * zoom + y, figure.cut, Head(head.crown * zoom + y, head.chin * zoom + y, head.middle * zoom + x),
-        figure.top * zoom + y,
+        figure.top * zoom + y, figure.hat * zoom,
     )
 
 
@@ -338,7 +349,7 @@ class Framing:
         return {
             "zoom": auto.zoom, "x": auto.x, "y": auto.y, "size": list(auto.size), "anchor": list(auto.anchor),
             "tweak": self.tweak.to_json(),
-            "measure": [round(known.head, 2), round(known.body, 2)] if known is not None else None,
+            "measure": [round(v, 2) for v in (known.head, known.body, known.hat)] if known is not None else None,
         }
 
     @classmethod
@@ -349,7 +360,8 @@ class Framing:
             left, top = (float(v) for v in data["anchor"])
             zoom, x, y = (float(data[key]) for key in ("zoom", "x", "y"))
             assert zoom > 0 and 0 < width <= MAX_SIDE and 0 < height <= MAX_SIDE
-            known = Measure(*(float(v) for v in data["measure"])) if data.get("measure") else None
+            head, body, hat = (*(float(v) for v in data["measure"]), 0.0)[:3] if data.get("measure") else (0.0, 0.0, 0.0)
+            known = Measure(head, body, hat=hat) if head > 0 else None
             return cls(Placement(zoom, x, y, (width, height), (left, top)), Tweak.load(data.get("tweak")) or Tweak(), known)
         except (AssertionError, KeyError, TypeError, ValueError):
             return None

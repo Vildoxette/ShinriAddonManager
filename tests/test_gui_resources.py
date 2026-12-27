@@ -322,7 +322,7 @@ def test_modifications_page(screen):
     page.findChild(QPushButton, f"restore:{kit.MUSIC}").click()
     screen.settle()
     assert set(screen.active) == {kit.HUD, kit.HUD_UHD} and set(page.cards) == {"hud"}
-    assert "2 ressources" in screen.window.home_tab.changes.text()
+    assert screen.window.home_tab.changes.text() == "  Mes modifications (2)" and screen.window.home_tab.changes.toolTip() == "2 ressources"
 
 
 def test_leaving_with_pending_changes(screen, dialogs):  # noqa: F811

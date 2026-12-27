@@ -8,24 +8,11 @@ import time
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
-from ..constants import APP_DIR_NAME
+from ..data_dir import app_data_dir
+from ..i18n import tr
 from .safefs import atomic_write_json
 
-
-def app_data_dir() -> Path:
-    """Dossier des données locales (paramètres, historique, journaux).
-
-    Windows : ``%LOCALAPPDATA%\\ShinriAddonManager``. Peut être redirigé avec la variable
-    d'environnement ``SAM_DATA_DIR`` (tests, usage portable).
-    """
-    override = os.environ.get("SAM_DATA_DIR")
-    if override:
-        return Path(override)
-    if os.name == "nt":
-        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-        return Path(base) / APP_DIR_NAME
-    base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
-    return Path(base) / APP_DIR_NAME
+__all__ = ["Settings", "SettingsStore", "app_data_dir"]
 
 
 @dataclass
@@ -33,6 +20,7 @@ class Settings:
     """Chemins enregistrés pour les prochaines utilisations (tous optionnels, « » = non défini)."""
 
     schema_version: int = 1
+    language: str = ""  # langue de l'interface ; « » : celle de Windows
     steam_path: str = ""
     steam_libraries: list[str] = field(default_factory=list)
     workshop_dir: str = ""  # …\steamapps\workshop\content\4000
@@ -100,11 +88,14 @@ class SettingsStore:
             try:
                 os.replace(self.path, backup)
                 self.load_warning = (
-                    f"Le fichier de paramètres était illisible ({exc}). Il a été conservé sous "
-                    f"« {backup.name} » et les paramètres ont été réinitialisés."
+                    tr(
+                        "Le fichier de paramètres était illisible ({0}). Il a été conservé sous "
+                        "« {1} » et les paramètres ont été réinitialisés.",
+                        exc, backup.name,
+                    )
                 )
             except OSError:
-                self.load_warning = f"Le fichier de paramètres est illisible ({exc})."
+                self.load_warning = tr("Le fichier de paramètres est illisible ({0}).", exc)
             return Settings()
 
     def save(self, settings: Settings) -> None:

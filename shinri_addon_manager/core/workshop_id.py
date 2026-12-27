@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from urllib.parse import parse_qs, unquote, urlparse
 
 from ..constants import MAX_WORKSHOP_ID
+from ..i18n import tr
 from .errors import InvalidWorkshopId
 
 _DIGITS = re.compile(r"^\d{1,20}$")
@@ -17,7 +18,7 @@ _STRIP_CHARS = "\"'<>()[]{}«»“”‘’"
 def _normalize_id(digits: str) -> str:
     value = int(digits)
     if value <= 0 or value > MAX_WORKSHOP_ID:
-        raise InvalidWorkshopId(f"« {digits} » n'est pas un ID Workshop valide.")
+        raise InvalidWorkshopId(tr("« {0} » n'est pas un ID Workshop valide.", digits))
     return str(value)  # supprime les zéros inutiles : « 0123 » → « 123 »
 
 
@@ -27,7 +28,7 @@ def _id_from_url(text: str) -> str:
         if re.match(r"^(?:www\.)?steamcommunity\.com/", candidate, re.IGNORECASE):
             candidate = "https://" + candidate
         else:
-            raise InvalidWorkshopId(f"« {text} » n'est ni un ID numérique, ni une URL Steam Workshop.")
+            raise InvalidWorkshopId(tr("« {0} » n'est ni un ID numérique, ni une URL Steam Workshop.", text))
 
     parsed = urlparse(candidate)
     scheme = parsed.scheme.lower()
@@ -41,33 +42,33 @@ def _id_from_url(text: str) -> str:
         elif host == "openurl":  # steam://openurl/https://steamcommunity.com/...
             inner = unquote(candidate.split("steam://openurl/", 1)[1])
             return _id_from_url(inner)
-        raise InvalidWorkshopId(f"« {text} » : lien Steam non reconnu (aucun ID d'addon).")
+        raise InvalidWorkshopId(tr("« {0} » : lien Steam non reconnu (aucun ID d'addon).", text))
 
     if scheme in ("http", "https"):
         host = (parsed.hostname or "").lower()
         if host != "steamcommunity.com" and not host.endswith(".steamcommunity.com"):
             raise InvalidWorkshopId(
-                f"« {text} » : seules les URLs steamcommunity.com sont acceptées."
+                tr("« {0} » : seules les URLs steamcommunity.com sont acceptées.", text)
             )
         values = parse_qs(parsed.query).get("id")
         if values and values[0].isdigit():
             return _normalize_id(values[0])
         raise InvalidWorkshopId(
-            f"« {text} » : cette URL ne contient pas d'ID d'addon (paramètre « id= »)."
+            tr("« {0} » : cette URL ne contient pas d'ID d'addon (paramètre « id= »).", text)
         )
 
-    raise InvalidWorkshopId(f"« {text} » n'est ni un ID numérique, ni une URL Steam Workshop.")
+    raise InvalidWorkshopId(tr("« {0} » n'est ni un ID numérique, ni une URL Steam Workshop.", text))
 
 
 def extract_workshop_id(token: str) -> str:
     """Retourne l'ID Workshop (chaîne de chiffres) d'un ID brut ou d'une URL. Lève InvalidWorkshopId."""
     text = token.strip().strip(_STRIP_CHARS).strip()
     if not text:
-        raise InvalidWorkshopId("Entrée vide.")
+        raise InvalidWorkshopId(tr("Entrée vide."))
     if _DIGITS.match(text):
         return _normalize_id(text)
     if text.isdigit():
-        raise InvalidWorkshopId(f"« {text} » : cet ID est trop long pour être un ID Workshop.")
+        raise InvalidWorkshopId(tr("« {0} » : cet ID est trop long pour être un ID Workshop.", text))
     return _id_from_url(text)
 
 

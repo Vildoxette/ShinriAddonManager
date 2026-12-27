@@ -21,9 +21,11 @@ from ..core.replacements import Origin
 from ..core.reporter import CancelToken, Reporter
 from ..core.resource_builder import Fit, ResourceBuilder, ResourceOrder, ResourceSource, check_kinds
 from ..core.resources import Resource, ResourceIndex, build_index, is_picture, is_sound
-from ..core.sounds import Sound, matching_gain, read_sound
+from ..core.sound_edit import SoundEdit, prepared
+from ..core.sounds import Sound, read_sound
 from ..core.sprite_builder import Preview, Proof, load_preview
 from ..core.vtf import HEAD_SIZE, read_info
+from ..i18n import tr
 from .photos import Photo
 from .pictures import Shown, shown
 from .replace_jobs import FULL_SIDE, PlanResult, Stage, Workshop
@@ -45,10 +47,11 @@ class ResourceDraft:
     framing: Framing | None = None  # cadrage réglé par le joueur
     level: bool = True  # même volume que l'original
     photo: Photo | None = None  # image dont le fond a été retiré ou retouché
+    edit: SoundEdit = SoundEdit()  # son : morceaux gardés, fondus, volume
 
     def order(self, path: str) -> ResourceOrder:
         raw = self.photo.data if self.photo is not None and self.photo.removed else b""
-        return ResourceOrder(path, self.source, self.fit, self.framing, self.level, raw)
+        return ResourceOrder(path, self.source, self.fit, self.framing, self.level, raw, edit=self.edit)
 
 
 def index_job(catalog: Catalog, garrysmod: Path | None) -> Job:
@@ -97,14 +100,14 @@ def look_job(index: ResourceIndex, path: str, addons_dir: Path | None) -> Job:
         look = Look(path, notes={r.path: _note(index, r.path) for r in index.variants(Resource.of(path))})
         source = index.source(path)
         if source is None:
-            look.problem = "Original inconnu"
+            look.problem = tr("Original inconnu")
         else:
             look.note = _note(index, path)
             try:
                 look.original = _load(source, path)
             except (SamError, OSError) as exc:
                 log.info("Original illisible : %s (%s)", path, exc)
-                look.problem = "Original illisible"
+                look.problem = tr("Original illisible")
         if not cancel.cancelled and addons_dir is not None and path in resource_changes(addons_dir):
             try:
                 look.current = _load(FolderContent(addons_dir / folder_of(path)), path)
@@ -167,25 +170,54 @@ def render_job(index: ResourceIndex, path: str, draft: ResourceDraft) -> Job:
                 found.shown, found.proof = shown(proof.image), replace(proof, image=QImage())
                 found.issues = builder.check_picture(path, order.source, order.fit, proof)
                 size = proof.seen.size
-                found.note = f"Votre image : {size[0]} × {size[1]}"
+                found.note = tr("Votre image : {0} × {1}", size[0], size[1])
         except SamError as exc:
             found.error = exc.full_message()
         except OSError as exc:
-            found.error = f"Lecture impossible : {exc.strerror or exc}"
+            found.error = tr("Lecture impossible : {0}", exc.strerror or exc)
         return found
 
     return job
 
 
 def _render_sound(builder: ResourceBuilder, order: ResourceOrder, found: Rendered) -> None:
-    sound, like = read_sound(order.source.read()), builder.original_sound(order.path)
-    gain = matching_gain(sound.info, like) if like is not None and order.level else 0.0
-    if abs(gain) >= 1:
-        found.note = f"volume {'monté' if gain > 0 else 'baissé'} de {abs(gain):.0f} dB"
-        sound = replace(sound, samples=sound.samples * 10 ** (gain / 20))
-    found.sound = sound
-    if like is not None and sound.info.seconds > 3 * like.seconds + 5:
-        found.issues.append(Issue("info", "Ce son est bien plus long que l'original : le jeu peut le couper avant la fin."))
+    like = builder.original_sound(order.path)
+    found.sound, gain = prepared(read_sound(order.source.read()), like, order.edit, order.level)
+    if abs(gain) >= 0.5:
+        found.note = tr("volume monté de {0:.0f} dB", abs(gain)) if gain > 0 else tr("volume baissé de {0:.0f} dB", abs(gain))
+    if like is not None and found.sound.info.seconds > 3 * like.seconds + 5:
+        found.issues.append(Issue(
+            "info", tr("Ce son est bien plus long que l'original : le jeu peut le couper avant la fin. Vous pouvez n'en garder qu'un morceau."),
+        ))
+
+
+@dataclass
+class Bench:
+    """De quoi découper un son : l'original et le fichier du joueur, en entier."""
+
+    original: Sound | None
+    source: Sound
+
+
+def bench_job(index: ResourceIndex, path: str, draft: ResourceDraft) -> Job:
+    def job(_reporter: Reporter, _cancel: CancelToken) -> Bench:
+        source, original = index.source(path), None
+        try:
+            original = read_sound(source.read(path)) if source is not None else None
+        except (SamError, OSError) as exc:
+            log.info("Original illisible : %s (%s)", path, exc)
+        return Bench(original, read_sound(draft.source.read()))
+
+    return job
+
+
+def mix_job(bench: Bench, edit: SoundEdit, level: bool) -> Job:
+    """Résultat de ce réglage, à écouter : (son, correction de volume)."""
+
+    def job(_reporter: Reporter, _cancel: CancelToken) -> tuple[Sound, float]:
+        return prepared(bench.source, bench.original.info if bench.original is not None else None, edit, level)
+
+    return job
 
 
 def stage_job(index: ResourceIndex, path: str, draft: ResourceDraft) -> Job:
@@ -226,17 +258,17 @@ def apply_job(shop: Workshop, index: ResourceIndex, orders: list[ResourceOrder])
     def job(reporter: Reporter, cancel: CancelToken) -> list[ResourceChange]:
         kept = KeptImages(shop.store.data_dir / IMAGES)
         engine = _engine(shop, reporter, cancel)
-        reporter.step(f"Conversion de {len(orders)} ressource{'s' if len(orders) > 1 else ''}...")
+        reporter.step(tr("Conversion de {0} ressource{1}...", len(orders), 's' if len(orders) > 1 else ''))
         changes, files = ResourceBuilder(index, reporter, cancel).build(orders)
-        reporter.progress(0.97, "Mise en place...")
+        reporter.progress(0.97, tr("Mise en place..."))
         return engine.apply(engine.plan([keep(c, o, kept) for c, o in zip(changes, orders)], files))
 
     return job
 
 
 def keep(change: ResourceChange, order: ResourceOrder, kept: KeptImages) -> ResourceChange:
-    """Conserve l'image de départ, pour pouvoir la recadrer plus tard."""
-    if not is_picture(change.path) or change.fit == Fit.AS_IS.value:
+    """Conserve l'image ou le son de départ, pour pouvoir le recadrer ou le redécouper plus tard."""
+    if not is_sound(change.path) and (not is_picture(change.path) or change.fit == Fit.AS_IS.value):
         return change
     return replace(change, kept=kept.save(order.source.read()), raw=kept.save(order.raw) if order.raw else "")
 
@@ -246,13 +278,13 @@ def restore_resources_job(shop: Workshop, paths: Iterable[str]) -> Job:
 
     def job(reporter: Reporter, cancel: CancelToken) -> str:
         result = _engine(shop, reporter, cancel).restore(paths)
-        return result.message + (" Les fichiers que vous aviez ajoutés ont été conservés." if result.kept else "")
+        return result.message + (tr(" Les fichiers que vous aviez ajoutés ont été conservés.") if result.kept else "")
 
     return job
 
 
 def recover_resource_job(shop: Workshop, change: ResourceChange, kept: KeptImages, addons_dir: Path) -> Job:
-    """Image de départ d'une ressource déjà remplacée, pour la recadrer ou la retoucher."""
+    """Image ou son de départ d'une ressource déjà remplacée, avec ses réglages, pour les changer."""
 
     def job(_reporter: Reporter, _cancel: CancelToken) -> tuple[ResourceDraft, bytes]:
         data = kept.read(change.kept) if change.kept else None
@@ -261,7 +293,10 @@ def recover_resource_job(shop: Workshop, change: ResourceChange, kept: KeptImage
             data = FolderContent(addons_dir / folder_of(change.path)).read(change.path)
         origin = replace(change.origin, detail=change.path if ready else change.origin.detail)
         fit = Fit(change.fit) if change.fit in {f.value for f in Fit} and not ready else Fit.AUTO
-        draft = ResourceDraft(change.origin.label, ResourceSource(data, origin), fit, None if ready else change.framing)
+        draft = ResourceDraft(
+            change.origin.label, ResourceSource(data, origin), fit, None if ready else change.framing,
+            level=change.level and not ready, edit=SoundEdit() if ready else change.edit,
+        )
         return draft, (kept.read(change.raw) or b"") if change.raw else b""
 
     return job

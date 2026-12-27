@@ -7,6 +7,9 @@
   "vars": { "VALIDATION": "non" },
   // ce que vous changez dans les réglages Cloudflare est conservé quand le serveur est mis à jour
   "keep_vars": true,
+  // une seule adresse : celle de la dernière version du serveur
+  "workers_dev": true,
+  "preview_urls": false,
   "kv_namespaces": [{ "binding": "FICHIERS", "id": "shinri-workshop-fichiers" }],
   "d1_databases": [{ "binding": "BASE", "database_name": "shinri-workshop", "database_id": "shinri-workshop-base" }],
   "observability": { "enabled": true }

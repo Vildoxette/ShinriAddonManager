@@ -7,6 +7,7 @@ from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPaintEvent, QPolygonF
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QPushButton, QSizePolicy, QSlider, QVBoxLayout, QWidget
 
 from ..core.sounds import Sound, duration, outline
+from ..i18n import tr
 from .player import SoundPlayer
 from .theme import COLORS
 from .widgets import hint_label, text_label
@@ -20,7 +21,7 @@ class WaveView(QWidget):
 
     clicked = Signal(float)  # instant, en secondes
 
-    def __init__(self, colour: str, parent: QWidget | None = None) -> None:
+    def __init__(self, colour: str, parent: QWidget | None = None, *, height: int = 64) -> None:
         super().__init__(parent)
         self._colour = QColor(colour)
         self._shape: list[float] = []
@@ -28,7 +29,7 @@ class WaveView(QWidget):
         self.span = 0.0  # durée représentée par toute la largeur
         self.position: float | None = None
         self.empty = ""
-        self.setFixedHeight(64)
+        self.setFixedHeight(height)
         self.setMinimumWidth(120)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
@@ -77,9 +78,11 @@ class WaveView(QWidget):
 
 
 class SoundPair(QWidget):
-    def __init__(self, player: SoundPlayer, parent: QWidget | None = None) -> None:
+    """``name`` : nom du second son quand il n'en a pas d'autre. ``height`` : hauteur de chaque onde."""
+
+    def __init__(self, player: SoundPlayer, parent: QWidget | None = None, *, name: str = tr("Votre son"), height: int = 64) -> None:
         super().__init__(parent)
-        self._player = player
+        self._player, self._defaults = player, (tr("Original"), name)
         self.sounds: list[Sound | None] = [None, None]
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -88,13 +91,13 @@ class SoundPair(QWidget):
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(4)
         self.names, self.notes, self.waves, self.buttons = [], [], [], []
-        for side, (name, colour) in enumerate((("Original", COLORS["dim"]), ("Votre son", COLORS["accent"]))):
+        for side, (name, colour) in enumerate(zip(self._defaults, (COLORS["dim"], COLORS["accent"]))):
             title, note = text_label(name, "headline", wrap=False), hint_label("", wrap=False)
             button = QPushButton("▶")
             button.setProperty("variant", "play")
             button.setFixedSize(44, 44)
-            button.setToolTip(f"Écouter : {name.lower()}")
-            wave = WaveView(colour)
+            button.setToolTip(tr("Écouter : {0}", name.lower()))
+            wave = WaveView(colour, height=height)
             button.clicked.connect(lambda _on=False, side=side: self.toggle(side))
             wave.clicked.connect(lambda at, side=side: self.listen(side, at))
             line = QHBoxLayout()
@@ -114,10 +117,11 @@ class SoundPair(QWidget):
         self.volume.setRange(0, 100)
         self.volume.setValue(round(100 * player.volume))
         self.volume.setFixedWidth(150)
-        self.volume.setToolTip("Volume de l'écoute dans le logiciel. Il ne change rien en jeu.")
-        row.addWidget(hint_label("Volume d'écoute", wrap=False))
+        self.volume.setToolTip(tr("Volume de l'écoute dans le logiciel. Il ne change rien en jeu."))
+        row.addWidget(hint_label(tr("Volume d'écoute"), wrap=False))
         row.addWidget(self.volume)
-        row.addStretch(1)
+        self.tip = hint_label("")
+        row.addWidget(self.tip, 1)
         root.addLayout(row)
         self._settled = QTimer(self)  # inutile de réécrire le son à chaque cran du curseur
         self._settled.setSingleShot(True)
@@ -137,18 +141,27 @@ class SoundPair(QWidget):
         self.sounds[side] = sound
         self.waves[side].set_sound(sound, empty)
         self.notes[side].setText(" · ".join(t for t in (sound.info.summary if sound is not None else "", note) if t))
-        self.names[side].setText(name or ("Original", "Votre son")[side])
+        self.names[side].setText(name or self._defaults[side])
         self.buttons[side].setEnabled(sound is not None)
         span = max((s.info.seconds for s in self.sounds if s is not None), default=0.0)
         for wave in self.waves:
             wave.span = span
             wave.update()
 
+    def swap(self, side: int, sound: Sound, note: str = "") -> None:
+        """Nouvelle version du même son : si on l'écoutait, l'écoute continue au même endroit."""
+        playing, position = self._player.key == self._key(side), self._player.position
+        self.set_sound(side, sound, note)
+        if playing and position < sound.info.seconds:
+            self.listen(side, position)
+
     def toggle(self, side: int) -> None:
+        """Écoute ou arrête. Passer d'un son à l'autre pendant l'écoute continue au même instant, pour bien comparer."""
         if self._player.key == self._key(side):
             self._player.stop()
-        else:
-            self.listen(side)
+            return
+        sound, start = self.sounds[side], self._player.position if self._player.key == self._key(1 - side) else 0.0
+        self.listen(side, start if sound is not None and start < sound.info.seconds - 0.1 else 0.0)
 
     def listen(self, side: int, start: float = 0.0) -> None:
         sound = self.sounds[side]

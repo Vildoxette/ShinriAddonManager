@@ -4,13 +4,14 @@ avec les caractéristiques de l'original."""
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Callable, Iterable
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPoint, Qt
 from PySide6.QtGui import QImage, QPainter
 
+from ..i18n import tr
 from .content import Content
 from .errors import InstallError, SamError
 from .folder_swap import Payload
@@ -21,7 +22,8 @@ from .placement import MAX_SIDE, Framing, Placement, covering, fitted, paint, un
 from .replacements import Origin
 from .reporter import CancelToken, Reporter
 from .resources import PICTURE_SUFFIXES, RAW_SUFFIXES, SOUND_SUFFIXES, Resource, ResourceIndex, is_picture, is_sound
-from .sounds import Sound, SoundInfo, convert, is_ready, matching_gain, read_sound, without_tags
+from .sound_edit import SoundEdit, prepared
+from .sounds import Sound, SoundInfo, convert, is_ready, read_sound, without_tags
 from .sprite_builder import BLURRY_ZOOM, Preview, Proof, load_preview
 from .vtf import HEAD_SIZE, VtfInfo, encode, read_info
 
@@ -29,7 +31,6 @@ log = logging.getLogger("sam.resources")
 
 _FULL = 1 << 16
 _ENVMAP = 0x4000
-_UNHEARD = 1.0  # dB : en dessous, on garde le fichier du joueur plutôt que de le recompresser
 
 
 class Fit(str, Enum):
@@ -47,7 +48,7 @@ class Fit(str, Enum):
 
 
 _FIT_LABELS = {
-    Fit.AUTO: "Automatique", Fit.FILL: "Remplir", Fit.WHOLE: "Entière", Fit.STRETCH: "Étirer", Fit.AS_IS: "Fichier tel quel",
+    Fit.AUTO: tr("Automatique"), Fit.FILL: tr("Remplir"), Fit.WHOLE: tr("Entière"), Fit.STRETCH: tr("Étirer"), Fit.AS_IS: tr("Fichier tel quel"),
 }
 
 
@@ -90,6 +91,7 @@ class ResourceOrder:
     raw: bytes = b""  # image avant suppression de son fond
     pack: str = ""
     gain: float | None = None  # correction déjà connue (pack reçu d'un autre joueur)
+    edit: SoundEdit = SoundEdit()  # son : morceaux gardés, fondus, volume choisi à la main
 
 
 @dataclass
@@ -173,7 +175,7 @@ class ResourceBuilder:
         read, original = self._open(source, side), self.original_picture(path)
         size, box = read.seen.size, read.seen.box
         if box is None:
-            raise InstallError(f"« {source.origin.label} » est entièrement transparente : choisissez une autre image.")
+            raise InstallError(tr("« {0} » est entièrement transparente : choisissez une autre image.", source.origin.label))
         if original is None:
             return Framing(_alone(size, path))
         if fit is Fit.FILL:
@@ -216,15 +218,15 @@ class ResourceBuilder:
         issues = []
         original, label = self.original_picture(path), source.origin.label
         if original is None:
-            issues.append(Issue("warn", "L'image d'origine n'a pas pu être lue : la vôtre garde ses propres dimensions."))
+            issues.append(Issue("warn", tr("L'image d'origine n'a pas pu être lue : la vôtre garde ses propres dimensions.")))
         elif original.transparent and not proof.seen.transparent and fit is not Fit.AS_IS:
-            issues.append(Issue("info", f"L'original a un fond transparent, et pas « {label} » : un rectangle peut apparaître."))
+            issues.append(Issue("info", tr("L'original a un fond transparent, et pas « {0} » : un rectangle peut apparaître.", label)))
         elif fit is Fit.AS_IS and proof.seen.size != original.size:
-            sizes = f"{proof.seen.size[0]} × {proof.seen.size[1]} au lieu de {original.size[0]} × {original.size[1]}"
-            issues.append(Issue("info", f"« {label} » n'a pas les dimensions de l'original ({sizes}) : elle peut être mal placée."))
+            sizes = tr("{0} × {1} au lieu de {2} × {3}", proof.seen.size[0], proof.seen.size[1], original.size[0], original.size[1])
+            issues.append(Issue("info", tr("« {0} » n'a pas les dimensions de l'original ({1}) : elle peut être mal placée.", label, sizes)))
         if proof.framing is not None and proof.framing.placement.zoom > BLURRY_ZOOM:
             size = proof.seen.size
-            issues.append(Issue("info", f"« {label} » est petite ({size[0]} × {size[1]}) : elle paraîtra floue."))
+            issues.append(Issue("info", tr("« {0} » est petite ({1} × {2}) : elle paraîtra floue.", label, size[0], size[1])))
         return issues
 
     # ------------------------------------------------------------------ son
@@ -242,12 +244,15 @@ class ResourceBuilder:
         for number, order in enumerate(orders):
             self._cancel.raise_if_cancelled()
             title = Resource.of(order.path).title
-            step = lambda part, at=number: self._reporter.progress((at + part) / len(orders), f"Conversion : {title}")  # noqa: E731,B023
+            step = lambda part, at=number: self._reporter.progress((at + part) / len(orders), tr("Conversion : {0}", title))  # noqa: E731,B023
             step(0.0)
             check_kinds(order.path, order.source)
             if is_sound(order.path):
                 files[order.path], gain = self._sound_file(order, step)
-                changes.append(ResourceChange(order.path, order.source.origin, gain=gain, pack=order.pack))
+                level, edit = order.level, order.edit
+                if order.gain is not None:  # reçu d'un ami : son réglage devient celui de ce joueur
+                    level, edit = False, replace(edit, volume=round(gain, 2))
+                changes.append(ResourceChange(order.path, order.source.origin, gain=gain, pack=order.pack, level=level, edit=edit))
             elif is_picture(order.path):
                 files[order.path], framing = self._picture_file(order)
                 fit = order.fit if framing is None or order.fit is not Fit.AS_IS else Fit.AUTO
@@ -264,26 +269,24 @@ class ResourceBuilder:
         sound = read_sound(data)
         if like is None:
             like = SoundInfo(44100, sound.info.channels, 0.0, "", sound.info.loudness, 1.0)
-        gain = order.gain if order.gain is not None else matching_gain(sound.info, like) if order.level else 0.0
-        if abs(gain) < _UNHEARD:
-            gain = 0.0
-        if not gain and is_ready(data, sound.info, like, suffix):
+        ready, gain = prepared(sound, like, order.edit, order.level, order.gain)
+        if ready is sound and is_ready(data, sound.info, like, suffix):
             return without_tags(data) if suffix == ".mp3" else data, 0.0
-        return convert(sound, like, suffix, gain, self._cancel, step), gain
+        return convert(ready, like, suffix, 0.0, self._cancel, step), gain
 
     def _picture_file(self, order: ResourceOrder) -> tuple[Payload, Framing | None]:
         path, source = order.path, order.source
         if order.fit is Fit.AS_IS:
             if source.suffix != Resource.of(path).suffix:
-                raise InstallError(f"« {source.origin.label} » n'est pas un fichier {Resource.of(path).suffix} : il doit être converti.")
+                raise InstallError(tr("« {0} » n'est pas un fichier {1} : il doit être converti.", source.origin.label, Resource.of(path).suffix))
             self._open(source, 256)  # refuse un fichier abîmé
             return source.data, None
         original = self.original_picture(path)
         info = original.info if original is not None else None
         if info is not None and (info.frames > 1 or info.flags & _ENVMAP):
             raise InstallError(
-                "Cette texture est animée ou à plusieurs faces : une image fixe ne peut pas la remplacer.",
-                hint="Choisissez un fichier .vtf fait pour elle, avec « Fichier tel quel ».",
+                tr("Cette texture est animée ou à plusieurs faces : une image fixe ne peut pas la remplacer."),
+                hint=tr("Choisissez un fichier .vtf fait pour elle, avec « Fichier tel quel »."),
             )
         proof = self.render(path, source, _FULL, order.fit, order.framing)
         return write_picture(proof.image, path, info), proof.framing
@@ -293,9 +296,9 @@ def check_kinds(path: str, source: ResourceSource) -> None:
     """Lève InstallError si ce fichier ne peut pas remplacer cette ressource."""
     suffix = Resource.of(path).suffix
     if is_sound(path) and source.suffix in PICTURE_SUFFIXES or is_picture(path) and source.suffix in SOUND_SUFFIXES:
-        raise InstallError("Un son se remplace par un son, et une image par une image.")
+        raise InstallError(tr("Un son se remplace par un son, et une image par une image."))
     if suffix in RAW_SUFFIXES and source.suffix != suffix:
-        raise InstallError(f"Cette ressource ne peut être remplacée que par un fichier {suffix}.")
+        raise InstallError(tr("Cette ressource ne peut être remplacée que par un fichier {0}.", suffix))
 
 
 def _alone(size: tuple[int, int], path: str) -> Placement:
@@ -322,6 +325,6 @@ def write_picture(image: QImage, path: str, info: VtfInfo | None) -> bytes:
         buffer = QBuffer(data)
         buffer.open(QIODevice.OpenModeFlag.WriteOnly)
         if not opaque.save(buffer, "JPG", 93):
-            raise InstallError("Cette image n'a pas pu être enregistrée en JPG.")
+            raise InstallError(tr("Cette image n'a pas pu être enregistrée en JPG."))
         return bytes(data.data())
     return to_png(image)

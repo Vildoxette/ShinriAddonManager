@@ -19,6 +19,7 @@ from ..core.updates import (
     PAGE_URL, RELEASES_URL, Form, Package, Release, UpdateError, check_package, current_form, explain, newest,
     parse_releases, replace_portable, start_installer, update_repository,
 )
+from ..i18n import decimal, tr
 from .context import AppContext
 from .net import download, fetch_pages
 from .theme import COLORS, set_property
@@ -27,7 +28,7 @@ from .workers import Job, JobWorker, LatestTask, start_job
 
 log = logging.getLogger("sam.updates")
 
-NO_ADDRESS = "L'adresse des mises à jour n'est pas encore connue de cette version : elle se saisit dans les Paramètres."
+NO_ADDRESS = tr("L'adresse des mises à jour n'est pas encore connue de cette version : elle se saisit dans les Paramètres.")
 
 
 def check_job(repository: str, tests: bool) -> Job:
@@ -56,20 +57,20 @@ def install_job(release: Release, package: Package, form: Form, folder: Path) ->
         total = package.size / 1e6
 
         def progress(received: int) -> None:
-            done = f"{received / 1e6:.1f}".replace(".", ",")
-            reporter.progress(0.9 * received / package.size, f"Téléchargement : {done} Mo sur {total:.1f} Mo".replace(".", ","))
+            done = tr("Téléchargement : {0:.1f} Mo sur {1:.1f} Mo", received / 1e6, total)
+            reporter.progress(0.9 * received / package.size, decimal(done))
 
         log.info("Téléchargement de la version %s (%s)", release.label, package.name)
         download(package.url, target, package.size, cancel, progress)
-        reporter.progress(0.92, "Vérification du fichier reçu…")
+        reporter.progress(0.92, tr("Vérification du fichier reçu…"))
         check_package(target, release, package)
         cancel.raise_if_cancelled()
-        reporter.progress(0.97, "Mise en place…")
+        reporter.progress(0.97, tr("Mise en place…"))
         if form is Form.INSTALLED:
             start_installer(target, Path(sys.executable).parent)
         else:
             replace_portable(target, Path(sys.executable))
-        reporter.progress(1.0, "Redémarrage…")
+        reporter.progress(1.0, tr("Redémarrage…"))
 
     return job
 
@@ -151,7 +152,7 @@ class UpdateDialog(QDialog):
         self._updater = updater
         self._pending = pending or (lambda: 0)
         self._worker: JobWorker | None = None
-        self.setWindowTitle("Mise à jour")
+        self.setWindowTitle(tr("Mise à jour"))
         self.setMinimumWidth(560)
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 20, 24, 18)
@@ -170,9 +171,9 @@ class UpdateDialog(QDialog):
         for widget in (self.headline, self.details, self.notes, self.warning, self.progress, self.step):
             root.addWidget(widget)
         buttons = QHBoxLayout()
-        self.page_button = make_button("Ouvrir la page de téléchargement", "flat")
-        self.close_button = make_button("Fermer")
-        self.install_button = make_button("Mettre à jour et redémarrer", "primary")
+        self.page_button = make_button(tr("Ouvrir la page de téléchargement"), "flat")
+        self.close_button = make_button(tr("Fermer"))
+        self.install_button = make_button(tr("Mettre à jour et redémarrer"), "primary")
         buttons.addWidget(self.page_button)
         buttons.addStretch(1)
         buttons.addWidget(self.close_button)
@@ -190,29 +191,29 @@ class UpdateDialog(QDialog):
         found = updater.state == "available" and release is not None
         package = updater.package() if found else None
         warnings: list[str] = []
-        details = f"Vous avez la version {APP_VERSION}."
+        details = tr("Vous avez la version {0}.", APP_VERSION)
         if found and release is not None:
-            headline = f"Version {release.label} disponible"
+            headline = tr("Version {0} disponible", release.label)
             self.notes.document().setMarkdown(
-                release.notes or "*L'auteur n'a pas décrit les nouveautés.*", QTextDocument.MarkdownFeature.MarkdownNoHTML
+                release.notes or tr("*L'auteur n'a pas décrit les nouveautés.*"), QTextDocument.MarkdownFeature.MarkdownNoHTML
             )
-            details += " Vos réglages, vos addons et vos remplacements seront conservés."
+            details += tr(" Vos réglages, vos addons et vos remplacements seront conservés.")
             if release.test:
-                warnings.append("Version d'essai : elle n'est pas encore proposée aux autres joueurs.")
+                warnings.append(tr("Version d'essai : elle n'est pas encore proposée aux autres joueurs."))
             if updater.form is Form.SOURCE:
-                warnings.append("Le logiciel est lancé depuis son code source : il ne peut pas se remplacer lui-même.")
+                warnings.append(tr("Le logiciel est lancé depuis son code source : il ne peut pas se remplacer lui-même."))
             elif package is None:
-                warnings.append(f"Aucun fichier n'a été publié pour la version {updater.form.value} du logiciel.")
+                warnings.append(tr("Aucun fichier n'a été publié pour la version {0} du logiciel.", updater.form.value))
             waiting = self._pending()
             if waiting:
-                what = "1 modification en attente sera perdue" if waiting == 1 else f"{waiting} modifications en attente seront perdues"
-                warnings.append(f"{what} : appliquez-la d'abord." if waiting == 1 else f"{what} : appliquez-les d'abord.")
+                what = tr("1 modification en attente sera perdue") if waiting == 1 else tr("{0} modifications en attente seront perdues", waiting)
+                warnings.append(tr("{0} : appliquez-la d'abord.", what) if waiting == 1 else tr("{0} : appliquez-les d'abord.", what))
         else:
             headline, text = {
-                "checking": ("Recherche d'une mise à jour…", ""),
-                "failed": ("Recherche impossible", updater.problem),
-                "latest": ("Vous avez la dernière version", ""),
-            }.get(updater.state, ("Mise à jour", ""))
+                "checking": (tr("Recherche d'une mise à jour…"), ""),
+                "failed": (tr("Recherche impossible"), updater.problem),
+                "latest": (tr("Vous avez la dernière version"), ""),
+            }.get(updater.state, (tr("Mise à jour"), ""))
             details = f"{details} {text}".strip()
         self.headline.setText(headline)
         self.details.setText(details)
@@ -221,7 +222,7 @@ class UpdateDialog(QDialog):
         self.notes.setVisible(found)
         self.progress.hide()
         self.step.hide()
-        self.close_button.setText("Plus tard" if package else "Fermer")
+        self.close_button.setText(tr("Plus tard") if package else tr("Fermer"))
         self.close_button.setEnabled(True)
         self.install_button.setVisible(package is not None)
         self.install_button.setEnabled(True)
@@ -237,14 +238,14 @@ class UpdateDialog(QDialog):
     def install(self) -> None:
         self._worker = self._updater.install(self._on_progress, self._on_failed)
         if self._worker is None:
-            self._on_failed("Une autre opération est en cours : attendez qu'elle se termine.")
+            self._on_failed(tr("Une autre opération est en cours : attendez qu'elle se termine."))
             return
         self.warning.hide()
         self.install_button.setEnabled(False)
-        self.close_button.setText("Annuler")
+        self.close_button.setText(tr("Annuler"))
         self.progress.setValue(0)
         self.progress.show()
-        self.step.setText("Connexion à GitHub…")
+        self.step.setText(tr("Connexion à GitHub…"))
         self.step.show()
         self.adjustSize()
 
@@ -262,7 +263,7 @@ class UpdateDialog(QDialog):
         self._worker = None
         self.refresh()
         if not cancelled:
-            self.warning.setText(f"⚠  {message}\nVotre version actuelle n'a pas été modifiée : elle fonctionne toujours.")
+            self.warning.setText(tr("⚠  {0}\nVotre version actuelle n'a pas été modifiée : elle fonctionne toujours.", message))
             self.warning.show()
             self.adjustSize()
 
@@ -270,7 +271,7 @@ class UpdateDialog(QDialog):
         if self._worker is not None:
             self._worker.request_cancel()
             self.close_button.setEnabled(False)
-            self.step.setText("Annulation…")
+            self.step.setText(tr("Annulation…"))
         else:
             self.reject()
 
@@ -290,7 +291,7 @@ class UpdateBadge(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 0, 0, 0)
         layout.setSpacing(1)
-        self.version = hint_label(f"Version {APP_VERSION}", wrap=False)
+        self.version = hint_label(tr("Version {0}", APP_VERSION), wrap=False)
         self.button = make_button("", "link")
         layout.addWidget(self.version)
         layout.addWidget(self.button)
@@ -301,8 +302,8 @@ class UpdateBadge(QWidget):
     def refresh(self) -> None:
         release = self._updater.release
         found = self._updater.state == "available" and release is not None
-        self.button.setText(f"Installer la version {release.label}" if found and release else "Rechercher une mise à jour")
+        self.button.setText(tr("Installer la version {0}", release.label) if found and release else tr("Rechercher une mise à jour"))
         set_property(self.button, "variant", "accent" if found else "link")
-        self.version.setText(f"Version {APP_VERSION}" + (" · à jour" if self._updater.state == "latest" else ""))
+        self.version.setText(tr("Version {0}", APP_VERSION) + (tr(" · à jour") if self._updater.state == "latest" else ""))
         self.version.setStyleSheet(f"color: {COLORS['ok']};" if self._updater.state == "latest" else "")
-        self.button.setToolTip(f"Installer la nouvelle version de {APP_NAME}" if found else "Demander à GitHub s'il existe une version plus récente")
+        self.button.setToolTip(tr("Installer la nouvelle version de {0}", APP_NAME) if found else tr("Demander à GitHub s'il existe une version plus récente"))

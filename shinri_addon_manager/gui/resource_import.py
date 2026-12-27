@@ -22,6 +22,7 @@ from ..core.resource_builder import Fit, ResourceSource
 from ..core.resources import Resource, ResourceIndex, is_picture, is_sound, plain
 from ..core.sounds import Sound
 from ..core.workshop_addon import OpenedAddon
+from ..i18n import tr
 from .context import AppContext
 from .game import GameWatcher
 from .pictures import PictureView, Shown
@@ -79,17 +80,17 @@ class ImportDialog(QDialog):
         self._player = SoundPlayer(self)
         self._reader = LatestTask(ctx, self)
         self._reader.done.connect(self._on_preview)
-        self.setWindowTitle("Importer un addon ou un dossier" if resource is None else f"Remplacer « {resource.title} »")
+        self.setWindowTitle(tr("Importer un addon ou un dossier") if resource is None else tr("Remplacer « {0} »", resource.title))
         self.resize(940, 660)
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 18, 22, 18)
         root.setSpacing(12)
         self.bar = JobBar(ctx)
-        self.link = AddonLink(ctx, game, self.bar, "Lien de l'addon sur le Steam Workshop")
+        self.link = AddonLink(ctx, game, self.bar, tr("Lien de l'addon sur le Steam Workshop"))
         row = QHBoxLayout()
         row.setSpacing(10)
         row.addWidget(self.link, 1)
-        self.folder = make_button("Choisir un dossier", tooltip="Dossier qui contient « materials » ou « sound »")
+        self.folder = make_button(tr("Choisir un dossier"), tooltip=tr("Dossier qui contient « materials » ou « sound »"))
         row.addWidget(self.folder, 0, Qt.AlignmentFlag.AlignBottom)
         root.addLayout(row)
         root.addWidget(self.bar)
@@ -103,23 +104,23 @@ class ImportDialog(QDialog):
         self.headline = text_label("", "headline")
         left.addWidget(self.headline)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Chercher…")
+        self.search.setPlaceholderText(tr("Chercher…"))
         self.search.setClearButtonEnabled(True)
         left.addWidget(self.search)
         self.list = QListWidget()
         left.addWidget(self.list, 1)
         picks = QHBoxLayout()
-        self.every, self.none = make_button("Tout cocher", "link"), make_button("Tout décocher", "link")
+        self.every, self.none = make_button(tr("Tout cocher"), "link"), make_button(tr("Tout décocher"), "link")
         picks.addWidget(self.every)
         picks.addWidget(self.none)
         picks.addStretch(1)
         left.addLayout(picks)
         body.addLayout(left, 1)
         right = QVBoxLayout()
-        right.addWidget(section_label("Aperçu"))
+        right.addWidget(section_label(tr("Aperçu")))
         self.preview = QStackedWidget()
         self.picture = PictureView(280, 280)
-        self.play = make_button("▶  Écouter")
+        self.play = make_button(tr("▶  Écouter"))
         self.play.setEnabled(False)
         host = QWidget()
         column = QVBoxLayout(host)
@@ -141,8 +142,8 @@ class ImportDialog(QDialog):
         root.addWidget(self._spring, 1)
         foot = QHBoxLayout()
         foot.addStretch(1)
-        cancel = make_button("Annuler")
-        self.ok = make_button("Préparer le remplacement", "primary")
+        cancel = make_button(tr("Annuler"))
+        self.ok = make_button(tr("Préparer le remplacement"), "primary")
         self.ok.setEnabled(False)
         foot.addWidget(cancel)
         foot.addWidget(self.ok)
@@ -158,7 +159,7 @@ class ImportDialog(QDialog):
         self.every.clicked.connect(lambda: self._check(True))
         self.none.clicked.connect(lambda: self._check(False))
         self.play.clicked.connect(self._on_play)
-        self._player.changed.connect(lambda: self.play.setText("■  Arrêter" if self._player.key else "▶  Écouter"))
+        self._player.changed.connect(lambda: self.play.setText(tr("■  Arrêter") if self._player.key else tr("▶  Écouter")))
         self._sound: Sound | None = None
         cancel.clicked.connect(self.reject)
         self.ok.clicked.connect(self._on_ok)
@@ -170,7 +171,7 @@ class ImportDialog(QDialog):
         self.show_content(addon.content, Origin(addon.title, addon.workshop_id))
 
     def _choose_folder(self) -> None:
-        name = QFileDialog.getExistingDirectory(self, "Dossier qui contient « materials » ou « sound »")
+        name = QFileDialog.getExistingDirectory(self, tr("Dossier qui contient « materials » ou « sound »"))
         if name:
             self.open_folder(Path(name))
 
@@ -178,7 +179,7 @@ class ImportDialog(QDialog):
         root = game_root(folder)
         try:
             if root is None:
-                raise SamError("Ce dossier ne contient ni « materials » ni « sound ».")
+                raise SamError(tr("Ce dossier ne contient ni « materials » ni « sound »."))
             content = FolderContent(root, folder.name)
         except (SamError, OSError) as exc:
             self.banner.show_message("err", str(exc))
@@ -201,9 +202,9 @@ class ImportDialog(QDialog):
         self.list.blockSignals(False)
         count = self.list.count()
         if self._resource is None:
-            self.headline.setText(f"« {origin.label} » remplace {count} ressource{'s' if count > 1 else ''} du jeu")
+            self.headline.setText(tr("« {0} » remplace {1} ressource{2} du jeu", origin.label, count, 's' if count > 1 else ''))
         else:
-            self.headline.setText(f"« {origin.label} » : {count} fichier{'s' if count > 1 else ''} possible{'s' if count > 1 else ''}")
+            self.headline.setText(tr("« {0} » : {1} fichier{2} possible{2}", origin.label, count, 's' if count > 1 else ''))
         for button in (self.every, self.none):
             button.setVisible(self._resource is None)
         self.body.setVisible(bool(count))
@@ -211,8 +212,10 @@ class ImportDialog(QDialog):
         if count:
             self.list.setCurrentRow(0)
         else:
-            what = "ne remplace aucune ressource du jeu" if self._resource is None else "ne contient aucun fichier utilisable ici"
-            self.banner.show_message("warn", f"« {origin.label} » {what}.")
+            self.banner.show_message(
+                "warn", tr("« {0} » ne remplace aucune ressource du jeu.", origin.label) if self._resource is None
+                else tr("« {0} » ne contient aucun fichier utilisable ici.", origin.label),
+            )
         self._refresh()
 
     def _rows(self, content: Content) -> list[tuple[str, str, str]]:
@@ -221,11 +224,11 @@ class ImportDialog(QDialog):
             found = [self._index.get(path) for path in content.names()]
             rows = sorted((r for r in found if r is not None), key=lambda r: (r.kind.label, r.place, r.title, r.path))
             return [(
-                r.path, r.title, f"{r.kind.label} · {r.place}" + (" · remplacera votre réglage actuel" if r.path in self._taken else ""),
+                r.path, r.title, f"{r.kind.label} · {r.place}" + (tr(" · remplacera votre réglage actuel") if r.path in self._taken else ""),
             ) for r in rows]
         same = is_sound if self._resource.sound else is_picture if self._resource.picture else lambda p: p.endswith(self._resource.suffix)
         paths = sorted((p for p in content.names() if same(p)), key=lambda p: (p != self._resource.path, p))
-        return [(p, p.rsplit("/", 1)[-1], "Prévu pour cette ressource" if p == self._resource.path else p.rpartition("/")[0]) for p in paths]
+        return [(p, p.rsplit("/", 1)[-1], tr("Prévu pour cette ressource") if p == self._resource.path else p.rpartition("/")[0]) for p in paths]
 
     # ------------------------------------------------------------------ choix
 
@@ -256,7 +259,7 @@ class ImportDialog(QDialog):
     def _refresh(self) -> None:
         count = len(self.chosen)
         self.ok.setEnabled(bool(count))
-        self.ok.setText("Préparer le remplacement" if count <= 1 else f"Préparer les {count} remplacements")
+        self.ok.setText(tr("Préparer le remplacement") if count <= 1 else tr("Préparer les {0} remplacements", count))
 
     def _on_item(self, item: QListWidgetItem | None) -> None:
         self._player.stop()
@@ -282,7 +285,7 @@ class ImportDialog(QDialog):
         if self._player.key:
             self._player.stop()
         elif self._sound is not None:
-            self._player.play("aperçu", self._sound)
+            self._player.play(tr("aperçu"), self._sound)
 
     def _on_ok(self) -> None:
         assert self._content is not None

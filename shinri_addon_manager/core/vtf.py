@@ -10,6 +10,7 @@ import struct
 from array import array
 from dataclasses import dataclass
 
+from ..i18n import tr
 from .errors import SamError
 
 HEAD_SIZE = 512  # suffisant pour l'en-tête et la table des ressources
@@ -96,15 +97,15 @@ def read_info(head: bytes) -> VtfInfo:
         (magic, major, minor, header_size, width, height, flags, frames, _first, _r, _g, _b, _bump, format_id, levels,
          low_format, low_width, low_height, depth) = _HEADER.unpack_from(head, 0)
     except struct.error as exc:
-        raise InvalidTextureError("Image du jeu tronquée.") from exc
+        raise InvalidTextureError(tr("Image du jeu tronquée.")) from exc
     if magic != b"VTF\0" or major != 7 or minor > 6:
-        raise InvalidTextureError("Ce fichier n'est pas une image du moteur Source (VTF).")
+        raise InvalidTextureError(tr("Ce fichier n'est pas une image du moteur Source (VTF)."))
     if format_id not in _FORMATS:
-        raise InvalidTextureError(f"Format d'image non pris en charge (n° {format_id}).")
+        raise InvalidTextureError(tr("Format d'image non pris en charge (n° {0}).", format_id))
     if not (0 < width <= _MAX_SIDE and 0 < height <= _MAX_SIDE) or frames < 1:
-        raise InvalidTextureError("Image du jeu abîmée (dimensions impossibles).")
+        raise InvalidTextureError(tr("Image du jeu abîmée (dimensions impossibles)."))
     if flags & _ENVMAP or (minor >= 2 and depth > 1):
-        raise InvalidTextureError("Cette texture n'est pas une image simple.")
+        raise InvalidTextureError(tr("Cette texture n'est pas une image simple."))
     data_at = header_size + (_stored_size(low_format, low_width, low_height) if low_format in _FORMATS and low_width else 0)
     if minor >= 3:
         count = struct.unpack_from("<I", head, 68)[0] if len(head) >= 72 else 0
@@ -120,13 +121,13 @@ def decode(info: VtfInfo, raw: bytes, width: int, height: int) -> bytes:
     codec = _codec()
     fmt = codec.ImageFormats[info.format]
     if len(raw) < _stored_size(info.format_id, width, height):
-        raise InvalidTextureError("Image du jeu tronquée.")
+        raise InvalidTextureError(tr("Image du jeu tronquée."))
     raw = raw.ljust(fmt.frame_size(width, height), b"\0")
     pixels = array("B", bytes(4 * width * height))
     try:
         codec._format_funcs.load(fmt, pixels, raw, width, height)
     except Exception as exc:  # noqa: BLE001 - la bibliothèque lève des erreurs variées sur un fichier abîmé
-        raise InvalidTextureError("Image du jeu illisible.", detail=str(exc)) from exc
+        raise InvalidTextureError(tr("Image du jeu illisible."), detail=str(exc)) from exc
     return pixels.tobytes()
 
 

@@ -12,6 +12,9 @@ pytest.importorskip("PySide6")
 
 from shinri_addon_manager.constants import REPLACEMENT_PREFIX
 from shinri_addon_manager.core import folder_swap
+from shinri_addon_manager.core.accessories import Choice
+from shinri_addon_manager.core.bodyparts import ModelFiles
+from shinri_addon_manager.core.content import FolderContent
 from shinri_addon_manager.core.errors import AddonNotFound, InstallError
 from shinri_addon_manager.core.game_files import load_catalog
 from shinri_addon_manager.core.images import opaque_box, read_image
@@ -26,6 +29,7 @@ from shinri_addon_manager.core.replacements import (
     Replacement,
     ReplacementEngine,
     active_replacements,
+    stuck_accessories,
 )
 from shinri_addon_manager.core.reporter import CancelToken, ListReporter
 from shinri_addon_manager.core.sprite_builder import SpriteBuilder, SpriteSource
@@ -34,6 +38,7 @@ from shinri_addon_manager.core.steam_pages import SteamPages
 from shinri_addon_manager.core.vtf import read_info
 from shinri_addon_manager.core.workshop_addon import IsCollection, open_addon
 
+from .engine import Engine, groups, set_bodygroup
 from .test_models import _Memory
 from .gamekit import (
     KOTOKO,
@@ -48,6 +53,7 @@ from .gamekit import (
     player_addon,
     png,
     snapshot,
+    yuma_addon,
 )
 
 PACK, SPRITES = "3800000101", "3800000102"
@@ -197,6 +203,80 @@ def test_mesh_variants_of_the_original_are_covered(game):
     game.engine.catalog = game.catalog
     game.replace_model("Miku")
     assert b"Miku" in game.seen(KOTOKO_MODEL.replace(".mdl", ".sw.vtx"))
+
+
+def in_game(game, folder: str, character) -> tuple[ModelFiles, bytes]:
+    """(modèle que le jeu charge sur le PC du joueur, modèle d'origine : celui du serveur)."""
+    stem, content = character.base.model.removesuffix(".mdl"), FolderContent(game.steam.addons / folder)
+    meshes = {suffix: content.read(stem + suffix) for suffix in (".dx90.vtx", ".sw.vtx")}
+    return ModelFiles(content.read(f"{stem}.mdl"), content.read(f"{stem}.vvd"), meshes), game.catalog.game.read(f"{stem}.mdl")
+
+
+def looks(files: ModelFiles, body: int):
+    return [Engine(files.mdl, files.vvd, vtx).draw(body) for vtx in files.vtx.values()]
+
+
+def test_accessories_come_off_in_game_as_in_the_inventory(game):
+    """Le personnage d'origine a un chapeau (3 versions) et un sac (2) : ceux de Yuma prennent leur place."""
+    game.steam.add_gma(PACK, yuma_addon(), title="Rain Code")
+    addon = game.open(PACK)
+    info = addon.models.usable[0]
+    plan = game.engine.plan_model(addon, info, game.kotoko, [game.kotoko.base])
+    assert [a.name for a in plan.accessories] == ["hat", "raincoat", "tears"]
+    assert "Dans l'inventaire du jeu, vous pourrez changer « hat » et « raincoat »." in plan.details()
+    record = game.engine.apply_model(plan)[0]
+    files, server = in_game(game, record.folder, game.kotoko)
+    sliders = {g.name: (index, g.options) for index, g in enumerate(groups(files.mdl)) if g.options > 1}
+    assert sliders == {"raincoat": (1, 3), "hat": (2, 2)}  # à la place du « chapeau » (3 versions) et du « sac » (2)
+    seen = []
+    for coat in range(3):
+        for hat in range(2):
+            preview = set_bodygroup(files.mdl, set_bodygroup(files.mdl, 0, 1, coat), 2, hat)
+            sent = set_bodygroup(server, set_bodygroup(server, 0, 1, coat), 2, hat)
+            assert looks(files, preview) == looks(files, sent)
+            seen.append(str(looks(files, sent)))
+    assert len(set(seen)) == 6
+    # Le joueur préfère un autre départ, et ne veut pas que la cape bouge
+    chosen = {2: Choice(1, True), 3: Choice(2, False), 4: Choice(1, False)}
+    plan = game.engine.plan_model(addon, info, game.kotoko, [game.kotoko.base], chosen)
+    assert "« hat »" in " ".join(plan.details()) and "raincoat" not in " ".join(plan.wearing())
+    game.engine.apply_model(plan)
+    record = active_replacements(game.steam.addons)[0]
+    assert dict(record.choices) == chosen and [a.name for a in record.accessories] == ["hat", "raincoat", "tears"]
+    assert [(s.index, s.options) for s in record.switches] == [(1, 3), (2, 2)]
+    files, _server = in_game(game, record.folder, game.kotoko)
+    assert [g.name for g in groups(files.mdl) if g.options > 1] == ["hat"]
+    game.engine.restore_model(KOTOKO)
+    assert not active_replacements(game.steam.addons)
+
+
+def test_accessories_set_by_an_older_version_are_spotted(game):
+    game.steam.add_gma(PACK, yuma_addon(), title="Rain Code")
+    addon = game.open(PACK)
+    game.engine.apply_model(game.engine.plan_model(addon, addon.models.usable[0], game.kotoko, [game.kotoko.base]))
+    path = game.steam.addons / MODEL_DIR / RECORD_FILE
+    assert not stuck_accessories(game.steam.addons, active_replacements(game.steam.addons)[0])
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for key in ("accessories", "switches", "choices"):
+        del data[key]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    old = active_replacements(game.steam.addons)[0]
+    assert old.accessories is None and stuck_accessories(game.steam.addons, old)
+    assert not stuck_accessories(None, old) and not stuck_accessories(game.steam.addons.parent, old)
+
+
+def test_model_whose_accessories_cannot_be_prepared_still_works(game):
+    """Fichiers que l'on ne sait pas réorganiser : le modèle est posé comme avant, tout figé, et on le dit."""
+    files = yuma_addon()
+    vvd = "models/raincode/yuma/yuma.vvd"
+    files[vvd] = files[vvd][:64] + b"abime"
+    game.steam.add_gma(PACK, files, title="Rain Code")
+    addon = game.open(PACK)
+    plan = game.engine.plan_model(addon, addon.models.usable[0], game.kotoko, [game.kotoko.base])
+    assert not plan.accessories and any("n'ont pas pu être préparés" in i.text for i in plan.issues)
+    game.engine.apply_model(plan)
+    model = parse_model((game.steam.addons / MODEL_DIR).joinpath(*KOTOKO_MODEL.split("/")).read_bytes())
+    assert all((value // g.base) % g.options == 0 for g in model.bodygroups for value in range(6))
 
 
 def test_paths_stay_short_enough_for_the_game(game, monkeypatch):

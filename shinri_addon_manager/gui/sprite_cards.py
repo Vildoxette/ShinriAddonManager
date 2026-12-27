@@ -15,6 +15,7 @@ from ..core.images import IMAGE_SUFFIXES
 from ..core.replacements import Origin
 from ..core.sprite_builder import SpriteSource
 from ..core.sprites import TALL, Slot
+from ..i18n import tr
 from .context import AppContext
 from .photos import Photo
 from .pictures import PairView, Shown
@@ -27,9 +28,9 @@ LEAST_HEIGHT, MOST_HEIGHT = 170, 600
 class State(Enum):
     """Où en est une image du personnage."""
 
-    ORIGINAL = "Original"
-    PENDING = "Modification en attente"
-    ACTIVE = "Actif"
+    ORIGINAL = tr("Original")
+    PENDING = tr("Modification en attente")
+    ACTIVE = tr("Actif")
 
 
 @dataclass(eq=False)
@@ -70,16 +71,16 @@ class LookBar(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
-        self.views = Segments(["Personnage entier", "Visage"])
-        self.views.setToolTip("« Visage » cadre les deux images sur la tête : idéal pour distinguer deux expressions proches")
+        self.views = Segments([tr("Personnage entier"), tr("Visage")])
+        self.views.setToolTip(tr("« Visage » cadre les deux images sur la tête : idéal pour distinguer deux expressions proches"))
         self.views.mark(int(ctx.settings.sprite_faces))
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.setRange(LEAST_HEIGHT, MOST_HEIGHT)
         self.slider.setValue(ctx.settings.sprite_height or _usual_height())
         self.slider.setFixedWidth(130)
-        self.slider.setToolTip("Taille des images")
+        self.slider.setToolTip(tr("Taille des images"))
         layout.addWidget(self.views)
-        layout.addWidget(hint_label("Taille", wrap=False))
+        layout.addWidget(hint_label(tr("Taille"), wrap=False))
         layout.addWidget(self.slider)
         self.views.changed.connect(self._on_view)
         self.slider.valueChanged.connect(self._on_size)
@@ -138,14 +139,14 @@ class PairCard(QFrame):
         head.addWidget(self.title, 1)
         head.addWidget(self.badge)
         layout.addLayout(head)
-        self.include = QCheckBox("Inclure cette expression" if slot is None or slot.is_expression else "Inclure cette image")
+        self.include = QCheckBox(tr("Inclure cette expression") if slot is None or slot.is_expression else tr("Inclure cette image"))
         self.include.setVisible(selectable)
         layout.addWidget(self.include)
         self.pair = PairView()
         layout.addWidget(self.pair)
         names = QHBoxLayout()
         names.setSpacing(PairView.GAP)
-        self.left_name, self.right_name = hint_label("Original", wrap=False), hint_label("", wrap=False)
+        self.left_name, self.right_name = hint_label(tr("Original"), wrap=False), hint_label("", wrap=False)
         for label in (self.left_name, self.right_name):
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             names.addWidget(label, 1)
@@ -155,11 +156,11 @@ class PairCard(QFrame):
         layout.addWidget(self.note)
         backdrop = QHBoxLayout()
         backdrop.setSpacing(12)
-        self.keep = QCheckBox("Garder le décor")
-        self.keep.setToolTip("Utiliser l'image telle qu'elle est")
+        self.keep = QCheckBox(tr("Garder le décor"))
+        self.keep.setToolTip(tr("Utiliser l'image telle qu'elle est"))
         self.review = make_button("", "link")
         self.backdrop_note = hint_label("")
-        self.framing = make_button("Ajuster le cadrage", "link", tooltip="Taille et place du personnage en jeu")
+        self.framing = make_button(tr("Ajuster le cadrage"), "link", tooltip=tr("Taille et place du personnage en jeu"))
         self.framing.hide()
         links = QHBoxLayout()
         links.setSpacing(14)
@@ -174,7 +175,7 @@ class PairCard(QFrame):
         layout.addStretch(1)
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
-        self.pick = make_button("Choisir une image", "small")
+        self.pick = make_button(tr("Choisir une image"), "small")
         self.undo = make_button("", "small")
         self.undo.hide()
         buttons.addWidget(self.pick)
@@ -207,21 +208,21 @@ class PairCard(QFrame):
 
     def show_state(
         self, state: State, left: Shown | None, right: Shown | None, name: str = "", *, has_original: bool = True,
-        loading: bool = False, note: str = "", empty: str = "Aucun remplacement",
+        loading: bool = False, note: str = "", empty: str = tr("Aucun remplacement"),
     ) -> None:
         """Fiche du personnage. ``name`` : provenance de l'image de droite."""
-        absent = "Ce personnage n'en a pas" if not has_original else "…" if loading else "Image illisible"
+        absent = tr("Ce personnage n'en a pas") if not has_original else "…" if loading else tr("Image illisible")
         self.pair.set_pair(left, right, (absent, empty if state is State.ORIGINAL or not name else "…"))
         tone = {State.PENDING: "wait", State.ACTIVE: "on"}.get(state, "")
         self.badge.setText(f"● {state.value}" if tone else "")
         self.badge.setVisible(bool(tone))
         set_property(self.badge, "tone", tone)
         set_property(self, "tone", tone)
-        self.pick.setText("Choisir une image" if state is State.ORIGINAL else "Changer d'image")
+        self.pick.setText(tr("Choisir une image") if state is State.ORIGINAL else tr("Changer d'image"))
         self.undo.setVisible(state is not State.ORIGINAL)
-        self.undo.setText("Annuler" if state is State.PENDING else "Restaurer l'original" if has_original else "Retirer")
+        self.undo.setText(tr("Annuler") if state is State.PENDING else tr("Restaurer l'original") if has_original else tr("Retirer"))
         self.undo.setToolTip(
-            "Oublier ce choix : rien n'a encore changé en jeu" if state is State.PENDING else "Revenir à l'image du jeu"
+            tr("Oublier ce choix : rien n'a encore changé en jeu") if state is State.PENDING else tr("Revenir à l'image du jeu")
         )
         self._show_texts(name, note)
 
@@ -229,19 +230,19 @@ class PairCard(QFrame):
         self, left: Shown | None, right: Shown | None, name: str, *, included: bool, usable: bool, note: str = ""
     ) -> None:
         """Import. ``usable`` : une image est associée à cet emplacement."""
-        self.pair.set_pair(left, right, ("…", "…" if usable else "Pas d'image dans ce pack"))
+        self.pair.set_pair(left, right, ("…", "…" if usable else tr("Pas d'image dans ce pack")))
         self.include.setVisible(usable)
         self.include.setChecked(included)
         set_property(self, "tone", "wait" if included and usable else "")
-        self.pick.setText("Changer d'image" if usable else "Choisir dans le pack")
+        self.pick.setText(tr("Changer d'image") if usable else tr("Choisir dans le pack"))
         self._show_texts(name, note)
 
     def show_loose(self, right: Shown | None, name: str) -> None:
         """Import : image sans correspondance."""
-        self.pair.set_pair(None, right, ("Quelle image\nremplace-t-elle ?", "…"))
+        self.pair.set_pair(None, right, (tr("Quelle image\nremplace-t-elle ?"), "…"))
         self.left_name.setText("")
         self.include.hide()
-        self.pick.setText("Choisir ce qu'elle remplace")
+        self.pick.setText(tr("Choisir ce qu'elle remplace"))
         self._show_texts(name, "")
 
     def _show_texts(self, name: str, note: str) -> None:
@@ -261,7 +262,7 @@ class PairCard(QFrame):
         self.backdrop_note.setText(photo.note if photo is not None else "")
         self.backdrop_note.setVisible(photo is not None and bool(photo.note))
         cut = transparent or (photo is not None and photo.backdrop is not None and photo.backdrop.kind == "transparent")
-        self.review.setText("Retoucher le détourage" if removed or cut else "Supprimer le fond")
+        self.review.setText(tr("Retoucher le détourage") if removed or cut else tr("Supprimer le fond"))
         if photo is not None:
             self.keep.setChecked(photo.keep)
 
@@ -310,7 +311,7 @@ class Section(QWidget):
         self.host = QWidget()
         self.flow = FlowLayout(self.host, 12, even=True)
         layout.addWidget(self.host)
-        self.fold_button = make_button("Afficher", "link")
+        self.fold_button = make_button(tr("Afficher"), "link")
         self.fold_button.setVisible(folded)
         self.fold_button.clicked.connect(self._toggle)
         self.host.setVisible(not folded)
@@ -333,7 +334,7 @@ class Section(QWidget):
 
     def _toggle(self) -> None:
         self.host.setVisible(self.folded)
-        self.fold_button.setText("Afficher" if self.folded else "Masquer")
+        self.fold_button.setText(tr("Afficher") if self.folded else tr("Masquer"))
         if not self.folded:
             self.unfolded.emit()
 

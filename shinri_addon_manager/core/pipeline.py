@@ -32,6 +32,7 @@ from ..constants import (
     WORK_DIR_NAME,
     WORK_PREFIX,
 )
+from ..i18n import tr
 from .characters import characters_changed
 from .config import Settings
 from .environment import normalize_addons_dir
@@ -104,20 +105,24 @@ _WEIGHTS: dict[SourceKind, list[tuple[str, float]]] = {
 }
 
 NOT_FOUND_MESSAGE = (
-    "Addon introuvable dans les fichiers Steam : il n'est pas encore téléchargé (ou vous n'y êtes pas abonné)."
+    tr("Addon introuvable dans les fichiers Steam : il n'est pas encore téléchargé (ou vous n'y êtes pas abonné).")
 )
 UNKNOWN_LINK_MESSAGE = (
-    "Addon introuvable dans les fichiers Steam. S'il s'agit d'une collection, une connexion Internet est nécessaire pour "
-    "en lire le contenu : vérifiez-la, puis réessayez."
+    tr(
+        "Addon introuvable dans les fichiers Steam. S'il s'agit d'une collection, une connexion Internet est nécessaire pour "
+        "en lire le contenu : vérifiez-la, puis réessayez."
+    )
 )
-BASE_GAME_MESSAGE = "Fait déjà partie de Shinri Trial : le jeu le charge lui-même, il ne faut pas l'installer."
+BASE_GAME_MESSAGE = tr("Fait déjà partie de Shinri Trial : le jeu le charge lui-même, il ne faut pas l'installer.")
 # Steam laisse souvent un dossier vide derrière lui après un désabonnement.
 EMPTY_FOLDER_MESSAGE = (
-    "Addon non téléchargé : Steam n'a gardé qu'un dossier vide (désabonnement, ou téléchargement pas encore "
-    "terminé). Abonnez-vous à l'addon sur le Workshop, laissez Steam le télécharger, puis réessayez."
+    tr(
+        "Addon non téléchargé : Steam n'a gardé qu'un dossier vide (désabonnement, ou téléchargement pas encore "
+        "terminé). Abonnez-vous à l'addon sur le Workshop, laissez Steam le télécharger, puis réessayez."
+    )
 )
 DOWNLOADING_MESSAGE = (
-    "Steam est en train de télécharger cet addon : attendez la fin du téléchargement, puis réessayez."
+    tr("Steam est en train de télécharger cet addon : attendez la fin du téléchargement, puis réessayez.")
 )
 
 
@@ -272,17 +277,17 @@ def recover_interrupted_installs(addons_dir: Path, quarantine_dir: Path | None =
         try:
             if match["kind"] == STAGING_MARKER:
                 remove_tree(path)
-                messages.append(f"Brouillon d'une installation interrompue supprimé : {entry.name}")
+                messages.append(tr("Brouillon d'une installation interrompue supprimé : {0}", entry.name))
             elif not os.path.lexists(final):
                 os.rename(long_path(path), long_path(final))
-                messages.append(f"Ancienne version de « {match['base']} » restaurée après une installation interrompue.")
+                messages.append(tr("Ancienne version de « {0} » restaurée après une installation interrompue.", match['base']))
             elif quarantine_dir is not None:
                 quarantine_dir.mkdir(parents=True, exist_ok=True)
                 target = quarantine_dir / f"{entry.name}"
                 shutil.move(os.fspath(path), os.fspath(target))
-                messages.append(f"Ancienne version de « {match['base']} » mise de côté dans {target}.")
+                messages.append(tr("Ancienne version de « {0} » mise de côté dans {1}.", match['base'], target))
         except OSError as exc:
-            messages.append(f"Nettoyage impossible pour « {entry.name} » : {describe_oserror(exc, path)}")
+            messages.append(tr("Nettoyage impossible pour « {0} » : {1}", entry.name, describe_oserror(exc, path)))
     return messages
 
 
@@ -401,10 +406,12 @@ class AddonPipeline:
                 existing.append(candidate)
         if not existing:
             raise ConfigError(
-                "Le dossier Workshop de Garry's Mod est introuvable.",
+                tr("Le dossier Workshop de Garry's Mod est introuvable."),
                 hint=(
-                    "Steam ne crée « steamapps\\workshop\\content\\4000 » qu'après votre premier abonnement à un addon. "
-                    "Vérifiez le chemin dans les Paramètres."
+                    tr(
+                        "Steam ne crée « steamapps\\workshop\\content\\4000 » qu'après votre premier abonnement à un addon. "
+                        "Vérifiez le chemin dans les Paramètres."
+                    )
                 ),
             )
         return existing
@@ -413,23 +420,25 @@ class AddonPipeline:
         addons = normalize_addons_dir(self.settings.shinri_addons_dir)
         if addons is None:
             raise ConfigError(
-                "Le dossier addons de Shinri Trial n'est pas défini.",
-                hint="Indiquez-le dans les Paramètres (Shinri Trial Host\\garrysmod\\addons).",
+                tr("Le dossier addons de Shinri Trial n'est pas défini."),
+                hint=tr("Indiquez-le dans les Paramètres (Shinri Trial Host\\garrysmod\\addons)."),
             )
         if not addons.is_dir() and not (addons.name.lower() == "addons" and addons.parent.is_dir()):
             raise ConfigError(
-                f"Le dossier addons de Shinri Trial est introuvable : {addons}",
-                hint="Shinri Trial est-il installé ? Corrigez le chemin dans les Paramètres.",
+                tr("Le dossier addons de Shinri Trial est introuvable : {0}", addons),
+                hint=tr("Shinri Trial est-il installé ? Corrigez le chemin dans les Paramètres."),
             )
         return addons
 
     def _gmad(self) -> Path:
         if not self.settings.gmad_path or not Path(self.settings.gmad_path).is_file():
             raise ConfigError(
-                "gmad.exe est introuvable.",
+                tr("gmad.exe est introuvable."),
                 hint=(
-                    "Il est fourni avec Garry's Mod (dossier GarrysMod\\bin). Installez Garry's Mod via Steam "
-                    "ou indiquez son chemin dans les Paramètres."
+                    tr(
+                        "Il est fourni avec Garry's Mod (dossier GarrysMod\\bin). Installez Garry's Mod via Steam "
+                        "ou indiquez son chemin dans les Paramètres."
+                    )
                 ),
             )
         return Path(self.settings.gmad_path)
@@ -461,7 +470,7 @@ class AddonPipeline:
         found = Expansion()
         unknown = [wid for wid in workshop_ids if self.store.get(wid) is None and self.lookup(wid).item_dir is None]
         if unknown and self.web is not None:
-            self.reporter.progress(0.0, "Lecture de la page Steam...")
+            self.reporter.progress(0.0, tr("Lecture de la page Steam..."))
             self.web.load(unknown, self.cancel, urgent=True)
         for wid in workshop_ids:
             page = self.web.known(wid) if self.web is not None and wid in unknown else None
@@ -479,11 +488,11 @@ class AddonPipeline:
             found.titles.update({ref.workshop_id: ref.title for ref in page.items})
             official = {ref.workshop_id for ref in page.items if self.is_base_game(ref.workshop_id, ref.title)}
             found.base_game |= official
-            detail = f", dont {len(official)} déjà fourni(s) par Shinri Trial" if official else ""
-            self._say("success", f"Collection « {page.title} » : {len(page.items)} addon(s){detail}.")
+            detail = tr(", dont {0} déjà fourni(s) par Shinri Trial", len(official)) if official else ""
+            self._say("success", tr("Collection « {0} » : {1} addon(s){2}.", page.title, len(page.items), detail))
             if page.linked:
                 names = join_names([ref.name for ref in page.linked], limit=3)
-                self._say("info", f"Elle cite aussi d'autres collections ({names}) : collez leur lien pour les ajouter.")
+                self._say("info", tr("Elle cite aussi d'autres collections ({0}) : collez leur lien pour les ajouter.", names))
         found.ids = list(dict.fromkeys(found.ids))
         return found
 
@@ -554,13 +563,15 @@ class AddonPipeline:
             )
         warnings: list[str] = []
         if downloading:
-            warnings.append("Steam semble encore télécharger cet addon : s'il est incomplet, patientez puis réessayez.")
+            warnings.append(tr("Steam semble encore télécharger cet addon : s'il est incomplet, patientez puis réessayez."))
         if source is None:
             return LookupResult(
                 wid,
                 LookupState.EMPTY,
-                "Le dossier de l'addon existe mais ne contient aucun fichier reconnu (GMA, Legacy BIN ou dossier "
-                "extrait). Le téléchargement Steam est peut-être en cours ou incomplet.",
+                tr(
+                    "Le dossier de l'addon existe mais ne contient aucun fichier reconnu (GMA, Legacy BIN ou dossier "
+                    "extrait). Le téléchargement Steam est peut-être en cours ou incomplet."
+                ),
                 item_dir=item_dir,
                 installed=record,
                 warnings=warnings,
@@ -569,7 +580,7 @@ class AddonPipeline:
         title, author = self._read_title(source)
         warnings.extend(source.notes)
         return LookupResult(
-            wid, LookupState.FOUND, "Addon trouvé dans les fichiers Steam.", item_dir, source, title, author,
+            wid, LookupState.FOUND, tr("Addon trouvé dans les fichiers Steam."), item_dir, source, title, author,
             record, warnings, downloading,
         )
 
@@ -610,34 +621,34 @@ class AddonPipeline:
             silent = AddonPipeline(self.settings, self.store, _ItemsOnly(self.reporter), self.cancel, web=self.web)
             return silent.search(workshop_id, known_title)
         wid = extract_workshop_id(workshop_id)
-        self.reporter.item(wid, "working", "Recherche…")
-        self._say("step", f"Recherche de l'addon {wid}...")
+        self.reporter.item(wid, "working", tr("Recherche…"))
+        self._say("step", tr("Recherche de l'addon {0}...", wid))
         look = self.lookup(wid)
         look.title = look.title or known_title
         look.changes = self._characters_changed(look.source)
         info = {**self.info(look), "changes": look.changes}
         look.base_game = self.is_base_game(wid, look.title)
         if look.base_game:
-            self._say("info", f"« {look.title or wid} » fait déjà partie de Shinri Trial.")
+            self._say("info", tr("« {0} » fait déjà partie de Shinri Trial.", look.title or wid))
             self.reporter.item(wid, "base_game", BASE_GAME_MESSAGE, info)
         elif look.state is LookupState.NOT_FOUND:
-            self._say("warning", f"Addon {wid} : {look.message}")
+            self._say("warning", tr("Addon {0} : {1}", wid, look.message))
             self.reporter.item(wid, "not_found", look.message, info)
         elif look.state is LookupState.EMPTY:
-            self._say("error", f"Addon {wid} : {look.message}")
+            self._say("error", tr("Addon {0} : {1}", wid, look.message))
             self.reporter.item(wid, "error", look.message, info)
         else:
-            self._say("success", "Addon trouvé dans les fichiers Steam.")
+            self._say("success", tr("Addon trouvé dans les fichiers Steam."))
             size = f", {human_size(look.source.size)}" if look.source.size else ""
-            self._say("info", f"« {look.title or wid} » — {look.source.kind.label}{size}.")
+            self._say("info", tr("« {0} » — {1}{2}.", look.title or wid, look.source.kind.label, size))
             for note in look.warnings:
                 self._say("warning", note)
             alive = self._alive_record(look.installed)
             if alive is not None:
-                text = "Déjà installé" + (" — mise à jour disponible" if info.get("update_available") else "")
+                text = tr("Déjà installé") + (tr(" — mise à jour disponible") if info.get("update_available") else "")
                 self.reporter.item(wid, "installed", text, info)
             else:
-                self.reporter.item(wid, "available", "Prêt à être installé.", info)
+                self.reporter.item(wid, "available", tr("Prêt à être installé."), info)
         return look
 
     # ------------------------------------------------------------------ installation
@@ -651,12 +662,12 @@ class AddonPipeline:
             self.reporter.item(result.workshop_id, "error", result.message, {})
             return result
         ctx = _Ctx()
-        self.reporter.item(wid, "working", "Installation…")
+        self.reporter.item(wid, "working", tr("Installation…"))
         try:
             result = self._install_core(wid, mode, ctx)
         except OperationCancelled:
-            self._say("warning", "Installation annulée : rien n'a été laissé dans Shinri Trial.")
-            result = InstallResult(wid, InstallStatus.CANCELLED, "Installation annulée.", ctx.title, ctx.fmt)
+            self._say("warning", tr("Installation annulée : rien n'a été laissé dans Shinri Trial."))
+            result = InstallResult(wid, InstallStatus.CANCELLED, tr("Installation annulée."), ctx.title, ctx.fmt)
         except SamError as exc:
             self._say("error", exc.message)
             if exc.hint:
@@ -671,7 +682,7 @@ class AddonPipeline:
             result = InstallResult(wid, InstallStatus.ERROR, message, ctx.title, ctx.fmt, ctx.warnings)
         except Exception as exc:  # noqa: BLE001 - dernier filet : ne jamais faire planter l'interface
             log.exception("Erreur inattendue pendant l'installation de %s", wid)
-            message = f"Erreur inattendue : {exc}. Consultez le fichier journal pour plus de détails."
+            message = tr("Erreur inattendue : {0}. Consultez le fichier journal pour plus de détails.", exc)
             self._say("error", message)
             result = InstallResult(wid, InstallStatus.ERROR, message, ctx.title, ctx.fmt, ctx.warnings)
         finally:
@@ -689,12 +700,12 @@ class AddonPipeline:
     def _install_core(self, wid: str, mode: InstallMode, ctx: _Ctx) -> InstallResult:
         rep = self.reporter
         rep.stage("search")
-        self._say("step", "Recherche de l'addon...")
-        rep.progress(0.0, "Recherche de l'addon...")
+        self._say("step", tr("Recherche de l'addon..."))
+        rep.progress(0.0, tr("Recherche de l'addon..."))
         look = self.lookup(wid)
         ctx.title = look.title
         if self.is_base_game(wid, look.title):
-            self._say("info", f"« {look.title or wid} » : {BASE_GAME_MESSAGE}")
+            self._say("info", tr("« {0} » : {1}", look.title or wid, BASE_GAME_MESSAGE))
             return InstallResult(wid, InstallStatus.BASE_GAME, BASE_GAME_MESSAGE, look.title)
         if look.state is LookupState.NOT_FOUND:
             self._say("warning", look.message)
@@ -703,11 +714,11 @@ class AddonPipeline:
             raise UnsupportedFormat(look.message)
         source = look.source
         ctx.fmt = source.kind.value
-        self._say("success", "Addon trouvé dans les fichiers Steam.")
+        self._say("success", tr("Addon trouvé dans les fichiers Steam."))
         for note in look.warnings:
             self._say("warning", note)
             ctx.warnings.append(note)
-        self._say("info", f"Format détecté : {source.kind.label}.")
+        self._say("info", tr("Format détecté : {0}.", source.kind.label))
         self.cancel.raise_if_cancelled()
 
         addons_dir = self.addons_dir()
@@ -718,15 +729,17 @@ class AddonPipeline:
         existing = self._alive_record(look.installed)
         if existing is not None and mode is InstallMode.INSTALL:
             return InstallResult(
-                wid, InstallStatus.ALREADY_INSTALLED, "Cet addon est déjà installé dans Shinri Trial.",
+                wid, InstallStatus.ALREADY_INSTALLED, tr("Cet addon est déjà installé dans Shinri Trial."),
                 look.title, ctx.fmt,
             )
         replacing = existing if existing is not None and _same_path(existing.addons_dir, addons_dir) else None
         if existing is not None and replacing is None:
             self._say(
                 "warning",
-                "Cet addon était installé dans un autre dossier addons : cette ancienne installation reste en place "
-                "mais n'est plus suivie par le logiciel.",
+                tr(
+                    "Cet addon était installé dans un autre dossier addons : cette ancienne installation reste en place "
+                    "mais n'est plus suivie par le logiciel."
+                ),
             )
 
         prog = StageProgress(rep, _WEIGHTS[source.kind], start=0.04, end=1.0)
@@ -734,13 +747,13 @@ class AddonPipeline:
         prepared = self._prepare(source, ctx, prog, gmad)
 
         # ---- installation
-        prog.begin("install", "Installation dans Shinri Trial...")
-        self._say("step", "Installation dans Shinri Trial...")
+        prog.begin("install", tr("Installation dans Shinri Trial..."))
+        self._say("step", tr("Installation dans Shinri Trial..."))
         scan = scan_tree(prepared.root)
         if scan.links:
-            raise UnsafePathError("L'addon contient des liens symboliques ou des jonctions : installation refusée.")
+            raise UnsafePathError(tr("L'addon contient des liens symboliques ou des jonctions : installation refusée."))
         if not scan.files:
-            raise VerificationError("L'addon ne contient aucun fichier à installer.")
+            raise VerificationError(tr("L'addon ne contient aucun fichier à installer."))
         title = prepared.title or look.title
         author = prepared.author or look.author
         ctx.title = title
@@ -753,7 +766,7 @@ class AddonPipeline:
             self._say("warning", notice)
             ctx.warnings.append(notice)
         if any(len(os.path.join(str(final), *rel.split("/"))) > 259 for rel, _ in scan.files):
-            note = "Certains chemins dépassent 260 caractères : Windows ou le jeu pourraient avoir du mal à les lire."
+            note = tr("Certains chemins dépassent 260 caractères : Windows ou le jeu pourraient avoir du mal à les lire.")
             self._say("warning", note)
             ctx.warnings.append(note)
 
@@ -779,14 +792,17 @@ class AddonPipeline:
         old_managed = {rel for rel, _ in (self.store.read_manifest(wid) or [])} if replacing is not None else set()
         self._commit(prepared, scan, addons_dir, dest_name, replacing, record, old_managed, prog)
 
-        rep.progress(1.0, "Terminé")
+        rep.progress(1.0, tr("Terminé"))
         rep.stage("done")
-        done = "Réinstallation terminée avec succès !" if replacing is not None else "Installation terminée avec succès !"
+        done = tr("Réinstallation terminée avec succès !") if replacing is not None else tr("Installation terminée avec succès !")
         self._say("success", done)
         self._say(
             "info",
-            f"{scan.file_count} fichier(s) ({human_size(scan.total_bytes)}) copiés dans Shinri Trial. "
-            "La compatibilité de cet addon avec le jeu n'a pas été vérifiée.",
+            tr(
+                "{0} fichier(s) ({1}) copiés dans Shinri Trial. "
+                "La compatibilité de cet addon avec le jeu n'a pas été vérifiée.",
+                scan.file_count, human_size(scan.total_bytes),
+            ),
         )
         result = InstallResult(
             wid,
@@ -800,7 +816,7 @@ class AddonPipeline:
             changes=characters_changed(rel for rel, _size in scan.files),
         )
         if result.changes:
-            self._say("info", f"Cet addon change directement l'apparence de : {', '.join(result.changes)}.")
+            self._say("info", tr("Cet addon change directement l'apparence de : {0}.", ', '.join(result.changes)))
         self._report_conflicts(result, addons_dir, dest_name)
         return result
 
@@ -818,23 +834,32 @@ class AddonPipeline:
         if won:
             self._say(
                 "info",
-                f"Cet addon passe devant {join_names([report.label(o.loser) for o in won])} "
-                f"pour {sum(o.different for o in won)} fichier(s).",
+                tr(
+                    "Cet addon passe devant {0} "
+                    "pour {1} fichier(s).",
+                    join_names([report.label(o.loser) for o in won]), sum(o.different for o in won),
+                ),
             )
         unwanted = report.unwanted(folder)
         if lost and not unwanted:
             self._say(
                 "info",
-                f"{report.masked_files(folder)} fichier(s) de cet addon sont remplacés par "
-                f"{join_names([report.label(o.winner) for o in lost])}, que vous avez rendu prioritaire.",
+                tr(
+                    "{0} fichier(s) de cet addon sont remplacés par "
+                    "{1}, que vous avez rendu prioritaire.",
+                    report.masked_files(folder), join_names([report.label(o.winner) for o in lost]),
+                ),
             )
         if unwanted:
             result.masked_by = [report.label(o.winner) for o in unwanted]
             result.masked_files = sum(o.different for o in unwanted)
             self._say(
                 "warning",
-                f"{result.masked_files} fichier(s) de cet addon sont masqués par {join_names(result.masked_by)}, qui passe "
-                "avant lui. Rendez cet addon prioritaire pour que le jeu utilise les siens.",
+                tr(
+                    "{0} fichier(s) de cet addon sont masqués par {1}, qui passe "
+                    "avant lui. Rendez cet addon prioritaire pour que le jeu utilise les siens.",
+                    result.masked_files, join_names(result.masked_by),
+                ),
             )
 
     def _add_labels(self, report: ConflictReport, folders: list[str], addons_dir: Path) -> None:
@@ -843,7 +868,7 @@ class AddonPipeline:
         for name in set(folders):
             if is_replacement(name):
                 replacement = Replacement.read(addons_dir / name)
-                ours[name] = replacement.label if replacement else "Remplacement de personnage"
+                ours[name] = replacement.label if replacement else tr("Remplacement de personnage")
         report.labels.update({name: ours[name] for name in folders if name in ours})
         manual = sorted({name for name in folders if name not in ours})
         if not manual:
@@ -866,10 +891,13 @@ class AddonPipeline:
         copies += find_manual_copies(addons_dir, source, files, ours | set(copies))
         if not copies:
             return ""
-        names = ", ".join(f"« {name} »" for name in copies[:3])
+        names = ", ".join(tr("« {0} »", name) for name in copies[:3])
         return (
-            f"Une installation manuelle de cet addon semble déjà présente dans addons : {names}. Le jeu chargera les "
-            "deux copies : supprimez l'ancien dossier pour éviter les doublons (le logiciel n'y touche pas)."
+            tr(
+                "Une installation manuelle de cet addon semble déjà présente dans addons : {0}. Le jeu chargera les "
+                "deux copies : supprimez l'ancien dossier pour éviter les doublons (le logiciel n'y touche pas).",
+                names,
+            )
         )
 
     # ------------------------------------------------------------------ préparation de l'arborescence
@@ -908,11 +936,13 @@ class AddonPipeline:
         if fallback is not None:
             self._say(
                 "warning",
-                "Le dossier temporaire contient des caractères spéciaux : gmad.exe pourrait échouer. "
-                "Si c'est le cas, renommez votre dossier utilisateur Windows ou libérez de la place sur C:.",
+                tr(
+                    "Le dossier temporaire contient des caractères spéciaux : gmad.exe pourrait échouer. "
+                    "Si c'est le cas, renommez votre dossier utilisateur Windows ou libérez de la place sur C:."
+                ),
             )
             return fallback
-        raise InstallError("Impossible de créer un dossier temporaire de travail.")
+        raise InstallError(tr("Impossible de créer un dossier temporaire de travail."))
 
     def _new_folder_name(self, addons_dir: Path, wid: str, title: str) -> str:
         slug = slugify(title)
@@ -926,7 +956,7 @@ class AddonPipeline:
         folder = work / "input"
         folder.mkdir(exist_ok=True)
         target = folder / "addon.gma"
-        self._say("info", "Le chemin du fichier contient des caractères que gmad.exe ne sait pas lire : copie temporaire.")
+        self._say("info", tr("Le chemin du fichier contient des caractères que gmad.exe ne sait pas lire : copie temporaire."))
         try:
             os.link(gma_path, target)
         except OSError:
@@ -940,9 +970,9 @@ class AddonPipeline:
         unexpected = [name for name in os.listdir(work) if name not in allowed]
         if unexpected:
             raise UnsafePathError(
-                "Des fichiers ont été écrits en dehors du dossier d'extraction : "
+                tr("Des fichiers ont été écrits en dehors du dossier d'extraction : ")
                 + ", ".join(unexpected[:3])
-                + ". Installation annulée par sécurité."
+                + tr(". Installation annulée par sécurité.")
             )
 
     def _prepare(self, source: SourceInfo, ctx: _Ctx, prog: StageProgress, gmad: Path | None) -> _Prepared:
@@ -950,22 +980,22 @@ class AddonPipeline:
         assert work is not None
 
         if source.kind is SourceKind.FOLDER:
-            prog.begin("analyze", "Analyse du dossier de l'addon...")
-            self._say("step", "Analyse du dossier déjà extrait...")
+            prog.begin("analyze", tr("Analyse du dossier de l'addon..."))
+            self._say("step", tr("Analyse du dossier déjà extrait..."))
             title, author = self._read_title(source)
-            prog.begin("verify", "Vérification des fichiers...")
+            prog.begin("verify", tr("Vérification des fichiers..."))
             scan = scan_tree(source.path)
             if scan.links:
-                raise UnsafePathError("Le dossier de l'addon contient des liens symboliques : installation refusée.")
+                raise UnsafePathError(tr("Le dossier de l'addon contient des liens symboliques : installation refusée."))
             if not scan.files:
-                raise VerificationError("Le dossier de l'addon est vide.")
-            self._say("info", f"{scan.file_count} fichier(s), {human_size(scan.total_bytes)}.")
+                raise VerificationError(tr("Le dossier de l'addon est vide."))
+            self._say("info", tr("{0} fichier(s), {1}.", scan.file_count, human_size(scan.total_bytes)))
             return _Prepared(source.path, False, title, author)  # copié, jamais déplacé
 
         # ---- GMA ou Legacy BIN
         if source.kind is SourceKind.LEGACY_BIN:
-            prog.begin("decompress", "Décompression du fichier Legacy...")
-            self._say("step", "Décompression du fichier Legacy...")
+            prog.begin("decompress", tr("Décompression du fichier Legacy..."))
+            self._say("step", tr("Décompression du fichier Legacy..."))
             result = decompress_legacy(
                 source.path,
                 work / "src",
@@ -976,27 +1006,27 @@ class AddonPipeline:
             for note in result.warnings:
                 self._say("warning", note)
                 ctx.warnings.append(note)
-            self._say("success", f"Fichier Legacy décompressé ({'7-Zip' if result.method == '7zip' else 'Python'}).")
+            self._say("success", tr("Fichier Legacy décompressé ({0}).", '7-Zip' if result.method == '7zip' else tr('Python')))
             gma_path = result.gma_path
         else:
             gma_path = source.path
         self.cancel.raise_if_cancelled()
 
-        prog.begin("analyze", "Analyse du fichier GMA...")
-        self._say("step", "Analyse du fichier GMA...")
+        prog.begin("analyze", tr("Analyse du fichier GMA..."))
+        self._say("step", tr("Analyse du fichier GMA..."))
         info = read_gma(gma_path, progress=prog.callback(), cancel=self.cancel)
         if not info.entries:
-            raise InvalidGmaError("Ce GMA ne contient aucun fichier.")
+            raise InvalidGmaError(tr("Ce GMA ne contient aucun fichier."))
         for note in info.warnings + validate_entries(info.entries):
             self._say("warning", note)
             ctx.warnings.append(note)
         self._say(
             "info",
-            f"GMA valide : « {info.title or 'sans titre'} » — {len(info.entries)} fichier(s), {human_size(info.total_bytes)}.",
+            tr("GMA valide : « {0} » — {1} fichier(s), {2}.", info.title or tr('sans titre'), len(info.entries), human_size(info.total_bytes)),
         )
         needed = int(info.total_bytes * 1.05) + 16 * 1024 * 1024
-        ensure_free_space(work, needed, label="le dossier temporaire")
-        ensure_free_space(self.addons_dir(), needed, label="le disque de Shinri Trial")
+        ensure_free_space(work, needed, label=tr("le dossier temporaire"))
+        ensure_free_space(self.addons_dir(), needed, label=tr("le disque de Shinri Trial"))
 
         assert gmad is not None
         out_dir = work / "out"
@@ -1005,21 +1035,21 @@ class AddonPipeline:
         except (ExtractionError, VerificationError) as exc:
             if not self.settings.builtin_extractor_fallback:
                 raise
-            self._say("warning", f"gmad.exe n'a pas pu extraire correctement l'addon : {exc.message}")
+            self._say("warning", tr("gmad.exe n'a pas pu extraire correctement l'addon : {0}", exc.message))
             if exc.detail:
                 log.warning("Détail gmad.exe : %s", exc.detail)
-            prog.begin("extract", "Extraction de secours intégrée...")
-            self._say("step", "Extraction de secours intégrée (gmad.exe a échoué)...")
+            prog.begin("extract", tr("Extraction de secours intégrée..."))
+            self._say("step", tr("Extraction de secours intégrée (gmad.exe a échoué)..."))
             remove_tree(out_dir)
-            fallback_note = "L'addon a été extrait par la méthode de secours intégrée, car gmad.exe a échoué."
+            fallback_note = tr("L'addon a été extrait par la méthode de secours intégrée, car gmad.exe a échoué.")
             ctx.warnings.append(fallback_note)
             notes = extract_gma_builtin(gma_path, info, out_dir, progress=prog.callback(), cancel=self.cancel)
-            prog.begin("verify", "Vérification des fichiers extraits...")
+            prog.begin("verify", tr("Vérification des fichiers extraits..."))
             notes += verify_extraction(info, out_dir)
         for note in notes:
             self._say("warning", note)
             ctx.warnings.append(note)
-        self._say("success", "Extraction vérifiée : tous les fichiers du GMA sont présents.")
+        self._say("success", tr("Extraction vérifiée : tous les fichiers du GMA sont présents."))
         return _Prepared(out_dir, True, info.title.strip(), info.author.strip(), info)
 
     def _extract_with_gmad(
@@ -1033,8 +1063,8 @@ class AddonPipeline:
         ctx: _Ctx,
     ) -> list[str]:
         """Lance gmad.exe puis vérifie le résultat. Retourne des avertissements ; lève ExtractionError/VerificationError."""
-        prog.begin("extract", "Extraction des fichiers GMA...")
-        self._say("step", "Extraction des fichiers GMA...")
+        prog.begin("extract", tr("Extraction des fichiers GMA..."))
+        self._say("step", tr("Extraction des fichiers GMA..."))
         gmad_input = self._ansi_input(gma_path, work)
         total = max(info.total_bytes, 1)
 
@@ -1043,33 +1073,36 @@ class AddonPipeline:
                 done = scan_tree(out_dir).total_bytes if out_dir.is_dir() else 0
             except OSError:
                 return
-            prog.update(done / total, "Extraction des fichiers GMA...")
+            prog.update(done / total, tr("Extraction des fichiers GMA..."))
 
         tool = select_gmad(gmad, info.file_size)
         if tool != gmad:
-            self._say("info", "Gros addon : utilisation de la version 64 bits de gmad.exe.")
+            self._say("info", tr("Gros addon : utilisation de la version 64 bits de gmad.exe."))
         run = run_gmad_extract(tool, gmad_input, out_dir, log_file=work / "gmad.log", cancel=self.cancel, on_tick=tick)
-        self._say("info", f"gmad.exe terminé en {run.seconds:.1f} s (code de retour {run.returncode}).")
+        self._say("info", tr("gmad.exe terminé en {0:.1f} s (code de retour {1}).", run.seconds, run.returncode))
         log.info("Sortie de gmad.exe :\n%s", run.output)
         self.cancel.raise_if_cancelled()
 
-        prog.begin("verify", "Vérification des fichiers extraits...")
-        self._say("step", "Vérification des fichiers extraits...")
+        prog.begin("verify", tr("Vérification des fichiers extraits..."))
+        self._say("step", tr("Vérification des fichiers extraits..."))
         self._check_no_escape(work)
         try:
             notes = verify_extraction(info, out_dir)
         except VerificationError as exc:
             if run.returncode != 0:
                 raise ExtractionError(
-                    f"gmad.exe a échoué (code de retour {run.returncode}). {exc.message}",
-                    hint="Vérifiez que Garry's Mod est correctement installé, puis réessayez.",
+                    tr("gmad.exe a échoué (code de retour {0}). {1}", run.returncode, exc.message),
+                    hint=tr("Vérifiez que Garry's Mod est correctement installé, puis réessayez."),
                     detail=run.output[-2000:],
                 ) from exc
             raise
         if run.returncode != 0:
             note = (
-                f"gmad.exe a retourné le code {run.returncode}, mais tous les fichiers attendus sont présents "
-                "et complets : l'extraction est considérée comme réussie."
+                tr(
+                    "gmad.exe a retourné le code {0}, mais tous les fichiers attendus sont présents "
+                    "et complets : l'extraction est considérée comme réussie.",
+                    run.returncode,
+                )
             )
             self._say("warning", note)
             ctx.warnings.append(note)
@@ -1103,17 +1136,17 @@ class AddonPipeline:
             after = scan_tree(staging)
             if after.file_count != scan.file_count or after.total_bytes != scan.total_bytes:
                 raise InstallError(
-                    "La copie vers Shinri Trial est incomplète (nombre de fichiers ou tailles différents).",
-                    hint="Vérifiez l'espace disque et qu'aucun antivirus ne bloque les fichiers, puis réessayez.",
+                    tr("La copie vers Shinri Trial est incomplète (nombre de fichiers ou tailles différents)."),
+                    hint=tr("Vérifiez l'espace disque et qu'aucun antivirus ne bloque les fichiers, puis réessayez."),
                 )
             self.cancel.raise_if_cancelled()
         except OSError as exc:
             remove_tree(staging, ignore_errors=True)
-            raise InstallError(f"Copie vers Shinri Trial impossible : {describe_oserror(exc)}") from exc
+            raise InstallError(tr("Copie vers Shinri Trial impossible : {0}", describe_oserror(exc))) from exc
         except BaseException:
             remove_tree(staging, ignore_errors=True)
             raise
-        self._say("info", "Addon déplacé dans le dossier addons." if mode == "moved" else "Addon copié dans le dossier addons.")
+        self._say("info", tr("Addon déplacé dans le dossier addons.") if mode == "moved" else tr("Addon copié dans le dossier addons."))
 
         # 2) mise en place atomique, avec possibilité de restaurer l'ancienne version
         had_old = False
@@ -1121,8 +1154,11 @@ class AddonPipeline:
             if os.path.lexists(final):
                 if replacing is None:
                     raise InstallError(
-                        f"Un dossier « {dest_name} » existe déjà dans addons et n'est pas géré par ce logiciel : "
-                        "il n'est pas écrasé."
+                        tr(
+                            "Un dossier « {0} » existe déjà dans addons et n'est pas géré par ce logiciel : "
+                            "il n'est pas écrasé.",
+                            dest_name,
+                        )
                     )
                 rename_with_retry(final, backup)
                 had_old = True
@@ -1135,15 +1171,15 @@ class AddonPipeline:
         except OSError as exc:
             remove_tree(staging, ignore_errors=True)
             raise InstallError(
-                f"Mise en place dans Shinri Trial impossible : {describe_oserror(exc, final)}",
-                hint="Si Shinri Trial est ouvert, fermez-le puis réessayez.",
+                tr("Mise en place dans Shinri Trial impossible : {0}", describe_oserror(exc, final)),
+                hint=tr("Si Shinri Trial est ouvert, fermez-le puis réessayez."),
             ) from exc
         except BaseException:
             remove_tree(staging, ignore_errors=True)
             raise
 
         # 3) enregistrement dans l'historique (échec => retour arrière complet)
-        prog.begin("record", "Enregistrement dans l'historique...")
+        prog.begin("record", tr("Enregistrement dans l'historique..."))
         try:
             self.store.put(record, scan.files)
         except BaseException as exc:
@@ -1155,7 +1191,7 @@ class AddonPipeline:
                     pass
             if isinstance(exc, (OSError,)):
                 raise InstallError(
-                    f"Enregistrement de l'installation impossible : {describe_oserror(exc)}. Installation annulée."
+                    tr("Enregistrement de l'installation impossible : {0}. Installation annulée.", describe_oserror(exc))
                 ) from exc
             raise
 
@@ -1164,13 +1200,16 @@ class AddonPipeline:
             try:
                 kept = _preserve_unmanaged(backup, final, old_managed)
                 if kept:
-                    self._say("info", f"{kept} fichier(s) que vous aviez ajoutés dans le dossier de l'addon ont été conservés.")
+                    self._say("info", tr("{0} fichier(s) que vous aviez ajoutés dans le dossier de l'addon ont été conservés.", kept))
                 remove_tree(backup)
             except OSError as exc:
                 self._say(
                     "warning",
-                    "L'ancienne version n'a pas pu être entièrement nettoyée "
-                    f"({describe_oserror(exc, backup)}). Elle sera mise de côté au prochain lancement.",
+                    tr(
+                        "L'ancienne version n'a pas pu être entièrement nettoyée "
+                        "({0}). Elle sera mise de côté au prochain lancement.",
+                        describe_oserror(exc, backup),
+                    ),
                 )
 
     # ------------------------------------------------------------------ addons requis
@@ -1184,7 +1223,7 @@ class AddonPipeline:
         if self.pages is None or not owners:
             return []
         self.reporter.stage("search")
-        self.reporter.progress(0.0, "Recherche des addons requis sur Steam...")
+        self.reporter.progress(0.0, tr("Recherche des addons requis sur Steam..."))
         finder = LinkFinder(self, self.pages)
         try:
             needs = finder.requirements(owners)
@@ -1196,30 +1235,35 @@ class AddonPipeline:
             self.unchecked = {ref.workshop_id for ref in finder.unverified}
             self._say(
                 "warning",
-                "Steam est injoignable : impossible de vérifier si d'autres addons sont requis. "
-                "Vérifiez votre connexion Internet, ou la liste « Éléments requis » sur la page de l'addon.",
+                tr(
+                    "Steam est injoignable : impossible de vérifier si d'autres addons sont requis. "
+                    "Vérifiez votre connexion Internet, ou la liste « Éléments requis » sur la page de l'addon."
+                ),
             )
         elif finder.unverified:
             later = [ref for ref in finder.unverified if ref.workshop_id in self.pages.postponed]
             silent = [ref.name for ref in finder.unverified if ref not in later]
             if silent:
-                self._say("info", f"Steam n'indique pas si d'autres addons sont requis pour {join_names(silent)} (page indisponible).")
+                self._say("info", tr("Steam n'indique pas si d'autres addons sont requis pour {0} (page indisponible).", join_names(silent)))
             if later:
                 self._say(
                     "info",
-                    f"Éléments requis de {len(later)} addon(s) pas encore vérifiés : Steam limite le nombre de pages lues "
-                    "d'affilée. Le logiciel continuera plus tard.",
+                    tr(
+                        "Éléments requis de {0} addon(s) pas encore vérifiés : Steam limite le nombre de pages lues "
+                        "d'affilée. Le logiciel continuera plus tard.",
+                        len(later),
+                    ),
                 )
         for need in needs:
             addon, owner = need.addon.name, need.owner.name
             if need.state is Availability.BASE_GAME:
-                self._say("info", f"« {addon} », requis par « {owner} », fait déjà partie de Shinri Trial.")
+                self._say("info", tr("« {0} », requis par « {1} », fait déjà partie de Shinri Trial.", addon, owner))
             elif need.state is Availability.INSTALLED:
-                self._say("info", f"« {addon} », requis par « {owner} », est déjà installé.")
+                self._say("info", tr("« {0} », requis par « {1} », est déjà installé.", addon, owner))
             elif need.state is Availability.DOWNLOADED:
-                self._say("step", f"« {owner} » a besoin de « {addon} ».")
+                self._say("step", tr("« {0} » a besoin de « {1} ».", owner, addon))
             else:
-                self._say("warning", f"« {owner} » a besoin de « {addon} », que Steam n'a pas encore téléchargé.")
+                self._say("warning", tr("« {0} » a besoin de « {1} », que Steam n'a pas encore téléchargé.", owner, addon))
         return needs
 
     def links(self) -> LinkReport:
@@ -1250,7 +1294,7 @@ class AddonPipeline:
                 needs[wid] = need
                 owner = need.owner.workshop_id
                 order.insert(order.index(owner) + 1 if owner in order else len(order), wid)
-                self.reporter.item(wid, "pending", f"Requis par « {need.owner.name} ».", {"title": need.addon.name})
+                self.reporter.item(wid, "pending", tr("Requis par « {0} ».", need.owner.name), {"title": need.addon.name})
         return [(wid, needs.get(wid)) for wid in order]
 
     # ------------------------------------------------------------------ installation groupée
@@ -1270,18 +1314,18 @@ class AddonPipeline:
         for index, (wid, need) in enumerate(plan):
             required_by = need.owner.name if need else ""
             if self.cancel.cancelled:
-                results.append(InstallResult(wid, InstallStatus.CANCELLED, "Annulé.", required_by=required_by))
-                self.reporter.item(wid, "cancelled", "Annulé.", {})
+                results.append(InstallResult(wid, InstallStatus.CANCELLED, tr("Annulé."), required_by=required_by))
+                self.reporter.item(wid, "cancelled", tr("Annulé."), {})
                 continue
             if need and need.owner.workshop_id in failed:  # inutile sans l'addon qui le demande
                 failed.add(wid)
-                message = f"« {need.addon.name} » n'a pas été installé, car « {required_by} » n'a pas pu l'être."
+                message = tr("« {0} » n'a pas été installé, car « {1} » n'a pas pu l'être.", need.addon.name, required_by)
                 self._say("info", message)
                 self.reporter.item(wid, "not_needed", message, {})
                 continue
             prefix = f"[{index + 1}/{total}] " if total > 1 else ""
             if total > 1:
-                self._say("step", f"— Addon {index + 1}/{total} : {titles.get(wid) or wid}")
+                self._say("step", tr("— Addon {0}/{1} : {2}", index + 1, total, titles.get(wid) or wid))
             child = AddonPipeline(
                 self.settings,
                 self.store,
@@ -1333,32 +1377,32 @@ class AddonPipeline:
         wid = extract_workshop_id(workshop_id)
         record = self.store.get(wid)
         if record is None:
-            raise InstallError("Cet addon n'a pas été installé par ce logiciel : sa priorité ne peut pas être changée.")
+            raise InstallError(tr("Cet addon n'a pas été installé par ce logiciel : sa priorité ne peut pas être changée."))
         title = record.display_title
         folder = Path(record.install_dir)
         manifest = self.store.read_manifest(wid)
         if not self._is_expected_location(record) or manifest is None:
-            raise InstallError(f"L'enregistrement de « {title} » est incomplet.", hint="Réinstallez cet addon, puis réessayez.")
+            raise InstallError(tr("L'enregistrement de « {0} » est incomplet.", title), hint=tr("Réinstallez cet addon, puis réessayez."))
         if not folder.is_dir():
-            raise InstallError(f"Les fichiers de « {title} » ne sont plus dans Shinri Trial.", hint="Réinstallez cet addon.")
+            raise InstallError(tr("Les fichiers de « {0} » ne sont plus dans Shinri Trial.", title), hint=tr("Réinstallez cet addon."))
 
         rank, base = split_name(folder.name)
         order = [n for n in folders_in_mount_order(folder.parent) if not is_replacement(n)]
         if first:
             if rank is not None and order[:1] == [folder.name]:
-                return PriorityResult(wid, True, f"« {title} » est déjà l'addon le plus prioritaire.", title)
+                return PriorityResult(wid, True, tr("« {0} » est déjà l'addon le plus prioritaire.", title), title)
             others = [name for name in order if name != folder.name]
             new_rank = next_rank(others)
             if new_rank is None:
                 self._renumber_priorities(folder.parent, skip=wid)
                 new_rank = next_rank([n for n in folders_in_mount_order(folder.parent) if n != folder.name])
             new_name = prefixed(new_rank if new_rank is not None else 0, base)
-            message = f"« {title} » est maintenant prioritaire : en cas de conflit, le jeu utilisera ses fichiers."
+            message = tr("« {0} » est maintenant prioritaire : en cas de conflit, le jeu utilisera ses fichiers.", title)
         else:
             if rank is None:
-                return PriorityResult(wid, True, f"« {title} » a déjà une priorité normale.", title)
+                return PriorityResult(wid, True, tr("« {0} » a déjà une priorité normale.", title), title)
             new_name = unique_dir_name(folder.parent, base)
-            message = f"« {title} » a retrouvé une priorité normale."
+            message = tr("« {0} » a retrouvé une priorité normale.", title)
         self._rename_installed(record, manifest, new_name)
         self._say("success", message)
         return PriorityResult(wid, True, message, title)
@@ -1382,21 +1426,21 @@ class AddonPipeline:
         old = Path(record.install_dir)
         new = old.parent / new_name
         if os.path.lexists(new):
-            raise InstallError(f"Un dossier « {new_name} » existe déjà dans addons.")
+            raise InstallError(tr("Un dossier « {0} » existe déjà dans addons.", new_name))
         try:
             rename_with_retry(old, new)
         except OSError as exc:
             log.error("Renommage de %s impossible : %s", old, exc)
             raise InstallError(
-                f"Impossible de changer la priorité de « {record.display_title} » : son dossier est en cours d'utilisation.",
-                hint="Fermez Shinri Trial (et Garry's Mod), puis réessayez.",
+                tr("Impossible de changer la priorité de « {0} » : son dossier est en cours d'utilisation.", record.display_title),
+                hint=tr("Fermez Shinri Trial (et Garry's Mod), puis réessayez."),
                 detail=str(exc),
             ) from exc
         try:
             self.store.put(replace(record, folder_name=new_name, install_dir=str(new)), manifest)
         except OSError as exc:
             rename_with_retry(new, old)
-            raise InstallError(f"Enregistrement impossible : {describe_oserror(exc)}. Rien n'a été changé.") from exc
+            raise InstallError(tr("Enregistrement impossible : {0}. Rien n'a été changé.", describe_oserror(exc))) from exc
 
     # ------------------------------------------------------------------ désinstallation
 
@@ -1405,39 +1449,39 @@ class AddonPipeline:
         wid = extract_workshop_id(workshop_id)
         record = self.store.get(wid)
         if record is None:
-            return UninstallResult(wid, False, "Cet addon n'a pas été installé par ce logiciel : rien à désinstaller.")
+            return UninstallResult(wid, False, tr("Cet addon n'a pas été installé par ce logiciel : rien à désinstaller."))
         install_dir = Path(record.install_dir)
         if not self._is_expected_location(record):
             raise UninstallError(
-                "Le chemin d'installation enregistré est suspect : par sécurité, rien n'a été supprimé.",
-                hint=f"Chemin enregistré : {record.install_dir}",
+                tr("Le chemin d'installation enregistré est suspect : par sécurité, rien n'a été supprimé."),
+                hint=tr("Chemin enregistré : {0}", record.install_dir),
             )
         manifest = self.store.read_manifest(wid)
         if manifest is None:
             raise UninstallError(
-                "La liste des fichiers installés est introuvable : par sécurité, rien n'a été supprimé.",
-                hint="Si vous êtes certain, vous pouvez supprimer le dossier de l'addon à la main.",
+                tr("La liste des fichiers installés est introuvable : par sécurité, rien n'a été supprimé."),
+                hint=tr("Si vous êtes certain, vous pouvez supprimer le dossier de l'addon à la main."),
             )
         if not install_dir.exists():
             self.store.remove(wid)
-            self._say("info", f"Le dossier de « {record.display_title} » n'existait plus : historique nettoyé.")
-            return UninstallResult(wid, True, "Le dossier n'existait plus : l'historique a été nettoyé.")
+            self._say("info", tr("Le dossier de « {0} » n'existait plus : historique nettoyé.", record.display_title))
+            return UninstallResult(wid, True, tr("Le dossier n'existait plus : l'historique a été nettoyé."))
 
-        self._say("step", f"Désinstallation de « {record.display_title} »...")
+        self._say("step", tr("Désinstallation de « {0} »...", record.display_title))
         report = remove_managed_files(install_dir, [rel for rel, _ in manifest])
         if report.failed:
             failed_paths = {rel for rel, _ in report.failed}
             self.store.write_manifest(wid, record.install_dir, [(r, s) for r, s in manifest if r in failed_paths])
             first_rel, first_reason = report.failed[0]
             raise UninstallError(
-                f"{len(report.failed)} fichier(s) n'ont pas pu être supprimés (par ex. {first_rel}) : {first_reason}",
-                hint="Fermez le jeu s'il est ouvert, puis relancez la désinstallation.",
+                tr("{0} fichier(s) n'ont pas pu être supprimés (par ex. {1}) : {2}", len(report.failed), first_rel, first_reason),
+                hint=tr("Fermez le jeu s'il est ouvert, puis relancez la désinstallation."),
             )
         self.store.remove(wid)
         foreign = not report.base_removed and install_dir.exists()
-        message = f"« {record.display_title} » a été désinstallé ({report.removed} fichier(s) supprimé(s))."
+        message = tr("« {0} » a été désinstallé ({1} fichier(s) supprimé(s)).", record.display_title, report.removed)
         if foreign:
-            message += " Le dossier contenait aussi des fichiers qui ne viennent pas de ce logiciel : il a été conservé."
+            message += tr(" Le dossier contenait aussi des fichiers qui ne viennent pas de ce logiciel : il a été conservé.")
         self._say("success", message)
         return UninstallResult(wid, True, message, report.removed, foreign)
 
@@ -1446,16 +1490,16 @@ class AddonPipeline:
     def status_of(self, record: InstalledAddon) -> tuple[str, str]:
         """(code, libellé) : ok | update | missing | source_missing."""
         if not os.path.isdir(record.install_dir):
-            return "missing", "Fichiers manquants"
+            return "missing", tr("Fichiers manquants")
         try:
             dirs = self.workshop_dirs()
         except ConfigError:
-            return "ok", "Installé"
+            return "ok", tr("Installé")
         for directory in dirs:
             item_dir = directory / record.workshop_id
             if item_dir.is_dir():
                 source = identify_source(item_dir)
                 if source is not None and source.fingerprint != (record.source_size, record.source_mtime):
-                    return "update", "Mise à jour disponible"
-                return "ok", "Installé"
-        return "source_missing", "Installé (source Workshop absente)"
+                    return "update", tr("Mise à jour disponible")
+                return "ok", tr("Installé")
+        return "source_missing", tr("Installé (source Workshop absente)")

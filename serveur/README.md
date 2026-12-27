@@ -14,17 +14,21 @@ ils peuvent déjà s'échanger des packs sous forme de fichiers.
 
 [![Déployer sur Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Vildoxette/ShinriAddonManager/tree/main/serveur)
 
-Cloudflare demande à se connecter à votre compte GitHub, puis y copie ce dossier dans un nouveau dépôt (choisissez **privé** si
-vous préférez). Laissez les noms proposés, et remplissez :
+La page qui s'ouvre s'appelle *Set up your application*, avec `shinri-workshop` déjà écrit. Si on vous fait choisir un dépôt dans
+une liste, ce n'est pas la bonne page : une fois connecté à Cloudflare, cliquez de nouveau sur le bouton ci-dessus. Remplissez
+seulement ceci, et laissez le reste :
 
+- **Git account** : votre compte GitHub. Cloudflare y copie ce dossier dans un nouveau dépôt ;
 - **ADMIN_KEY** : un mot de passe de votre invention, d'au moins 12 caractères. Remplacez celui de l'exemple, qui est refusé.
   Notez-le : il ouvre la page d'administration ;
 - **VALIDATION** : `non` pour que les packs soient en ligne dès leur envoi, `oui` pour valider vous-même chaque nouveau pack.
 
-Lancez le déploiement et attendez une ou deux minutes.
+Cliquez sur **Deploy**, en bas, et attendez la fin.
 
-**3. Vérifiez l'adresse** que Cloudflare affiche, du type `https://shinri-workshop.votre-nom.workers.dev`. En l'ouvrant, vous
-devez lire : `{"name":"Workshop communautaire de Shinri Addon Manager","api":1}`.
+**3. Choisissez l'adresse.** Elle est du type `https://shinri-workshop.votre-nom.workers.dev`, et Cloudflare y met le début de
+votre e-mail. Tous les joueurs peuvent la voir : pour la changer, ouvrez *Workers & Pages*, puis le crayon à côté de *Subdomain*,
+à droite. La nouvelle adresse répond au bout de quelques minutes. En l'ouvrant, vous devez lire :
+`{"name":"Workshop communautaire de Shinri Addon Manager","api":1}`.
 
 **4. Essayez-le seul.** Dans le logiciel : *Paramètres* → **Workshop communautaire : adresse d'essai** → collez l'adresse. Publiez
 un pack, ouvrez sa fiche, installez-le, retirez-le. Personne d'autre ne le voit.
@@ -93,8 +97,12 @@ restent chez eux.
 | Une collection | 60 packs |
 | Tout le Workshop | 900 Mo, car l'offre gratuite de Cloudflare [s'arrête à 1 Go](https://developers.cloudflare.com/kv/platform/limits/) |
 
-Les packs sont légers : ils ne recopient pas les fichiers des addons Steam, seulement les images et les sons du joueur. La page
-d'administration affiche la place occupée. L'offre gratuite accepte aussi [100 000 demandes par
+Cela fait environ 150 packs, si les joueurs publient un peu de tout. Un pack ne recopie pas les fichiers des addons Steam, seulement
+les images et les sons du joueur, et le logiciel allège les images avant l'envoi : environ 0,5 Mo pour un sprite de 2048 points, donc
+une douzaine de Mo pour un personnage complet. La page d'administration affiche la place occupée. Quand tout est plein, les nouveaux
+packs sont refusés, et ceux qui sont en ligne restent.
+
+L'offre gratuite accepte aussi [100 000 demandes par
 jour](https://developers.cloudflare.com/workers/platform/limits/) et [1 000 écritures de
 fichiers](https://developers.cloudflare.com/kv/platform/limits/) : au-delà, le Workshop répond par une erreur jusqu'au lendemain. Si
 cela arrive, passez à l'offre payante de Cloudflare et augmentez `TOTAL_MAX` au début de `src/index.js`.

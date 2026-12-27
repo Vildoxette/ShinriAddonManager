@@ -27,6 +27,7 @@ import numpy as np
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QImage, QPainter, QTransform
 
+from ..i18n import tr
 from ..resources import resource_path
 from .cutout import Silhouette
 from .procutil import read_text_tail, terminate_process
@@ -52,9 +53,9 @@ class Engine:
     sha256: str = ""
 
 
-LIGHT = Engine("léger", "silhouette.onnx", 320, (0.229, 0.224, 0.225), True)
+LIGHT = Engine(tr("léger"), "silhouette.onnx", 320, (0.229, 0.224, 0.225), True)
 PRECISE = Engine(
-    "précis", "isnet-anime.onnx", 1024, (1.0, 1.0, 1.0), False,
+    tr("précis"), "isnet-anime.onnx", 1024, (1.0, 1.0, 1.0), False,
     "https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-anime.onnx", 176069933,
     "f15622d853e8260172812b657053460e20806f04b9e05147d49af7bed31a6e99",
 )

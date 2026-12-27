@@ -9,6 +9,7 @@ from typing import Collection, Iterable, Mapping, Union
 
 from PySide6.QtGui import QImage
 
+from ..i18n import tr
 from .characters import Character, Outfit
 from .content import Content
 from .errors import InstallError, SamError
@@ -175,6 +176,7 @@ class SpriteBuilder:
         self._reporter = reporter or Reporter()
         self._cancel = cancel or CancelToken()
         self._company = {family: list(measures) for family, measures in (company or {}).items()}
+        self._cuts: dict[str, list[Measure]] = {}
         self._opened: dict[tuple[int, int], _Opened] = {}
         self._usual: Usual | None = None
         self.target: SpriteFolder = roles(outfit.sprites, game.under(outfit.sprites)) if outfit.sprites else SpriteFolder("")
@@ -238,7 +240,7 @@ class SpriteBuilder:
         if key not in self._opened:
             image, seen = open_picture(source, side)
             if seen.box is None:
-                raise InstallError(f"« {source.origin.label} » est entièrement transparente : choisissez une autre image.")
+                raise InstallError(tr("« {0} » est entièrement transparente : choisissez une autre image.", source.origin.label))
             image = shrink(image, side)
             figure = None
             if seen.transparent:
@@ -294,8 +296,14 @@ class SpriteBuilder:
         usual = self._usual_place(slot, reference)
         if opened.figure is None:  # image avec décor : elle reste entière
             return contained(opened.seen.size, reference.size, max(0.0, usual.eyes - EYES * usual.head), usual.floor)
-        company = self._company.get(source.family) or [known or measure(opened.figure)]
-        return automatic(opened.figure, reference.figure, usual, company)
+        known = known or measure(opened.figure)
+        company = self._company.get(source.family) or [known]
+        if not opened.figure.cut:
+            return automatic(opened.figure, reference.figure, usual, company)
+        cuts = self._cuts.setdefault(source.family, [])  # bustes déjà placés : les suivants auront exactement leur échelle
+        auto = automatic(opened.figure, reference.figure, usual, [*company, *cuts])
+        cuts.append(replace(known, placed=known.head * auto.zoom))
+        return auto
 
     @staticmethod
     def _as_bust(slot: Slot, figure: Figure, reference: Reference) -> Placement:
@@ -371,21 +379,21 @@ class SpriteBuilder:
         for slot, proof in known.items():
             label = choices[slot].origin.label
             if proof.seen.box is None:
-                issues.append(Issue("warn", f"« {label} » est entièrement transparente : elle sera invisible."))
+                issues.append(Issue("warn", tr("« {0} » est entièrement transparente : elle sera invisible.", label)))
             elif not proof.seen.transparent and slot.kind in _CUT_OUT:
-                issues.append(Issue("warn", f"« {label} » a gardé son fond : un rectangle apparaîtra derrière le personnage."))
+                issues.append(Issue("warn", tr("« {0} » a gardé son fond : un rectangle apparaîtra derrière le personnage.", label)))
             elif proof.blurry:
                 size = proof.seen.size
-                issues.append(Issue("info", f"« {label} » est petite ({size[0]} × {size[1]}) : elle paraîtra floue."))
+                issues.append(Issue("info", tr("« {0} » est petite ({1} × {2}) : elle paraîtra floue.", label, size[0], size[1])))
         sides = [slot for slot, proof in known.items() if proof.cropped[0]]
         wide = [slot for slot in sides if known[slot].framing.tweak.wide]
-        for slots, advice in (([s for s in sides if s not in wide], ", sauf si vous élargissez leur cadre"), (wide, "")):
+        for slots, advice in (([s for s in sides if s not in wide], tr(", sauf si vous élargissez leur cadre")), (wide, "")):
             if slots:
-                which = "Plus large que le cadre du jeu, même élargi" if slots is wide else "Plus large que le cadre du jeu"
-                issues.append(Issue("info", f"{which} : {describe_slots(slots, self.target)}. Ce qui dépasse sera coupé{advice}."))
+                which = tr("Plus large que le cadre du jeu, même élargi") if slots is wide else tr("Plus large que le cadre du jeu")
+                issues.append(Issue("info", tr("{0} : {1}. Ce qui dépasse sera coupé{2}.", which, describe_slots(slots, self.target), advice)))
         above = [slot for slot, proof in known.items() if proof.cropped[1]]
         if above:
-            issues.append(Issue("info", f"Coupé en haut par le cadre du jeu : {describe_slots(above, self.target)}."))
+            issues.append(Issue("info", tr("Coupé en haut par le cadre du jeu : {0}.", describe_slots(above, self.target))))
         return list(dict.fromkeys(issues))
 
     # ------------------------------------------------------------------ conversion
@@ -405,7 +413,7 @@ class SpriteBuilder:
         outline = self.outline(choices, icons=icons, locked=locked)
         for index, change in enumerate(outline):
             self._cancel.raise_if_cancelled()
-            self._reporter.progress(index / len(outline), f"Conversion : {change.slot.label}")
+            self._reporter.progress(index / len(outline), tr("Conversion : {0}", change.slot.label))
             framing = None
             if change.slot not in sources:  # petite icône à découper dans la nouvelle expression
                 main = Slot.parse(change.follows)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ..i18n import tr
 from .errors import DecompressionError
 from .gma import is_gma_file
 from .procutil import run_process
@@ -41,22 +42,22 @@ def extract_legacy_with_7zip(
     on cherche celui dont le contenu est réellement un GMA. Retourne (chemin, avertissements).
     """
     if not sevenzip.is_file():
-        raise DecompressionError(f"7-Zip est introuvable : {sevenzip}")
+        raise DecompressionError(tr("7-Zip est introuvable : {0}", sevenzip))
     out_dir = work_dir / "7z_out"
     out_dir.mkdir(parents=True, exist_ok=True)
     command = [str(sevenzip), "x", "-y", "-aoa", "-bd", f"-o{out_dir}", str(archive)]
     try:
         result = run_process(command, log_file=work_dir / "7z.log", cwd=str(work_dir), cancel=cancel)
     except OSError as exc:
-        raise DecompressionError(f"Impossible de lancer 7-Zip : {describe_oserror(exc, sevenzip)}") from exc
+        raise DecompressionError(tr("Impossible de lancer 7-Zip : {0}", describe_oserror(exc, sevenzip))) from exc
 
     warnings: list[str] = []
     if result.returncode != 0:
         detail = _summarize(result.output)
         warnings.append(
-            f"7-Zip a signalé un avertissement (code {result.returncode}"
-            + (f" : {detail}" if detail else "")
-            + "). Ce n'est pas une erreur tant que le fichier obtenu est un GMA valide, ce qui est vérifié ensuite."
+            tr("7-Zip a signalé un avertissement (code {0}", result.returncode)
+            + (tr(" : {0}", detail) if detail else "")
+            + tr("). Ce n'est pas une erreur tant que le fichier obtenu est un GMA valide, ce qui est vérifié ensuite.")
         )
 
     candidates = sorted(scan_tree(out_dir).files, key=lambda item: item[1], reverse=True)
@@ -65,7 +66,10 @@ def extract_legacy_with_7zip(
         if is_gma_file(path):
             return path, warnings
     raise DecompressionError(
-        f"7-Zip n'a produit aucun fichier GMA (code {result.returncode}, signature « GMAD » absente) : "
-        "le fichier Legacy est peut-être corrompu.",
+        tr(
+            "7-Zip n'a produit aucun fichier GMA (code {0}, signature « GMAD » absente) : "
+            "le fichier Legacy est peut-être corrompu.",
+            result.returncode,
+        ),
         detail=result.output[-2000:],
     )

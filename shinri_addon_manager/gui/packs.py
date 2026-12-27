@@ -6,13 +6,16 @@ from pathlib import Path
 from typing import Collection
 
 from PySide6.QtCore import QObject, Signal, SignalInstance
+from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox, QWidget
 
 from ..core.packs import SUFFIX, Pack
+from ..i18n import tr
+from .code_dialogs import CodeDialog, CodeEntry
 from .context import AppContext
 from .game import GameWatcher
 from .pack_dialogs import ExportDialog, Heading, ReviewDialog
-from .pack_jobs import PackShop, Received, apply_job, remove_pack_job, review_job
+from .pack_jobs import Arrival, PackShop, Received, apply_job, arrival_job, remove_pack_job, review_job
 from .replace_jobs import Workshop
 from .replace_widgets import SEE_IN_GAME, JobBar
 
@@ -38,11 +41,13 @@ class PackActions(QObject):
 
     def share(
         self, only: Collection[tuple] | None = None, *, can_publish: bool = False, publishing: bool = False, pack: Pack | None = None,
-        opened: SignalInstance | None = None,
+        collecting: bool = False, opened: SignalInstance | None = None,
     ) -> None:
-        """Dans un fichier, ou dans le Workshop communautaire. ``only`` : éléments cochés au départ (tous par défaut).
+        """Dans un fichier, par un code, ou dans le Workshop communautaire. ``only`` : éléments cochés au départ (tous par défaut).
         ``pack`` : publication à mettre à jour. ``opened`` : prévient si l'on apprend entre-temps que le Workshop est ouvert."""
-        dialog = ExportDialog(self._ctx, self.shop, publishing=publishing, can_publish=can_publish, pack=pack, only=only, parent=self._host)
+        dialog = ExportDialog(
+            self._ctx, self.shop, publishing=publishing, can_publish=can_publish, pack=pack, only=only, collecting=collecting, parent=self._host,
+        )
         if opened is not None:
             opened.connect(dialog.offer_publishing)
         accepted = self._run_dialog(dialog)
@@ -51,9 +56,12 @@ class PackActions(QObject):
         if accepted:
             if dialog.parcels:
                 self.publishWanted.emit(dialog)
+            elif dialog.code:
+                self._run_dialog(CodeDialog(dialog.title.text().strip(), dialog.code, self._host))
+                self.said.emit("ok", tr("Code copié. Votre ami le collera avec « J'ai un code », dans « Mes modifications »."))
             elif dialog.saved is not None:
                 self.said.emit(
-                    "ok", f"Pack enregistré : {dialog.saved}. Envoyez ce fichier à vos amis, ils l'ouvriront avec Shinri Addon Manager.",
+                    "ok", tr("Fichier enregistré : {0}. Envoyez-le à vos amis, ils l'ouvriront avec Shinri Addon Manager.", dialog.saved),
                 )
         dialog.deleteLater()
 
@@ -61,7 +69,7 @@ class PackActions(QObject):
 
     def _ask_path(self) -> str:
         """Boîte de dialogue (remplacée dans les tests)."""
-        return QFileDialog.getOpenFileName(self._host, "Ouvrir un pack", "", f"Pack Shinri Addon Manager (*{SUFFIX});;Tous les fichiers (*)")[0]
+        return QFileDialog.getOpenFileName(self._host, tr("Ouvrir un pack"), "", tr("Pack Shinri Addon Manager (*{0});;Tous les fichiers (*)", SUFFIX))[0]
 
     def choose_file(self) -> None:
         name = self._ask_path()
@@ -69,8 +77,24 @@ class PackActions(QObject):
             self.open_file(Path(name))
 
     def open_file(self, path: Path) -> None:
-        """Montre le contenu de ce pack, puis applique ce que le joueur a choisi."""
-        self.open_all([Received(path)])
+        """Montre le contenu de ce pack ou de cette collection, puis applique ce que le joueur a choisi."""
+        self._receive(path)
+
+    def enter_code(self) -> None:
+        dialog = CodeEntry(self._host)
+        accepted, code = self._run_dialog(dialog), dialog.code
+        dialog.deleteLater()
+        if accepted:
+            self._receive(code)
+
+    def _receive(self, source: Path | str) -> None:
+        self._bar.run(arrival_job(self.shop, source), self._on_arrival, self._on_failed)
+
+    def _on_arrival(self, found: Arrival) -> None:
+        heading = None
+        if found.collection[0]:
+            heading = Heading(found.title, found.author, found.description, QImage.fromData(found.cover) if found.cover else None)
+        self.open_all(found.received, heading, found.collection)
 
     def open_all(self, received: list[Received], heading: Heading | None = None, collection: tuple[str, str] = ("", "")) -> None:
         """Un pack, ou tous ceux d'une collection : une seule fenêtre pour choisir, un seul clic pour appliquer."""
@@ -97,11 +121,11 @@ class PackActions(QObject):
         """Boîte de dialogue (remplacée dans les tests)."""
         box = QMessageBox(self._host)
         box.setIcon(QMessageBox.Icon.Question)
-        box.setWindowTitle("Retirer")
-        box.setText(f"Retirer « {title} » ?")
-        box.setInformativeText("Vous retrouverez votre configuration d'avant. Ce que vous avez changé depuis est conservé.")
-        yes = box.addButton("Retirer", QMessageBox.ButtonRole.AcceptRole)
-        box.addButton("Annuler", QMessageBox.ButtonRole.RejectRole)
+        box.setWindowTitle(tr("Retirer"))
+        box.setText(tr("Retirer « {0} » ?", title))
+        box.setInformativeText(tr("Vous retrouverez votre configuration d'avant. Ce que vous avez changé depuis est conservé."))
+        yes = box.addButton(tr("Retirer"), QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(tr("Annuler"), QMessageBox.ButtonRole.RejectRole)
         box.exec()
         return box.clickedButton() is yes
 

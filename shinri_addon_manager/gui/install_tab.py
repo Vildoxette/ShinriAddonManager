@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import os
 import time
+from collections import Counter
 from dataclasses import dataclass
 
 from PySide6.QtCore import Qt, Signal
@@ -42,6 +43,7 @@ from ..core.pipeline import (
 )
 from ..core.priority import join_names
 from ..core.workshop_id import ParseResult, parse_workshop_input
+from ..i18n import counted, tr
 from .context import AppContext
 from .links import MAX_PAGES_TO_OPEN, LinksBanner, open_workshop_pages
 from .navigation import page_header
@@ -49,13 +51,15 @@ from .theme import COLORS, LOG_STYLES, STATE_STYLES
 from .widgets import Banner, StageTracker, hint_label, make_button, section_label
 from .workers import JobWorker, SearchOutcome, install_job, priority_job, resolve_job, search_job, start_job
 
-FORMAT_LABELS = {"gma": "GMA", "legacy_bin": "Legacy BIN", "folder": "Dossier extrait"}
-NOT_CHECKED = "Si le jeu est ouvert, relancez-le. La compatibilité avec Shinri Trial n'a pas été vérifiée."
+FORMAT_LABELS = {"gma": "GMA", "legacy_bin": tr("Legacy BIN"), "folder": tr("Dossier extrait")}
+NOT_CHECKED = tr("Si le jeu est ouvert, relancez-le. La compatibilité avec Shinri Trial n'a pas été vérifiée.")
 STEAM_UNREACHABLE = (
-    "Steam est injoignable : impossible de vérifier si d'autres addons sont requis. Regardez la liste « Éléments requis » "
-    "sur la page de l'addon."
+    tr(
+        "Steam est injoignable : impossible de vérifier si d'autres addons sont requis. Regardez la liste « Éléments requis » "
+        "sur la page de l'addon."
+    )
 )
-INSTALL, INSTALL_ALL = "Installer dans Shinri Trial", "Tout installer dans Shinri Trial"
+INSTALL, INSTALL_ALL = tr("Installer dans Shinri Trial"), tr("Tout installer dans Shinri Trial")
 # Lignes d'une collection pour lesquelles il n'y a plus rien à faire : elles n'ont pas de case à cocher
 SETTLED_STATES = {"installed", "updated", "already_installed", "base_game", "not_needed"}
 
@@ -71,11 +75,7 @@ class Listing:
     @property
     def name(self) -> str:
         pages = self.expansion.collections
-        return f"Collection « {pages[0].title} »" if len(pages) == 1 else f"{len(pages)} collections"
-
-
-def plural(count: int, one: str, many: str) -> str:
-    return one if count == 1 else many.format(count)
+        return tr("Collection « {0} »", pages[0].title) if len(pages) == 1 else tr("{0} collections", len(pages))
 
 
 def needs_summary(needs: list[Requirement]) -> str:
@@ -84,11 +84,17 @@ def needs_summary(needs: list[Requirement]) -> str:
     absent = [n for n in needs if n.state is Availability.NOT_DOWNLOADED]
     parts = []
     if ready:
-        verb = "seront installés" if len(ready) > 1 else "sera installé"
-        parts.append(f"Requis aussi : {join_names([n.addon.name for n in ready], limit=3)}, qui {verb} en même temps.")
+        names = join_names([n.addon.name for n in ready], limit=3)
+        parts.append(
+            tr("Requis aussi : {0}, qui seront installés en même temps.", names) if len(ready) > 1
+            else tr("Requis aussi : {0}, qui sera installé en même temps.", names)
+        )
     if absent:
-        verb = "ne sont pas encore téléchargés" if len(absent) > 1 else "n'est pas encore téléchargé"
-        parts.append(f"Requis aussi : {join_names([n.addon.name for n in absent], limit=3)}, qui {verb} par Steam.")
+        names = join_names([n.addon.name for n in absent], limit=3)
+        parts.append(
+            tr("Requis aussi : {0}, qui ne sont pas encore téléchargés par Steam.", names) if len(absent) > 1
+            else tr("Requis aussi : {0}, qui n'est pas encore téléchargé par Steam.", names)
+        )
     return " ".join(parts)
 
 
@@ -116,17 +122,19 @@ class InstallTab(QWidget):
         root.setContentsMargins(22, 16, 22, 14)
         root.setSpacing(10)
 
-        header, _note = page_header("Installer un addon", "Collez un ou plusieurs liens du Steam Workshop : addons, ou collections entières.")
+        header, _note = page_header(tr("Installer un addon"), tr("Collez un ou plusieurs liens du Steam Workshop : addons, ou collections entières."))
         root.addLayout(header)
         self.config_banner = Banner()
         root.addWidget(self.config_banner)
 
-        root.addWidget(section_label("URL ou ID Steam Workshop"))
+        root.addWidget(section_label(tr("URL ou ID Steam Workshop")))
         self.input = QPlainTextEdit()
         self.input.setObjectName("inputBox")
         self.input.setPlaceholderText(
-            "Collez l'URL ou l'ID d'un addon, ou d'une collection entière — un par ligne\n"
-            "ex. https://steamcommunity.com/sharedfiles/filedetails/?id=123456789   ou   123456789"
+            tr(
+                "Collez l'URL ou l'ID d'un addon, ou d'une collection entière — un par ligne\n"
+                "ex. https://steamcommunity.com/sharedfiles/filedetails/?id=123456789   ou   123456789"
+            )
         )
         self.input.setTabChangesFocus(True)
         self.input.setFixedHeight(62)
@@ -134,9 +142,9 @@ class InstallTab(QWidget):
 
         actions = QHBoxLayout()
         actions.setSpacing(10)
-        self.btn_search = make_button("Rechercher l'addon")
+        self.btn_search = make_button(tr("Rechercher l'addon"))
         self.btn_install = make_button(INSTALL, "primary")
-        self.btn_clear = make_button("Effacer", "flat")
+        self.btn_clear = make_button(tr("Tout effacer"), "flat")
         actions.addWidget(self.btn_search)
         actions.addWidget(self.btn_install)
         actions.addStretch(1)
@@ -145,7 +153,7 @@ class InstallTab(QWidget):
 
         # ---- tableau des addons (avec état vide)
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Addon", "ID Workshop", "Format", "Statut"])
+        self.table.setHorizontalHeaderLabels([tr("Addon"), tr("ID Workshop"), tr("Format"), tr("Statut")])
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(36)
         self.table.setShowGrid(False)
@@ -167,8 +175,10 @@ class InstallTab(QWidget):
         placeholder.setProperty("role", "empty")
         placeholder_layout = QVBoxLayout(placeholder)
         empty = hint_label(
-            "Les addons recherchés ou installés apparaîtront ici.\n"
-            "L'addon doit d'abord être téléchargé par Steam (abonnement sur le Workshop)."
+            tr(
+                "Les addons recherchés ou installés apparaîtront ici.\n"
+                "L'addon doit d'abord être téléchargé par Steam (abonnement sur le Workshop)."
+            )
         )
         empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         placeholder_layout.addWidget(empty)
@@ -181,12 +191,12 @@ class InstallTab(QWidget):
         root.addWidget(table_host, 5)
 
         row_actions = QHBoxLayout()
-        self.btn_open_page = make_button("Ouvrir la page Workshop", "flat")
+        self.btn_open_page = make_button(tr("Ouvrir la page Workshop"), "flat")
         self.btn_open_page.setEnabled(False)
         row_actions.addWidget(self.btn_open_page)
         row_actions.addStretch(1)
         self.selection_label = hint_label("", wrap=False)
-        self.btn_check_all = make_button("Tout décocher", "flat")
+        self.btn_check_all = make_button(tr("Tout décocher"), "flat")
         self.btn_check_all.hide()
         row_actions.addWidget(self.selection_label)
         row_actions.addWidget(self.btn_check_all)
@@ -194,7 +204,7 @@ class InstallTab(QWidget):
 
         # ---- progression
         self.tracker = StageTracker()
-        self.progress_label = hint_label("Prêt.", wrap=False)
+        self.progress_label = hint_label(tr("Prêt."), wrap=False)
         self.progress_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.progress_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         stage_row = QHBoxLayout()
@@ -210,7 +220,7 @@ class InstallTab(QWidget):
         self.percent_label.setProperty("role", "dim")
         self.percent_label.setMinimumWidth(44)
         self.percent_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.btn_cancel = make_button("Annuler", "danger")
+        self.btn_cancel = make_button(tr("Annuler"), "danger")
         self.btn_cancel.hide()
         progress_row.addWidget(self.progress, 1)
         progress_row.addWidget(self.percent_label)
@@ -222,7 +232,7 @@ class InstallTab(QWidget):
         self.links_banner = LinksBanner(self.ctx)
         root.addWidget(self.links_banner)
 
-        root.addWidget(section_label("Journal"))
+        root.addWidget(section_label(tr("Journal")))
         self.log_view = QPlainTextEdit()
         self.log_view.setObjectName("logView")
         self.log_view.setReadOnly(True)
@@ -232,8 +242,10 @@ class InstallTab(QWidget):
 
         root.addWidget(
             hint_label(
-                "⚠  Les addons tiers peuvent être incompatibles avec Shinri Trial. Une installation réussie ne "
-                "garantit pas qu'un addon fonctionne dans le jeu."
+                tr(
+                    "⚠  Les addons tiers peuvent être incompatibles avec Shinri Trial. Une installation réussie ne "
+                    "garantit pas qu'un addon fonctionne dans le jeu."
+                )
             )
         )
 
@@ -261,21 +273,21 @@ class InstallTab(QWidget):
         if env.ready:
             self.config_banner.hide()
             return
-        details = "  ".join(f"{p.label} : {p.message}" for p in env.problems())
+        details = "  ".join(tr("{0} : {1}", p.label, p.message) for p in env.problems())
         self.config_banner.show_message(
-            "warn", f"Configuration incomplète. {details}", "Ouvrir les paramètres", self.requestSettings.emit
+            "warn", tr("Configuration incomplète. {0}", details), tr("Ouvrir les paramètres"), self.requestSettings.emit
         )
 
     def _warn_config(self, problems: list[EnvItem]) -> None:
-        text = "\n".join(f"• {p.label} : {p.message}" for p in problems)
-        self.ctx.log("error", "Configuration incomplète : " + " ".join(f"{p.label} — {p.message}" for p in problems))
+        text = "\n".join(tr("• {0} : {1}", p.label, p.message) for p in problems)
+        self.ctx.log("error", tr("Configuration incomplète : ") + " ".join(f"{p.label} — {p.message}" for p in problems))
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Warning)
-        box.setWindowTitle("Configuration incomplète")
-        box.setText("Il manque des éléments pour continuer.")
+        box.setWindowTitle(tr("Configuration incomplète"))
+        box.setText(tr("Il manque des éléments pour continuer."))
         box.setInformativeText(text)
-        open_settings = box.addButton("Ouvrir les paramètres", QMessageBox.ButtonRole.AcceptRole)
-        box.addButton("Fermer", QMessageBox.ButtonRole.RejectRole)
+        open_settings = box.addButton(tr("Ouvrir les paramètres"), QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(tr("Fermer"), QMessageBox.ButtonRole.RejectRole)
         box.exec()
         if box.clickedButton() is open_settings:
             self.requestSettings.emit()
@@ -296,7 +308,7 @@ class InstallTab(QWidget):
 
     def _on_progress(self, fraction: float, message: str) -> None:
         self.progress.setValue(int(max(0.0, min(fraction, 1.0)) * 1000))
-        self.percent_label.setText(f"{int(fraction * 100)} %")
+        self.percent_label.setText(tr("{0} %", int(fraction * 100)))
         if message:
             self.progress_label.setText(message)
 
@@ -327,7 +339,7 @@ class InstallTab(QWidget):
         self.tracker.reset()
         self.progress.setValue(0)
         self.percent_label.setText("")
-        self.progress_label.setText("Prêt.")
+        self.progress_label.setText(tr("Prêt."))
         self.input.setFocus()
 
     def _ensure_row(self, key: str, name: str = "—") -> int:
@@ -371,12 +383,12 @@ class InstallTab(QWidget):
         self._listing = listing
         useful = [wid for wid in found.ids if wid not in found.base_game]
         if useful:
-            self._add_heading(f"{listing.name} — {plural(len(useful), '1 addon', '{} addons')}")
+            self._add_heading(f"{listing.name} — {counted(len(useful), '1 addon', '{0} addons')}")
         for wid in useful:
             self._ensure_row(wid, found.titles.get(wid) or "—")
             self._set_state(wid, "pending")
         if found.base_game:
-            self._add_heading(f"Déjà fournis par Shinri Trial : rien à installer ({len(found.base_game)})")
+            self._add_heading(tr("Déjà fournis par Shinri Trial : rien à installer ({0})", len(found.base_game)))
             for wid in (w for w in found.ids if w in found.base_game):
                 self._ensure_row(wid, found.titles.get(wid) or "—")
 
@@ -425,24 +437,24 @@ class InstallTab(QWidget):
         text = INSTALL
         if current and self._listing is not None:
             if chosen < len(checks):
-                text = f"Installer la sélection ({chosen})"
+                text = tr("Installer la sélection ({0})", chosen)
             elif self._listing.started and checks:
-                text = plural(chosen, "Installer celui qui reste", "Installer les {} restants")
+                text = counted(chosen, "Installer celui qui reste", "Installer les {0} restants")
             else:
                 text = INSTALL_ALL
         self.btn_install.setText(text)
         self.btn_install.setEnabled(not self.ctx.busy and not (current and not chosen))
         self.btn_check_all.setVisible(bool(checks))
         self.btn_check_all.setEnabled(not self.ctx.busy)
-        self.btn_check_all.setText("Tout décocher" if chosen == len(checks) else "Tout cocher")
-        self.selection_label.setText(f"{chosen} sur {len(checks)} sélectionné(s)" if checks else "")
+        self.btn_check_all.setText(tr("Tout décocher") if chosen == len(checks) else tr("Tout cocher"))
+        self.selection_label.setText(tr("{0} sur {1} sélectionné(s)", chosen, len(checks)) if checks else "")
 
     def _set_state(self, key: str, state: str, text: str = "", info: dict | None = None) -> None:
         row = self._ensure_row(key)
         info = info or {}
         label, color, glyph = STATE_STYLES.get(state, (state, COLORS["dim"], "•"))
         if info.get("update_available"):
-            label += " · mise à jour disponible"
+            label += tr(" · mise à jour disponible")
         if info.get("title"):
             self.table.item(row, 0).setText(info["title"])
         fmt = info.get("format_label") or FORMAT_LABELS.get(info.get("format", ""), "")
@@ -453,7 +465,7 @@ class InstallTab(QWidget):
         status.setForeground(QColor(color))
         tooltip = text
         if info.get("changes"):
-            tooltip += f"\nChange directement l'apparence de : {', '.join(info['changes'])}."
+            tooltip += tr("\nChange directement l'apparence de : {0}.", ', '.join(info['changes']))
         if info.get("source_path"):
             tooltip = f"{tooltip}\n{info['source_path']}".strip()
         for column in range(4):
@@ -485,8 +497,8 @@ class InstallTab(QWidget):
         if not ids:
             return
         menu = QMenu(self)
-        menu.addAction("Ouvrir la page Workshop", self._open_selected_pages)
-        menu.addAction("Copier l'ID", lambda: QGuiApplication.clipboard().setText("\n".join(ids)))
+        menu.addAction(tr("Ouvrir la page Workshop"), self._open_selected_pages)
+        menu.addAction(tr("Copier l'ID"), lambda: QGuiApplication.clipboard().setText("\n".join(ids)))
         menu.exec(self.table.viewport().mapToGlobal(position))
 
     # ------------------------------------------------------------------ état occupé
@@ -505,8 +517,8 @@ class InstallTab(QWidget):
         self._just_installed.clear()
         self.tracker.reset()
         self.progress.setValue(0)
-        self.percent_label.setText("0 %")
-        self.progress_label.setText("Recherche de l'addon..." if kind == "search" else "Préparation...")
+        self.percent_label.setText(tr("{0} %", 0))
+        self.progress_label.setText(tr("Recherche de l'addon...") if kind == "search" else tr("Préparation..."))
 
     def _end_run(self) -> None:
         self._worker = None
@@ -516,24 +528,24 @@ class InstallTab(QWidget):
         if self._worker is not None:
             self._worker.request_cancel()
             self.btn_cancel.setEnabled(False)
-            self.progress_label.setText("Annulation en cours...")
-            self.ctx.log("warning", "Annulation demandée : arrêt dès que possible, sans laisser de fichiers partiels.")
+            self.progress_label.setText(tr("Annulation en cours..."))
+            self.ctx.log("warning", tr("Annulation demandée : arrêt dès que possible, sans laisser de fichiers partiels."))
 
     # ------------------------------------------------------------------ saisie
 
     def _parse_input(self) -> ParseResult | None:
         parsed = parse_workshop_input(self.input.toPlainText())
         if parsed.is_empty:
-            self._show_banner("warn", "Saisissez d'abord un ID ou une URL Steam Workshop.")
+            self._show_banner("warn", tr("Saisissez d'abord un ID ou une URL Steam Workshop."))
             self.input.setFocus()
             return None
         for token, reason in parsed.invalid:
             self.ctx.log("error", reason)
         if parsed.duplicates:
-            self.ctx.log("warning", "ID saisi plusieurs fois (traité une seule fois) : " + ", ".join(parsed.duplicates))
+            self.ctx.log("warning", tr("ID saisi plusieurs fois (traité une seule fois) : ") + ", ".join(parsed.duplicates))
         if not parsed.ids:
             self._prepare_rows([], parsed.invalid)
-            self._show_banner("err", "Aucun ID Workshop valide dans le texte saisi.")
+            self._show_banner("err", tr("Aucun ID Workshop valide dans le texte saisi."))
             return None
         return parsed
 
@@ -547,20 +559,20 @@ class InstallTab(QWidget):
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Question)
         box.setTextFormat(Qt.TextFormat.PlainText)
-        box.setWindowTitle("Addon déjà installé")
+        box.setWindowTitle(tr("Addon déjà installé"))
         if len(installed) == 1:
             record = self.ctx.store.get(installed[0])
             title = record.display_title if record else installed[0]
-            box.setText(f"« {title} » est déjà installé dans Shinri Trial.")
-            box.setInformativeText("Voulez-vous le réinstaller (mise à jour depuis les fichiers Steam actuels) ?")
+            box.setText(tr("« {0} » est déjà installé dans Shinri Trial.", title))
+            box.setInformativeText(tr("Voulez-vous le réinstaller (mise à jour depuis les fichiers Steam actuels) ?"))
         else:
-            box.setText(f"{len(installed)} addons sur {total} sont déjà installés dans Shinri Trial.")
-            box.setInformativeText("Voulez-vous les réinstaller (mise à jour depuis les fichiers Steam actuels) ?")
-        replace = box.addButton("Réinstaller", QMessageBox.ButtonRole.AcceptRole)
+            box.setText(tr("{0} addons sur {1} sont déjà installés dans Shinri Trial.", len(installed), total))
+            box.setInformativeText(tr("Voulez-vous les réinstaller (mise à jour depuis les fichiers Steam actuels) ?"))
+        replace = box.addButton(tr("Réinstaller"), QMessageBox.ButtonRole.AcceptRole)
         skip = None
         if len(installed) < total:  # d'autres addons sont à installer : on peut ignorer seulement ceux-là
-            skip = box.addButton("Ignorer ceux-là", QMessageBox.ButtonRole.ActionRole)
-        box.addButton("Annuler", QMessageBox.ButtonRole.RejectRole)
+            skip = box.addButton(tr("Ignorer ceux-là"), QMessageBox.ButtonRole.ActionRole)
+        box.addButton(tr("Annuler"), QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(replace)
         box.exec()
         clicked = box.clickedButton()
@@ -578,21 +590,23 @@ class InstallTab(QWidget):
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Question)
         box.setTextFormat(Qt.TextFormat.PlainText)
-        box.setWindowTitle("Addon introuvable")
+        box.setWindowTitle(tr("Addon introuvable"))
         if len(ids) == 1:
-            box.setText(f"{missing[ids[0]]} n'est pas téléchargé par Steam.")
+            box.setText(tr("{0} n'est pas téléchargé par Steam.", missing[ids[0]]))
         else:
-            box.setText(f"{len(ids)} addons ne sont pas téléchargés par Steam.")
+            box.setText(tr("{0} addons ne sont pas téléchargés par Steam.", len(ids)))
         box.setInformativeText(
-            "Abonnez-vous-y sur le Steam Workshop, laissez Steam terminer le téléchargement, puis cliquez de nouveau "
-            "sur « Installer dans Shinri Trial ».\n\nOuvrir la page Workshop dans votre navigateur ?"
+            tr(
+                "Abonnez-vous-y sur le Steam Workshop, laissez Steam terminer le téléchargement, puis cliquez de nouveau "
+                "sur « Installer dans Shinri Trial ».\n\nOuvrir la page Workshop dans votre navigateur ?"
+            )
         )
         count = min(len(ids), MAX_PAGES_TO_OPEN)
         open_button = box.addButton(
-            "Ouvrir la page Workshop" if count == 1 else f"Ouvrir les {count} pages Workshop",
+            tr("Ouvrir la page Workshop") if count == 1 else tr("Ouvrir les {0} pages Workshop", count),
             QMessageBox.ButtonRole.AcceptRole,
         )
-        box.addButton("Plus tard", QMessageBox.ButtonRole.RejectRole)
+        box.addButton(tr("Plus tard"), QMessageBox.ButtonRole.RejectRole)
         box.exec()
         if box.clickedButton() is open_button:
             open_workshop_pages(ids)
@@ -627,7 +641,7 @@ class InstallTab(QWidget):
         )
         if self._worker is None:
             self._end_run()
-            self._show_banner("warn", "Une autre opération est déjà en cours.")
+            self._show_banner("warn", tr("Une autre opération est déjà en cours."))
         else:
             self.btn_cancel.show()
 
@@ -646,7 +660,7 @@ class InstallTab(QWidget):
             self._prepare_listing(Listing(self.input.toPlainText().strip(), found), parsed.invalid)
             for page in found.collections:
                 if not page.items:
-                    self.ctx.log("warning", f"La collection « {page.title} » ne contient aucun addon.")
+                    self.ctx.log("warning", tr("La collection « {0} » ne contient aucun addon.", page.title))
             wanted = [wid for wid in found.ids if wid not in found.base_game]
             for wid in found.base_game:
                 self._set_state(wid, "base_game", BASE_GAME_MESSAGE)
@@ -664,31 +678,31 @@ class InstallTab(QWidget):
         self._end_run()
         self.tracker.reset()
         self.progress.setValue(1000)
-        self.percent_label.setText("100 %")
-        self.progress_label.setText("Recherche terminée.")
+        self.percent_label.setText(tr("{0} %", 100))
+        self.progress_label.setText(tr("Recherche terminée."))
         if self._listing is not None:
             self._show_listing(self._listing, outcome)
             return
         lookups = outcome.lookups.values()
         found = [r for r in lookups if r.state is LookupState.FOUND]
         missing = {
-            r.workshop_id: f"« {r.title} »" if r.title else f"L'addon {r.workshop_id}"
+            r.workshop_id: tr("« {0} »", r.title) if r.title else tr("L'addon {0}", r.workshop_id)
             for r in lookups if r.state is LookupState.NOT_FOUND
         }
         other = [r for r in lookups if r.state is LookupState.EMPTY]
         absent = {
-            n.addon.workshop_id: f"« {n.addon.name} », requis par « {n.owner.name} »,"
+            n.addon.workshop_id: tr("« {0} », requis par « {1} »,", n.addon.name, n.owner.name)
             for n in outcome.requirements
             if n.state is Availability.NOT_DOWNLOADED
         }
-        parts = [f"{len(found)} trouvé(s)"]
+        parts = [tr("{0} trouvé(s)", len(found))]
         if missing:
-            parts.append(f"{len(missing)} introuvable(s)")
+            parts.append(tr("{0} introuvable(s)", len(missing)))
         if other:
-            parts.append(f"{len(other)} non reconnu(s)")
+            parts.append(tr("{0} non reconnu(s)", len(other)))
         problem = missing or other or absent or outcome.unchecked
         tone = "ok" if found and not problem else ("warn" if problem else "info")
-        text = f"Recherche terminée : {', '.join(parts)}. {needs_summary(outcome.requirements)}".strip()
+        text = tr("Recherche terminée : {0}. {1}", ', '.join(parts), needs_summary(outcome.requirements)).strip()
         self._show_banner(tone, f"{text}\n{STEAM_UNREACHABLE}" if outcome.unchecked else text)
         self._offer_workshop_pages({**missing, **absent})
 
@@ -697,22 +711,24 @@ class InstallTab(QWidget):
         looks = list(outcome.lookups.values())
         ready, updates, installed, missing, other = self._sort_lookups(looks)
         counts = [
-            plural(len(ready), "1 addon prêt à être installé", "{} addons prêts à être installés") if ready else "",
-            plural(len(updates), "1 mise à jour disponible", "{} mises à jour disponibles") if updates else "",
-            plural(len(installed), "1 déjà installé", "{} déjà installés") if installed else "",
-            plural(len(other), "1 illisible", "{} illisibles") if other else "",
-            plural(len(missing), "1 pas encore téléchargé par Steam", "{} pas encore téléchargés par Steam") if missing else "",
+            counted(len(ready), "1 addon prêt à être installé", "{0} addons prêts à être installés") if ready else "",
+            counted(len(updates), "1 mise à jour disponible", "{0} mises à jour disponibles") if updates else "",
+            counted(len(installed), "1 déjà installé", "{0} déjà installés") if installed else "",
+            counted(len(other), "1 illisible", "{0} illisibles") if other else "",
+            counted(len(missing), "1 pas encore téléchargé par Steam", "{0} pas encore téléchargés par Steam") if missing else "",
         ]
         summary = ", ".join(c for c in counts if c)
-        lines = [f"{listing.name} : {summary}." if summary else f"{listing.name} : rien à installer."]
+        lines = [tr("{0} : {1}.", listing.name, summary) if summary else tr("{0} : rien à installer.", listing.name)]
         if ready or updates:
-            lines[0] += f" Décochez ce dont vous ne voulez pas, puis cliquez sur « {self.btn_install.text()} »."
+            lines[0] += tr(" Décochez ce dont vous ne voulez pas, puis cliquez sur « {0} ».", self.btn_install.text())
         changing = [look for look in ready + updates if look.changes]
         if changing:
             names = join_names([look.title or look.workshop_id for look in changing])
             who = ", ".join(list(dict.fromkeys(n for look in changing for n in look.changes))[:4])
-            verb = "changent" if len(changing) > 1 else "change"
-            lines.append(f"À savoir : {names} {verb} directement l'apparence de personnages du jeu ({who}).")
+            lines.append(
+                tr("À savoir : {0} changent directement l'apparence de personnages du jeu ({1}).", names, who) if len(changing) > 1
+                else tr("À savoir : {0} change directement l'apparence de personnages du jeu ({1}).", names, who)
+            )
         if outcome.unchecked:
             lines.append(STEAM_UNREACHABLE)
         self.ctx.log("info", lines[0])
@@ -742,11 +758,14 @@ class InstallTab(QWidget):
             return
         pages = [page.workshop_id for page in self._listing.expansion.collections]
         lines.append(
-            "Pour ceux qui manquent : sur la page de la collection, cliquez sur « S'abonner à tout », attendez que Steam ait "
-            f"fini de les télécharger, puis revenez cliquer sur « {self.btn_install.text()} »."
+            tr(
+                "Pour ceux qui manquent : sur la page de la collection, cliquez sur « S'abonner à tout », attendez que Steam ait "
+                "fini de les télécharger, puis revenez cliquer sur « {0} ».",
+                self.btn_install.text(),
+            )
         )
         self.result_banner.show_message(
-            tone, "\n".join(lines), "Ouvrir la page de la collection", lambda: open_workshop_pages(pages)
+            tone, "\n".join(lines), tr("Ouvrir la page de la collection"), lambda: open_workshop_pages(pages)
         )
 
     # ------------------------------------------------------------------ installation
@@ -804,10 +823,10 @@ class InstallTab(QWidget):
                 skipped = installed
         self._prepare_rows(parsed.ids, parsed.invalid)
         for workshop_id in skipped:
-            self._set_state(workshop_id, "skipped", "Déjà installé : ignoré à votre demande.")
+            self._set_state(workshop_id, "skipped", tr("Déjà installé : ignoré à votre demande."))
         to_install = [wid for wid in ids if wid not in skipped]
         if not to_install:
-            self._show_banner("info", "Rien à installer : tous les addons demandés sont déjà installés.")
+            self._show_banner("info", tr("Rien à installer : tous les addons demandés sont déjà installés."))
             return
         self._start_install(to_install, replace)
 
@@ -838,14 +857,14 @@ class InstallTab(QWidget):
 
         if not errors and not cancelled:
             self.progress.setValue(1000)
-            self.percent_label.setText("100 %")
+            self.percent_label.setText(tr("{0} %", 100))
         if errors:
             self.tracker.fail()
         elif len(done) == len(results):
             self.tracker.set_stage("done")
         else:
             self.tracker.reset()  # résultat mitigé : pas de « tout est terminé » trompeur
-        self.progress_label.setText("Terminé." if not cancelled else "Annulé.")
+        self.progress_label.setText(tr("Terminé.") if not cancelled else tr("Annulé."))
 
         asked = [r for r in results if not r.required_by]
         extras = [r for r in results if r.required_by]
@@ -857,21 +876,21 @@ class InstallTab(QWidget):
         changed = list(dict.fromkeys(name for r in done for name in r.changes))
         if changed:
             shown = ", ".join(changed[:4]) + ("…" if len(changed) > 4 else "")
-            lines.append(f"Apparence modifiée par ce que vous venez d'installer : {shown}.")
+            lines.append(tr("Apparence modifiée par ce que vous venez d'installer : {0}.", shown))
         if any(r.ok and r.unchecked for r in results):
             tone = "warn" if tone == "ok" else tone
             lines.append(STEAM_UNREACHABLE)
         masked = [r for r in done if r.masked_by]
         if listed and any(not r.required_by for r in missing):
             if masked:
-                lines.append(f"{len(masked)} addon(s) sont masqués par d'autres : voyez « Mes addons ».")
+                lines.append(tr("{0} addon(s) sont masqués par d'autres : voyez « Mes addons ».", len(masked)))
             self._show_listing_banner(tone, lines, True)
         elif len(masked) == 1:
             self._show_masked(tone, lines, masked[0], named=masked[0] is not asked[0] or len(asked) > 1)
         elif masked:
-            lines.append(f"{len(masked)} addon(s) sont masqués par d'autres : choisissez lequel est prioritaire.")
+            lines.append(tr("{0} addon(s) sont masqués par d'autres : choisissez lequel est prioritaire.", len(masked)))
             self.result_banner.show_message(
-                tone if tone == "err" else "warn", "\n".join(lines), "Voir mes addons", self.showAddons.emit
+                tone if tone == "err" else "warn", "\n".join(lines), tr("Voir mes addons"), self.showAddons.emit
             )
         else:
             self._show_banner(tone, "\n".join(lines))
@@ -887,15 +906,15 @@ class InstallTab(QWidget):
     @staticmethod
     def _describe_missing(result: InstallResult) -> str:
         if result.required_by:
-            return f"« {result.title or result.workshop_id} », requis par « {result.required_by} »,"
-        return f"« {result.title} »" if result.title else f"L'addon {result.workshop_id}"
+            return tr("« {0} », requis par « {1} »,", result.title or result.workshop_id, result.required_by)
+        return tr("« {0} »", result.title) if result.title else tr("L'addon {0}", result.workshop_id)
 
     def _single_summary(self, main: InstallResult, extras: list[InstallResult]) -> tuple[str, list[str]]:
         """Bilan quand un seul addon a été demandé : (ton du bandeau, lignes)."""
         if main.status is InstallStatus.NOT_FOUND:
             return "warn", [main.message]
         if main.status is InstallStatus.CANCELLED:
-            return "info", ["Installation annulée : aucun fichier n'a été laissé dans Shinri Trial."]
+            return "info", [tr("Installation annulée : aucun fichier n'a été laissé dans Shinri Trial.")]
         if main.status in (InstallStatus.ALREADY_INSTALLED, InstallStatus.BASE_GAME):
             return "info", [main.message]
         if not main.ok:
@@ -903,33 +922,35 @@ class InstallTab(QWidget):
         first = main.message
         added = [r.title for r in extras if r.ok]
         if added:
-            verb = "ont été installés" if len(added) > 1 else "a été installé"
-            first += f" {join_names(added, limit=3)}, dont il a besoin, {verb} aussi."
+            names = join_names(added, limit=3)
+            first += " " + (
+                tr("{0}, dont il a besoin, ont été installés aussi.", names) if len(added) > 1 else tr("{0}, dont il a besoin, a été installé aussi.", names)
+            )
         lines = [f"{first} {NOT_CHECKED}"] + [n for n in (main.notice, *(r.notice for r in extras)) if n]
         problems = self._extras_problems(extras)
         return ("warn" if problems or len(lines) > 1 else "ok"), lines + problems
 
     def _batch_summary(self, results: list[InstallResult], extras: list[InstallResult]) -> tuple[str, list[str]]:
         """Bilan d'une installation groupée."""
-        counts = {
-            "installé(s)": sum(r.ok for r in results),
-            "déjà installé(s)": sum(r.status is InstallStatus.ALREADY_INSTALLED for r in results),
-            "fourni(s) avec le jeu": sum(r.status is InstallStatus.BASE_GAME for r in results),
-            "pas téléchargé(s) par Steam": sum(r.status is InstallStatus.NOT_FOUND for r in results),
-            "en erreur": sum(r.status is InstallStatus.ERROR for r in results),
-            "annulé(s)": sum(r.status is InstallStatus.CANCELLED for r in results),
-        }
-        parts = [f"{count} {label}" for label, count in counts.items() if count or label == "installé(s)"]
-        text = "Terminé : " + ", ".join(parts) + "."
+        count = Counter(None if r.ok else r.status for r in results)
+        done, already, given = count[None], count[InstallStatus.ALREADY_INSTALLED], count[InstallStatus.BASE_GAME]
+        absent, wrong, stopped = count[InstallStatus.NOT_FOUND], count[InstallStatus.ERROR], count[InstallStatus.CANCELLED]
+        parts = [tr("{0} installé(s)", done)]
+        parts += [tr("{0} déjà installé(s)", already)] if already else []
+        parts += [tr("{0} fourni(s) avec le jeu", given)] if given else []
+        parts += [tr("{0} pas téléchargé(s) par Steam", absent)] if absent else []
+        parts += [tr("{0} en erreur", wrong)] if wrong else []
+        parts += [tr("{0} annulé(s)", stopped)] if stopped else []
+        text = tr("Terminé : ") + ", ".join(parts) + "."
         added = [r.title for r in extras if r.ok]
         if added:
-            text += f" Installé(s) aussi car requis : {join_names(added, limit=3)}."
-        if counts["installé(s)"]:
+            text += tr(" Installé(s) aussi car requis : {0}.", join_names(added, limit=3))
+        if done:
             text += f" {NOT_CHECKED}"
         missing = [r for r in results if r.status is InstallStatus.NOT_FOUND]
-        tone = "err" if counts["en erreur"] else ("warn" if missing or counts["annulé(s)"] else "ok")
-        failed = [f"{r.title or r.workshop_id} : {r.message}" for r in results if r.status is InstallStatus.ERROR]
-        lines = [text] + [f"Échec — {line}" for line in failed[:3]]
+        tone = "err" if wrong else ("warn" if missing or stopped else "ok")
+        failed = [tr("{0} : {1}", r.title or r.workshop_id, r.message) for r in results if r.status is InstallStatus.ERROR]
+        lines = [text] + [tr("Échec — {0}", line) for line in failed[:3]]
         return tone, lines + self._extras_problems(extras)
 
     @staticmethod
@@ -937,25 +958,26 @@ class InstallTab(QWidget):
         """Ce qui empêche les addons requis d'être complets : une ligne par problème."""
         lines = []
         for result in extras:
-            name, owner = f"« {result.title or result.workshop_id} »", f"« {result.required_by} »"
+            name, owner = tr("« {0} »", result.title or result.workshop_id), tr("« {0} »", result.required_by)
             if result.status is InstallStatus.NOT_FOUND:
-                lines.append(f"{owner} a besoin de {name}, que Steam n'a pas encore téléchargé : abonnez-vous-y, puis installez-le.")
+                lines.append(tr("{0} a besoin de {1}, que Steam n'a pas encore téléchargé : abonnez-vous-y, puis installez-le.", owner, name))
             elif result.status is InstallStatus.ERROR:
-                lines.append(f"{name}, dont {owner} a besoin, n'a pas pu être installé : {result.message}")
+                lines.append(tr("{0}, dont {1} a besoin, n'a pas pu être installé : {2}", name, owner, result.message))
             elif result.status is InstallStatus.CANCELLED:
-                lines.append(f"{name}, dont {owner} a besoin, n'a pas été installé (annulé).")
+                lines.append(tr("{0}, dont {1} a besoin, n'a pas été installé (annulé).", name, owner))
         return lines
 
     def _show_masked(self, tone: str, lines: list[str], result: InstallResult, *, named: bool) -> None:
         """Bilan quand un des addons installés est masqué par un autre : on propose de le faire passer devant."""
-        subject = f"{result.masked_files} fichier(s) de « {result.title} » sont" if named else f"Mais {result.masked_files} de ses fichiers sont"
+        rivals = join_names(result.masked_by)
         warning = (
-            f"{subject} masqués par {join_names(result.masked_by)}, qui passe avant : le jeu n'utilisera pas les siens."
+            tr("{0} fichier(s) de « {1} » sont masqués par {2}, qui passe avant : le jeu n'utilisera pas les siens.", result.masked_files, result.title, rivals)
+            if named else tr("Mais {0} de ses fichiers sont masqués par {1}, qui passe avant : le jeu n'utilisera pas les siens.", result.masked_files, rivals)
         )
         self.result_banner.show_message(
             tone if tone == "err" else "warn",
             "\n".join([lines[0], warning, *lines[1:]]),
-            "Rendre prioritaire",
+            tr("Rendre prioritaire"),
             lambda: self._prioritize(result.workshop_id),
         )
 
@@ -971,11 +993,11 @@ class InstallTab(QWidget):
 
     def _on_prioritized(self, results: list[PriorityResult]) -> None:
         result = results[0]
-        self._show_banner("ok" if result.ok else "err", result.message + (" Si le jeu est ouvert, relancez-le." if result.ok else ""))
+        self._show_banner("ok" if result.ok else "err", result.message + (tr(" Si le jeu est ouvert, relancez-le.") if result.ok else ""))
         self.ctx.historyChanged.emit()
 
     def _on_failed(self, message: str) -> None:
         self._end_run()
         self.tracker.fail()
         self._show_banner("err", message)
-        self.progress_label.setText("Échec.")
+        self.progress_label.setText(tr("Échec."))

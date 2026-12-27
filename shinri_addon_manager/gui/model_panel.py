@@ -17,10 +17,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..core.accessories import Choice
 from ..core.characters import Character, Outfit
 from ..core.models import ModelInfo, ModelKind
 from ..core.replacements import ModelPlan, Replacement
 from ..core.workshop_addon import OpenedAddon
+from ..i18n import counted, phrase, tr
+from .accessories_dialog import AccessoriesDialog
 from .context import AppContext
 from .game import GameWatcher
 from .replace_jobs import PlanResult, Workshop, apply_model_job, plan_model_job
@@ -30,15 +33,17 @@ from .widgets import Banner, FlowLayout, clear_layout, hint_label, make_button, 
 from .workers import LatestTask
 
 START = (
-    "Collez le lien d'un playermodel de Garry's Mod, puis cliquez sur « Analyser ».\n"
-    "Ses modèles s'afficheront ici : vous choisirez celui que vous voulez."
+    tr(
+        "Collez le lien d'un playermodel de Garry's Mod, puis cliquez sur « Analyser ».\n"
+        "Ses modèles s'afficheront ici : vous choisirez celui que vous voulez."
+    )
 )
 MAX_OTHERS = 200  # accessoires affichés en grisé : inutile d'en lister des milliers
-_PLURAL = {
-    ModelKind.ARMS: ("modèle de bras", "modèles de bras"),
-    ModelKind.NPC: ("personnage non-joueur", "personnages non-joueurs"),
-    ModelKind.RAGDOLL: ("ragdoll", "ragdolls"),
-    ModelKind.PROP: ("accessoire", "accessoires"),
+_COUNTED = {
+    ModelKind.ARMS: (phrase("1 modèle de bras"), phrase("{0} modèles de bras")),
+    ModelKind.NPC: (phrase("1 personnage non-joueur"), phrase("{0} personnages non-joueurs")),
+    ModelKind.RAGDOLL: (phrase("1 ragdoll"), phrase("{0} ragdolls")),
+    ModelKind.PROP: (phrase("1 objet"), phrase("{0} objets")),
 }
 
 
@@ -52,6 +57,7 @@ class ModelPanel(QWidget):
         self._character: Character | None = None
         self._addon: OpenedAddon | None = None
         self._plan: ModelPlan | None = None
+        self._choices: dict[int, Choice] | None = None  # accessoires réglés par le joueur ; None : choix automatiques
         self._done = False  # le choix affiché vient d'être appliqué
         self._planner = LatestTask(ctx, self, delay=60)
         self._planner.done.connect(self._on_planned)
@@ -64,15 +70,15 @@ class ModelPanel(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(10)
-        self.link = AddonLink(self.ctx, game, self._bar, "Lien Workshop du playermodel")
+        self.link = AddonLink(self.ctx, game, self._bar, tr("Lien Workshop du playermodel"))
         self.link.started.connect(self._forget_addon)
         self.link.opened.connect(self.use_addon)
         root.addWidget(self.link)
 
-        self.models_label = section_label("Modèle à utiliser")
+        self.models_label = section_label(tr("Modèle à utiliser"))
         root.addWidget(self.models_label)
         self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(["Modèle", "Type", "Bras en vue subjective"])
+        self.table.setHorizontalHeaderLabels([tr("Modèle"), tr("Type"), tr("Bras en vue subjective")])
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(32)
         self.table.setShowGrid(False)
@@ -98,7 +104,7 @@ class ModelPanel(QWidget):
         self.sprites_button.hide()
         root.addWidget(self.sprites_button)
 
-        self.outfits_label = section_label("Tenues à remplacer")
+        self.outfits_label = section_label(tr("Tenues à remplacer"))
         root.addWidget(self.outfits_label)
         self._outfits_host = QWidget()
         self._outfits = FlowLayout(self._outfits_host, 16)
@@ -111,7 +117,7 @@ class ModelPanel(QWidget):
         self.recap = Recap()
         root.addWidget(self.recap)
 
-        self.table.itemSelectionChanged.connect(self._on_choice)
+        self.table.itemSelectionChanged.connect(self._on_model)
         self.sprites_button.clicked.connect(lambda: self.spritesOffered.emit(self._addon))
         self.recap.confirmed.connect(self.apply)
 
@@ -120,7 +126,7 @@ class ModelPanel(QWidget):
     def set_character(self, character: Character | None) -> None:
         if character == self._character:
             return
-        self._character = character
+        self._character, self._choices = character, None
         clear_layout(self._outfits)
         outfits = character.outfits if character is not None else ()
         for outfit in outfits:
@@ -139,7 +145,7 @@ class ModelPanel(QWidget):
         self.table.setRowCount(0)
         self.empty.setText(START)
         self._stack.setCurrentIndex(0)
-        self.models_label.setText("Modèle à utiliser")
+        self.models_label.setText(tr("Modèle à utiliser"))
         self.sprites_button.hide()
         self._on_choice()
 
@@ -162,11 +168,11 @@ class ModelPanel(QWidget):
         self.table.scrollToTop()
         self.table.blockSignals(False)
         self._stack.setCurrentIndex(1 if addon.models.models else 0)
-        self.models_label.setText(f"Modèle à utiliser — « {addon.title} »")
-        self.sprites_button.setText(f"Cet addon contient aussi {addon.sprites} sprite(s) de procès : les utiliser")
+        self.models_label.setText(tr("Modèle à utiliser — « {0} »", addon.title))
+        self.sprites_button.setText(tr("Cet addon contient aussi {0} sprite(s) de procès : les utiliser", addon.sprites))
         self.sprites_button.setVisible(bool(addon.sprites))
         if not usable:
-            self.empty.setText("Cet addon ne contient aucun modèle 3D.")
+            self.empty.setText(tr("Cet addon ne contient aucun modèle 3D."))
             self.link.banner.show_message("warn", _nothing_usable(others))
         else:
             self.link.banner.hide()
@@ -180,7 +186,7 @@ class ModelPanel(QWidget):
         if info.kind is not ModelKind.PLAYER:
             arms = "—"
         else:
-            arms = "Inclus" if info.arms else "Ceux d'origine"
+            arms = tr("Inclus") if info.arms else tr("Ceux d'origine")
         for column, text in enumerate((info.name, info.kind.label, arms)):
             item = QTableWidgetItem(text)
             item.setData(Qt.ItemDataRole.UserRole, info.path)
@@ -207,6 +213,10 @@ class ModelPanel(QWidget):
 
     # ------------------------------------------------------------------ récapitulatif
 
+    def _on_model(self) -> None:
+        self._choices = None
+        self._on_choice()
+
     def _on_choice(self) -> None:
         self._done = False
         self.banner.hide()
@@ -219,24 +229,39 @@ class ModelPanel(QWidget):
         if self._done:
             return  # le bilan reste affiché jusqu'au prochain choix
         if self._addon is None:
-            self.recap.show_hint("Commencez par le lien du playermodel que vous voulez voir en jeu.")
+            self.recap.show_hint(tr("Commencez par le lien du playermodel que vous voulez voir en jeu."))
         elif info is None:
             usable = bool(self._addon.models.usable)
-            self.recap.show_hint("Choisissez le modèle à utiliser dans la liste." if usable else "Essayez avec un autre addon.")
+            self.recap.show_hint(tr("Choisissez le modèle à utiliser dans la liste.") if usable else tr("Essayez avec un autre addon."))
         elif self._character is None:
-            self.recap.show_hint("Choisissez le personnage à remplacer dans la liste de gauche.")
+            self.recap.show_hint(tr("Choisissez le personnage à remplacer dans la liste de gauche."))
         elif not outfits:
-            self.recap.show_hint("Cochez au moins une tenue à remplacer.")
+            self.recap.show_hint(tr("Cochez au moins une tenue à remplacer."))
         else:
-            self._planner.request(plan_model_job(Workshop.of(self.ctx), self._addon, info, self._character, outfits))
+            self._planner.request(plan_model_job(Workshop.of(self.ctx), self._addon, info, self._character, outfits, self._choices))
 
     def _on_planned(self, result: PlanResult) -> None:
         if not isinstance(result.plan, ModelPlan):
             self.recap.show_hint(result.error)
             return
         self._plan = plan = result.plan
-        self.recap.show_plan(f"Modification en attente : {plan.headline[0].lower()}{plan.headline[1:]}", plan.details(), plan.issues, "Appliquer les changements")
+        title = tr("Modification en attente : {0}{1}", plan.headline[0].lower(), plan.headline[1:])
+        self.recap.show_plan(title, plan.details(), plan.issues, tr("Appliquer les changements"))
+        if plan.accessories:
+            self.recap.offer(tr("Accessoires…"), self.choose_accessories, tr("Choisir ce que porte ce modèle, et ce qui se retire dans l'inventaire du jeu"))
         self._refresh_button()
+
+    def _accessories_dialog(self, plan: ModelPlan) -> AccessoriesDialog:
+        outfits = [(o.name, plan.switches.get(o.id, [])) for o in plan.outfits]
+        return AccessoriesDialog(plan.model.name, plan.character.name, plan.accessories, outfits, plan.choices, parent=self.window())
+
+    def choose_accessories(self) -> None:
+        if self._plan is None or self.ctx.busy:
+            return
+        dialog = self._accessories_dialog(self._plan)
+        if dialog.exec():
+            self._choices = dialog.choices
+            self._on_choice()
 
     def _refresh_button(self) -> None:
         self.recap.button.setEnabled(self._plan is not None and not self.ctx.busy)
@@ -251,21 +276,22 @@ class ModelPanel(QWidget):
 
     def _on_applied(self, plan: ModelPlan, _done: list[Replacement]) -> None:
         self._done = True
-        self.recap.show_done(f"Actif : {plan.character.name} utilise maintenant « {plan.model.name} »", SEE_IN_GAME)
+        self.recap.show_done(tr("Actif : {0} utilise maintenant « {1} »", plan.character.name, plan.model.name), SEE_IN_GAME)
         self.ctx.replacementsChanged.emit()
         self.applied.emit(plan.character)
 
     def _on_failed(self, message: str, cancelled: bool) -> None:
-        text = f"{message}\n{self._character.name if self._character else 'Le personnage'} n'a pas été modifié."
+        name = self._character.name if self._character is not None else ""
+        text = f"{message}\n" + (tr("{0} n'a pas été modifié.", name) if name else tr("Le personnage n'a pas été modifié."))
         self.banner.show_message("info" if cancelled else "err", text)
 
 
 def _nothing_usable(others: list[ModelInfo]) -> str:
     broken = [m for m in others if m.kind is ModelKind.PLAYER]
     if broken:
-        return f"Le playermodel « {broken[0].name} » ne peut pas être utilisé. {broken[0].problem}"
+        return tr("Le playermodel « {0} » ne peut pas être utilisé. {1}", broken[0].name, broken[0].problem)
     counts = Counter(m.kind for m in others)
-    parts = [f"{n} {_PLURAL[kind][n > 1]}" for kind, n in counts.items() if kind in _PLURAL]
+    parts = [counted(n, *_COUNTED[kind]) for kind, n in counts.items() if kind in _COUNTED]
     if not parts:
-        return "Cet addon ne contient aucun modèle 3D. Vérifiez que le lien est bien celui d'un playermodel."
-    return f"Aucun playermodel dans cet addon : seulement {', '.join(parts)}. Ils ne peuvent pas remplacer un personnage."
+        return tr("Cet addon ne contient aucun modèle 3D. Vérifiez que le lien est bien celui d'un playermodel.")
+    return tr("Aucun playermodel dans cet addon : seulement {0}. Ils ne peuvent pas remplacer un personnage.", ', '.join(parts))

@@ -6,6 +6,8 @@ optionnel (``hint``) et un détail technique optionnel (``detail``) réservé au
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 
 class SamError(Exception):
     """Erreur « attendue » : son message peut être affiché tel quel à l'utilisateur."""
@@ -79,5 +81,5 @@ class NetworkError(SamError):
 class OperationCancelled(SamError):
     """L'utilisateur a annulé l'opération."""
 
-    def __init__(self, message: str = "Opération annulée."):
+    def __init__(self, message: str = tr("Opération annulée.")):
         super().__init__(message)

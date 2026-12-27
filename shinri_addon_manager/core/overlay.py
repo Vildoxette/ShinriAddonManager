@@ -11,6 +11,7 @@ import logging
 from pathlib import Path
 from typing import Callable, Iterable
 
+from ..i18n import tr
 from .models import Issue
 from .priority import folders_in_mount_order, is_replacement, join_names, mount_key
 from .reporter import CancelToken, Reporter
@@ -21,8 +22,10 @@ Titles = Callable[[list[str]], dict[str, str]]  # dossiers d'addons → titres l
 
 PATH_TOO_LONG = Issue(
     "warn",
-    "Certains fichiers auront un chemin de plus de 260 caractères, que le jeu risque de ne pas pouvoir ouvrir : le dossier de "
-    "Steam est trop profond sur ce disque.",
+    tr(
+        "Certains fichiers auront un chemin de plus de 260 caractères, que le jeu risque de ne pas pouvoir ouvrir : le dossier de "
+        "Steam est trop profond sur ce disque."
+    ),
 )
 
 
@@ -51,7 +54,7 @@ class OverlayEngine:
         behind = [titles.get(n, n) for n in names if mount_key(n) >= mount_key(folder)]
         if not before:
             return behind, []
-        text = f"{join_names(before)} passe avant ce remplacement et le masquera : renommez ou retirez son dossier."
+        text = tr("{0} passe avant ce remplacement et le masquera : renommez ou retirez son dossier.", join_names(before))
         return behind, [Issue("warn", text)]
 
     def _too_long(self, folder: str, files: Iterable[str]) -> bool:
@@ -59,7 +62,7 @@ class OverlayEngine:
 
     def _report_kept(self, kept: list[str]) -> None:
         for name in kept:
-            self._say("info", f"Des fichiers que vous aviez ajoutés dans « {name} » ont été conservés.")
+            self._say("info", tr("Des fichiers que vous aviez ajoutés dans « {0} » ont été conservés.", name))
 
     def _say(self, level: str, message: str) -> None:
         self.reporter.log(level, message)
@@ -69,6 +72,6 @@ class OverlayEngine:
 def rivals_line(names: list[str], what: str) -> list[str]:
     if not names:
         return []
-    many = len(names) > 1
-    verb, stay = ("modifient", "ces addons restent installés") if many else ("modifie", "cet addon reste installé")
-    return [f"{join_names(names)} {verb} aussi {what} : {stay}, mais votre remplacement passera devant."]
+    if len(names) > 1:
+        return [tr("{0} modifient aussi {1} : ces addons restent installés, mais votre remplacement passera devant.", join_names(names), what)]
+    return [tr("{0} modifie aussi {1} : cet addon reste installé, mais votre remplacement passera devant.", join_names(names), what)]

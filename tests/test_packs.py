@@ -8,15 +8,17 @@ import shutil
 import zipfile
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 pytest.importorskip("soundfile")
 
+from shinri_addon_manager.core.accessories import Choice  # noqa: E402
 from shinri_addon_manager.core.config import Settings  # noqa: E402
 from shinri_addon_manager.core.errors import InstallError, SamError  # noqa: E402
-from shinri_addon_manager.core.images import opaque_box, from_rgba  # noqa: E402
+from shinri_addon_manager.core.images import from_rgba, opaque_box, to_rgba  # noqa: E402
 from shinri_addon_manager.core.overrides import resource_changes  # noqa: E402
 from shinri_addon_manager.core.pack_store import PackStore  # noqa: E402
 from shinri_addon_manager.core.packs import MANIFEST, MODEL, RESOURCE, SPRITE, InvalidPackError, Pack, open_pack  # noqa: E402
@@ -183,6 +185,23 @@ def test_same_result_on_another_pc(creator, tmp_path):
     assert changes[FIRST].origin.workshop_id == SPRITES_ADDON
 
 
+def test_accessories_travel_with_the_model(tmp_path):
+    """Réglés à la main : l'ami a les mêmes. Automatiques : le pack n'en parle pas, ils sont refaits chez lui."""
+    yuma = "3800000104"
+    author, friend = Pc(tmp_path / "auteur", ()), Pc(tmp_path / "ami", ())
+    for pc in (author, friend):
+        pc.steam.add_gma(yuma, kit.yuma_addon(), title="Rain Code")
+    for number, choices in enumerate((None, {2: Choice(1, True), 3: Choice(0, True), 4: Choice(1, False)})):
+        engine, addon = author.shop.engine(Reporter(), CancelToken()), author.engine()._opener(yuma)
+        kotoko = engine.catalog.character(kit.KOTOKO)
+        engine.apply_model(engine.plan_model(addon, addon.models.usable[0], kotoko, [kotoko.base], choices))
+        path = author.export(f"{number}.shinripack", pack=Pack(f"Pack {number}", "Vildox"))
+        assert bool(open_pack(path).pack.items[0].accessories) == (choices is not None)
+        friend.install(path)
+        mine, theirs = (active_replacements(pc.steam.addons)[0] for pc in (author, friend))
+        assert dict(mine.choices) == dict(theirs.choices) and author.seen() == friend.seen()
+
+
 def test_pack_never_contains_workshop_files(creator):
     path = creator.export()
     opened = open_pack(path)
@@ -325,6 +344,28 @@ def test_source_pictures_survive_until_nothing_needs_them(creator, tmp_path):
     kept = used_images(friend.steam.addons)
     friend.install(creator.export())
     assert kept and not kept & used_images(friend.steam.addons) and kept <= friend.packs.used_images()
+
+
+def test_heavy_pictures_travel_light(creator, tmp_path):
+    """Une image de 2048 points pèse plusieurs mégaoctets en PNG. Le pack la transporte allégée, sans rien décaler en jeu."""
+    from .test_light_images import grainy
+
+    heavy = grainy(1600)
+    creator.sprites({THIRD: SpriteSource(heavy, Origin("grand.png", "", "C:/images/grand.png"))}, Tweak(1.2, -20, 15))
+    path = creator.export(only=lambda e: e.key[0] == SPRITE)
+    assert path.stat().st_size < len(heavy) / 3
+    with zipfile.ZipFile(path) as archive:
+        light = [n for n in archive.namelist() if n.endswith(".webp")]
+    assert len(light) == 1
+    friend = Pc(tmp_path / "ami")
+    friend.install(path)
+    name = f"{kit.KOTOKO_SPRITES}/ct_sprite_3.vtf"
+    mine, theirs = (from_rgba(*decode_file(pc.seen()[name])) for pc in (creator, friend))
+    assert opaque_box(mine) == opaque_box(theirs)
+    a, b = (np.frombuffer(to_rgba(i), np.uint8).reshape(-1, 4).astype(int) for i in (mine, theirs))
+    assert np.abs(a[:, 3] - b[:, 3]).mean() < 0.1 and np.abs(a[a[:, 3] > 200, :3] - b[a[:, 3] > 200, :3]).mean() < 4
+    with zipfile.ZipFile(friend.export("encore.shinripack", only=lambda e: e.key[0] == SPRITE)) as archive:  # repartagée : la même
+        assert light[0] in archive.namelist()
 
 
 # --------------------------------------------------------------------------- anciens remplacements, jeu différent
