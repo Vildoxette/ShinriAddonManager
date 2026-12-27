@@ -1,0 +1,191 @@
+# Comment ça marche
+
+## Remplacer sans rien modifier
+
+Le serveur envoie à chaque joueur un chemin (« `characters4/char5/char5.mdl` »), et chaque PC ouvre *son* fichier. Un remplacement
+est donc visible par vous seul, et consiste à fournir un autre fichier à ce chemin. Le moteur lit les dossiers de `addons` par ordre
+alphabétique et, pour un même fichier, **le premier dossier gagne** ; les addons du Workshop puis le contenu de base du jeu passent
+après (mesuré avec la bibliothèque `filesystem_stdio.dll` de Garry's Mod).
+
+- Chaque remplacement est un dossier à part, dont le nom passe devant tout le reste : `!!perso_4_5_kotoko_utsugi_modele`,
+  `…_sprites`, `!!ressource_sons`, `!!ressource_images`, `!!ressource_autres`. **Aucun fichier du jeu ou du Workshop n'est modifié** :
+  retirer le dossier suffit à restaurer.
+- Il est décrit dans son propre dossier (`sam_remplacement.json`, `sam_ressources.json`) : d'où vient chaque fichier, avec quel
+  cadrage, et de quel pack.
+- Les personnages, leurs tenues et leurs chemins sont lus dans les scripts que le jeu garde dans `garrysmod\cache\lua` (jamais
+  exécutés), et vérifiés dans ses paquets officiels. Une copie relevée le 26/12/2026 est livrée au cas où ce cache est vide.
+- Les ressources viennent des paquets officiels téléchargés par Steam et de `Shinri Trial Host\garrysmod`. La liste n'est pas écrite
+  d'avance : ce qu'une mise à jour du jeu ajoute apparaît tout seul.
+- Un modèle 3D est renommé et ses textures sont rangées à part, pour ne gêner aucun autre addon.
+- Si une étape échoue, tous les dossiers reprennent leur état précédent.
+
+## Taille et place des sprites
+
+En procès, un sprite est un panneau 3D de hauteur fixe, dont la largeur suit les proportions de l'image. Le vide compte donc autant
+que le personnage : un PNG rempli de marges donne un personnage minuscule. Un point n'est affiché que si son opacité atteint 80 %.
+
+1. Le fond est retiré, si le joueur le souhaite.
+2. Le personnage est isolé dans les deux images, puis ses repères sont cherchés : sommet du crâne sous un chapeau, visage, ligne des
+   yeux, largeur des épaules. Ce qui dépasse (cape, arme, accessoire) ne compte pas dans la taille.
+3. L'échelle et la position sont calculées pour superposer ces repères à ceux du sprite d'origine, proportions conservées.
+4. L'image est écrite aux dimensions exactes de l'original, dans son format. L'aperçu affiche ce fichier, pas une simulation.
+
+Le cadrage est enregistré avec le remplacement, et l'image de départ est conservée : on peut le reprendre plus tard, et un pack
+redonne la même image sur un autre PC.
+
+## Suppression du fond
+
+Les couleurs du bord donnent le fond ; un réseau de neurones (U²-Netp, 4,5 Mo, inclus) indique où est le personnage, ce qui protège
+un vêtement blanc sur fond blanc, le blanc des yeux et les mèches fines. Le calcul se fait sur le PC, dans un programme à part : s'il
+échoue, les couleurs seules suffisent. Un modèle plus précis, spécialisé dans le dessin animé, se télécharge en option. Un décor
+détaillé est conservé, sauf demande contraire.
+
+## Packs
+
+Un `.shinripack` est une archive ZIP avec une fiche `pack.json`, les images et les sons **du joueur**, et des aperçus. Les fichiers qui
+viennent d'un addon Steam ne sont pas recopiés : le pack retient l'ID de l'addon et le nom du fichier, et le retrouve sur l'autre PC,
+où que Steam soit installé.
+
+À l'ouverture : taille totale, nombre de fichiers et taux de compression sont limités ; les chemins qui sortent du dossier, les
+doublons et les types de fichiers inattendus sont refusés ; aucun script n'est accepté. Avant d'appliquer un pack, l'état des éléments
+concernés est mis de côté dans `packs\<numéro>\avant` : le retirer le remet, sauf ce que vous avez changé depuis.
+
+Le serveur du Workshop communautaire est décrit dans [serveur/README.md](../serveur/README.md). L'application lit son adresse dans
+`communaute.json`, à la racine de ce dépôt, et vérifie l'empreinte SHA-256 de chaque pack reçu.
+
+## Installer un addon, étape par étape
+
+| Étape manuelle | Automatisation |
+|---|---|
+| Récupérer l'ID dans l'URL | Extraction et validation d'IDs, d'URLs (`?id=`), de liens `steam://…`, saisie multiple |
+| Chercher `steamapps\workshop\content\4000\<ID>` | Détection par registre + `libraryfolders.vdf` (toutes les bibliothèques, tous les disques) |
+| Reconnaître `.gma` / `_legacy.bin` | Identification **par le contenu** (signature `GMAD`, en-tête LZMA), pas seulement l'extension |
+| Legacy : 7-Zip + renommer en `.gma` | Décompression LZMA en Python (flux, dossier temporaire) ; le résultat n'est renommé `.gma` **que s'il s'agit d'un GMA complet et cohérent** ; repli sur 7-Zip si besoin |
+| Glisser le GMA sur `gmad.exe` | `gmad.exe extract -file … -out …` sans fenêtre noire, attente, code de retour, **vérification des fichiers produits**. Au-delà de 512 Mo, la version 64 bits est utilisée : la version 32 bits échoue sur les addons de plus de 2 Go |
+| Déplacer le dossier dans `addons` | Mise en place transactionnelle (voir ci-dessous) + historique |
+
+Le « message 7-Zip : données après la fin des données utiles » est géré comme un **avertissement** : seul le fichier obtenu fait foi.
+
+## Fiabilité et sécurité
+
+- **Les fichiers du Workshop ne sont jamais modifiés, déplacés ni supprimés** (vérifié par les tests, dates comprises).
+- Tout se passe dans un **dossier temporaire** créé sur le disque du jeu (`garrysmod\sam_tmp`, supprimé à la fin) ; le résultat est
+  vérifié, amené à côté de sa destination et mis en place par un **renommage atomique** : pas d'installation partielle.
+- **Réinstallation** : l'ancienne version est mise de côté puis **restaurée** si quoi que ce soit échoue.
+- **Reprise après interruption** (coupure, plantage) : au démarrage, brouillons supprimés, sauvegardes restaurées ou mises à l'abri,
+  jamais supprimées à l'aveugle.
+- **Chemins** : chemins absolus, `..`, noms réservés Windows (`CON`, `NUL`…), `:`, `\`, liens symboliques et jonctions sont refusés
+  **avant** l'extraction ; un contrôle détecte aussi toute écriture hors du dossier d'extraction.
+- **Désinstallation** : seuls les fichiers enregistrés dans le manifeste de l'installation sont supprimés. Vos fichiers, les dossiers
+  installés à la main et les dossiers inconnus ne sont jamais touchés.
+- **Conflits de noms** : dossier `<titre>_<ID>` ; un dossier existant qui n'est pas à nous n'est jamais écrasé.
+- **Rendre prioritaire** préfixe le dossier de l'addon par `!500_` : c'est l'équivalent de « tout en bas » dans Steam. Les
+  remplacements (`!!`) passent encore devant.
+- Aucun script d'addon n'est exécuté : ceux qui donnent le nom des modèles sont seulement lus. Les seuls programmes lancés sont
+  `gmad.exe` et, en secours, `7z.exe`.
+- L'interface **ne se fige jamais** (threads) ; bouton **Annuler** (le processus est arrêté, rien ne reste).
+- Messages d'erreur compréhensibles, dont les erreurs de permissions Windows (accès refusé, fichier utilisé par le jeu, chemin trop
+  long, disque plein). Espace disque vérifié avant extraction.
+
+**Données locales** (`%LOCALAPPDATA%\ShinriAddonManager`) : `settings.json`, `installed.json` (historique), `manifests\` (fichiers
+installés), `images\` (images et sons de départ), `packs\` (packs installés et état d'avant), `publications\` et `auteur.json` (vos
+publications et votre clé), `detourage\` (modèle précis, s'il a été téléchargé), `steam_pages.json`, `logs\sam.log`, `recovered\`.
+`apercus\`, `packs_travail\` et `maj\` ne servent que le temps d'une opération.
+
+Pour les « Éléments requis » et les collections, le logiciel lit les pages publiques `steamcommunity.com`, comme le ferait un
+navigateur, sans compte ni cookie. Les réponses sont gardées 12 heures.
+
+## Développement
+
+Python 3.10 à 3.13 (64 bits ; exécutable compilé avec Python 3.12.10, PySide6 6.9.3, NumPy 2.2.6 et PyInstaller 6.22.3).
+
+```bat
+py -3.12 -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements-dev.txt
+python main.py              :: lancer l'application   (ou lancer_en_dev.bat)
+python -m pytest            :: 704 tests              (ou lancer_les_tests.bat)
+```
+
+```
+main.py                         point d'entrée
+communaute.json                 adresse du Workshop communautaire, lue par toutes les applications installées
+shinri_addon_manager/
+  core/                         cœur métier, sans Qt, entièrement testable
+    workshop_id.py, steam_locator.py + vdf.py     IDs, URLs, détection de Steam
+    gma.py, legacy.py + sevenzip.py, gmad.py      lecture, décompression et extraction des addons
+    pipeline.py                                   installation transactionnelle, désinstallation, reprise
+    priority.py                                   conflits entre addons, ordre des dossiers
+    steam_pages.py + links.py                     collections et « Éléments requis »
+    safefs.py, folder_swap.py                     fichiers « défensifs », échange de plusieurs dossiers d'un coup
+    -- personnages --
+    characters.py + lua_text.py, game_files.py    personnages, tenues, chemins, fichiers officiels
+    models.py + mdl.py + materials.py             modèles 3D
+    sprites.py + vtf.py + images.py               rôle de chaque sprite, formats d'image
+    figure.py + placement.py + sprite_builder.py  repères du personnage, taille et place, écriture
+    cutout.py + matting.py + segmenter.py         suppression du fond      retouch.py   pinceau
+    replacements.py                               appliquer et restaurer
+    -- ressources --
+    resources.py + resource_names.py              liste des ressources du jeu et leurs noms
+    sounds.py + resource_builder.py               conversion des sons et des images
+    overlay.py + overrides.py                     appliquer et restaurer
+    -- partage --
+    packs.py + pack_store.py + pack_engine.py     format, packs installés, export et application
+    community.py                                  fiches, clé d'auteur
+    updates.py                                    versions publiées, vérification, remplacement du programme
+  gui/                          PySide6 : une page par fichier « _tab », fenêtres « _dialog », tâches « _jobs »
+serveur/                        serveur du Workshop communautaire (Cloudflare) et son guide
+tests/                          faux Steam, faux jeu, faux serveur, images et sons générés, interface hors écran
+installer/                      installateur Windows (NSIS)
+assets/                         icônes, police, liste des personnages, modèle de détourage, licences
+tools/                          préparation d'une version, logo, liste des personnages
+```
+
+## Recompiler (seulement si vous modifiez le code)
+
+**`preparer_version.bat`** fait tout : numéro, tests, installateur, vérification, puis la page GitHub où le déposer. Voir
+[PUBLIER.md](../PUBLIER.md). Il faut Python 3.12 et [NSIS 3](https://nsis.sourceforge.io) (l'installateur).
+
+Pour un simple essai, sans changer de numéro :
+
+```bat
+build_exe.bat              :: -> dist\ShinriAddonManager.exe  (un seul fichier, sans installation)
+build_exe.bat onedir       :: -> dist\ShinriAddonManager\     (dossier utilisé par l'installateur)
+build_exe.bat test         :: lance d'abord les tests
+```
+
+Les `.exe` fournis embarquent le Python officiel 3.12.10. Certains antivirus signalent à tort les programmes PyInstaller non signés,
+surtout en fichier unique : l'installateur en déclenche moins. Seule une signature de code (payante) supprime l'avertissement de
+Windows.
+
+## Choix techniques
+
+- **PySide6-Essentials** plutôt que `PySide6` : même API, uniquement les modules utilisés. Les sons sont joués par Windows, sans
+  module multimédia.
+- **Extraction de secours intégrée** : `gmad.exe` reste l'outil prioritaire ; si son résultat est incomplet ou s'il ne démarre pas, le
+  GMA (déjà validé) est extrait en Python avec la même validation de chemins.
+- **Pas d'API Steam** (elle exige une clé personnelle) : les informations viennent des pages publiques. Steam refuse les visiteurs qui
+  lisent une vingtaine de pages d'affilée : le logiciel en lit moins, et complète la fois suivante.
+- **NumPy** pour les images, **ONNX Runtime** pour le détourage, **libsndfile** pour les sons, `srctools` pour compresser les textures ;
+  l'agencement du fichier VTF est écrit par le logiciel, car il doit suivre à l'octet près la façon de compter du moteur.
+- « Mise à jour disponible » pour un addon = les fichiers Steam ont changé depuis l'installation, pas une interrogation du Workshop.
+
+## Détail des vérifications
+
+- **Addons** : `.exe` lancés dans un environnement Windows simulé (Wine) recréant une vraie installation Steam, avec le vrai
+  `gmad.exe` (32 et 64 bits) et de vrais addons, dont un `_legacy.bin` : résultat identique octet pour octet à la méthode manuelle. Un
+  addon de test de 2,5 Go passe aussi. La priorité a été vérifiée avec le vrai système de fichiers du jeu.
+- **Personnages** : parcours complet à partir de vrais modèles, d'un vrai pack de sprites et des vrais scripts de Shinri Trial.
+  17 tailles de sprites ont été relues par `vtf2tga`, l'outil de Garry's Mod.
+- **Visuel d'interruption** : le fichier (`ct_argue_1`, `ct_argue_2`… dans le dossier de sprites de la tenue portée) a été identifié en
+  lisant le script `argueOverlay` du jeu.
+- **Suppression du fond** : mesurée sur de vrais sprites remis sur fond blanc, gris, vert et dégradé. Sur un **fond noir**, un trait noir
+  ou un costume noir se confond avec le fond : vérifiez l'aperçu.
+- **Ressources** : MP3, OGG et WAV officiels relus et convertis ; images aux dimensions de l'original. Les plus gros paquets officiels
+  (« UI @ ST ») n'ont pas pu être copiés dans l'environnement d'essai : le logiciel lit leur liste sur votre PC.
+- **Packs et Workshop communautaire** : échangés entre deux installations simulées avec des dossiers Steam différents ; mêmes fichiers à
+  l'octet près. Le parcours a été joué contre le vrai programme du serveur, lancé en local.
+- **Mises à jour** : passage réel d'une version à l'autre, d'abord sur une copie locale de GitHub en HTTPS, puis depuis la vraie page de
+  ce dépôt. Fichier modifié, connexion coupée, installation qui échoue : la version en place a continué de fonctionner.
+- **Pas vérifié** : tous les antivirus, les écrans haute résolution, et le rendu en jeu de tout ce qui est listé comme « à confirmer »
+  dans la [présentation](../README.md).

@@ -19,11 +19,11 @@ Python 3.14 et les suivants ne conviennent pas encore. Inutile si quelqu'un d'au
 
 **1. Préparer.** Double-cliquez sur **`preparer_version.bat`**. Il demande :
 
-- le numéro de la version (il propose le suivant : `1.5.1`) ;
+- le numéro de la version (il propose le suivant : `1.6.1`) ;
 - les nouveautés, une par ligne : c'est ce que liront les joueurs.
 
 Il lance ensuite les tests, fabrique l'installateur et vérifie son numéro : comptez quelques minutes. À la fin, il ouvre le
-dossier qui le contient (`dist\Version 1.5.1`) et la page GitHub déjà remplie. Si une étape échoue, il dit laquelle et remet
+dossier qui le contient (`dist\Version 1.6.1`) et la page GitHub déjà remplie. Si une étape échoue, il dit laquelle et remet
 l'ancien numéro.
 
 **2. Publier en version d'essai**, sur la page GitHub qui vient de s'ouvrir :
@@ -33,24 +33,40 @@ l'ancien numéro.
 
 Personne d'autre que vous ne la voit dans l'application.
 
-> La page ne s'est pas ouverte ? Sur le dépôt, à droite : **Releases** → **Draft a new release**. Tapez `v1.5.1` dans **Choose a
-> tag** → **Create new tag**, mettez `Version 1.5.1` comme titre et les nouveautés dans la description, choisissez
+> La page ne s'est pas ouverte ? Sur le dépôt, à droite : **Releases** → **Draft a new release**. Tapez `v1.6.1` dans **Choose a
+> tag** → **Create new tag**, mettez `Version 1.6.1` comme titre et les nouveautés dans la description, choisissez
 > **Pre-release**, puis suivez les mêmes étapes.
 
 **3. L'essayer vous-même.** Dans votre logiciel : *Paramètres* → cochez **Recevoir aussi les versions d'essai** →
-**Rechercher une mise à jour** → **Mettre à jour et redémarrer**. Vérifiez ce que vous vouliez vérifier, y compris en jeu.
+**Rechercher une mise à jour** → **Mettre à jour et redémarrer**. Vérifiez ce que vous vouliez vérifier, y compris en jeu :
 
-**4. La proposer à tout le monde.** Sur la page de la version : crayon → *Release label* sur **None** → **Update release**.
+- vos réglages, vos addons, vos remplacements et vos packs sont toujours là ;
+- lancez un procès : un sprite remplacé garde la taille et la place de l'original d'une expression à l'autre, et l'interruption
+  montre la bonne image ;
+- quelque chose ne va pas ? Laissez la version en *Pre-release* : personne d'autre ne l'a reçue.
+
+**4. La proposer à tout le monde.** Sur la page de la version : crayon → *Release label* sur **Latest** → **Update release**.
+Le lien de téléchargement de la page d'accueil du dépôt mène alors à cette version.
 
 C'est tout. Les joueurs la voient au prochain démarrage du logiciel (il regarde une fois par jour), ou tout de suite avec
 **Rechercher une mise à jour**.
 
 **5. Envoyer le code** correspondant sur GitHub, pour que le dépôt reste à jour.
 
+## Les joueurs qui ont une très ancienne version
+
+Les versions 1.4.0 et antérieures n'ont pas de système de mise à jour. Une seule fois, ces joueurs doivent télécharger
+l'installateur et le lancer **par-dessus** l'ancienne version, sans la désinstaller : tout est conservé, et les mises à jour
+suivantes se font dans l'application. Un message à copier :
+
+> Si votre Shinri Addon Manager n'affiche pas « Rechercher une mise à jour », téléchargez une dernière fois l'installateur ici :
+> https://github.com/Vildoxette/ShinriAddonManager/releases/latest et lancez-le par-dessus. Vos addons et vos remplacements restent en
+> place. Ensuite, tout se mettra à jour depuis le logiciel.
+
 ## À savoir
 
-- **Les versions 1.4.0 et antérieures** n'ont pas de système de mise à jour : ces joueurs installent la 1.5.0 ou une plus récente
-  à la main, une dernière fois, par-dessus l'ancienne.
+- **Le Workshop communautaire** s'ouvre, se ferme et change d'adresse sans publier de version : voir
+  [serveur/README.md](serveur/README.md).
 - **Un bug dans une version publiée** : corrigez, puis publiez un numéro plus grand. Le logiciel ne revient jamais à un numéro
   plus petit.
 - **Arrêter tout de suite la diffusion** : crayon → **Pre-release** → **Update release**. Ceux qui l'ont déjà installée la gardent.

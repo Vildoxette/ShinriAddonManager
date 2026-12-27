@@ -50,7 +50,7 @@ class _Painter(QStyledItemDelegate):
             return
         if option.state & QStyle.StateFlag.State_Selected:
             painter.fillRect(area, QColor(COLORS["select"]))
-            painter.fillRect(QRect(area.left(), area.top(), 3, area.height()), QColor(COLORS["amber"]))
+            painter.fillRect(QRect(area.left(), area.top(), 3, area.height()), QColor(COLORS["accent"]))
         elif option.state & QStyle.StateFlag.State_MouseOver:
             painter.fillRect(area, QColor(COLORS["raised"]))
         picture = index.data(PICTURE)

@@ -5,25 +5,31 @@ from __future__ import annotations
 import logging
 import os
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Collection, Iterable, Iterator
+from typing import Any, Collection, Iterable, Iterator, Mapping
 
 from PySide6.QtGui import QImage
 
 from ..core.characters import Character, Outfit
 from ..core.config import Settings
-from ..core.content import FolderContent
+from ..core.content import FolderContent, GmaContent
 from ..core.errors import AddonNotFound, OperationCancelled, SamError
+from ..core.figure import Figure
 from ..core.game_files import Catalog, load_catalog
 from ..core.images import shrink
+from ..core.kept_images import FOLDER as IMAGES, KeptImages
 from ..core.models import Issue, ModelInfo
+from ..core.overrides import resource_changes
+from ..core.pack_engine import shown_file
+from ..core.pack_store import PackStore
 from ..core.pipeline import AddonPipeline
+from ..core.placement import Framing, Measure, Placement, Tweak
 from ..core.replacements import (
     ModelPlan, Replacement, ReplacementEngine, SpriteChange, SpritePlan, active_replacements,
 )
 from ..core.reporter import CancelToken, Reporter
-from ..core.sprite_builder import Preview, SpriteBuilder, SpriteSource, load_preview, open_picture
+from ..core.sprite_builder import Preview, Proof, SpriteBuilder, SpriteSource, load_preview, open_picture
 from ..core.sprites import Group, Slot, SpriteFolder, roles
 from ..core.steam_pages import SteamPages
 from ..core.store import InstallStore
@@ -181,33 +187,55 @@ class Rendered:
     """Image choisie par le joueur, telle que le jeu l'affichera."""
 
     shown: Shown | None = None
-    seen: Preview | None = None
+    proof: Proof | None = None  # sans son image, déjà dans ``shown``
     error: str = ""
 
+    @property
+    def framing(self) -> Framing | None:
+        return self.proof.framing if self.proof is not None else None
 
-def render_job(catalog: Catalog, outfit: Outfit, wanted: dict[Any, tuple[Slot | None, SpriteSource]]) -> Job:
-    """{clé: Rendered}. Sans emplacement, l'image est montrée telle quelle."""
+    @property
+    def seen(self) -> Preview | None:
+        return self.proof.seen if self.proof is not None else None
+
+
+@dataclass(frozen=True)
+class Wanted:
+    """Aperçu demandé. ``slot`` vide : image montrée telle quelle. ``framing`` : cadrage déjà connu, à respecter."""
+
+    slot: Slot | None
+    source: SpriteSource
+    tweak: Tweak | None = None
+    framing: Framing | None = None
+
+
+Company = Mapping[str, Iterable[Measure]]
+
+
+def render_job(catalog: Catalog, outfit: Outfit, wanted: dict[Any, Wanted], company: Company | None = None) -> Job:
+    """{clé: Rendered}. Les images d'un même personnage sont d'abord mesurées ensemble : elles auront la même taille."""
 
     def job(reporter: Reporter, cancel: CancelToken) -> dict[Any, Rendered]:
         found: dict[Any, Rendered] = {}
-        builder = SpriteBuilder(catalog.game, catalog.characters, outfit, cancel=cancel)
-        for key, (slot, source) in wanted.items():
+        builder = SpriteBuilder(catalog.game, catalog.characters, outfit, cancel=cancel, company=company)
+        builder.study(((w.slot, w.source) for w in wanted.values() if w.slot is not None and w.framing is None), CARD_SIDE)
+        for key, item in wanted.items():
             if cancel.cancelled:
                 break
-            found[key] = _render(builder, slot, source, CARD_SIDE)
-            reporter.item("", "rendered", "", {"key": key, "source": source, "result": found[key]})
+            found[key] = _render(builder, item, CARD_SIDE)
+            reporter.item("", "rendered", "", {"key": key, "source": item.source, "result": found[key]})
         return found
 
     return job
 
 
-def _render(builder: SpriteBuilder, slot: Slot | None, source: SpriteSource, side: int) -> Rendered:
+def _render(builder: SpriteBuilder, item: Wanted, side: int) -> Rendered:
     try:
-        if slot is None:
-            image, seen = open_picture(source, LOOSE_SIDE)
-            return Rendered(shown(shrink(image, LOOSE_SIDE)), seen)
-        image, seen = builder.render(slot, source, side)
-        return Rendered(shown(image), seen)
+        if item.slot is None:
+            image, seen = open_picture(item.source, LOOSE_SIDE)
+            return Rendered(shown(shrink(image, LOOSE_SIDE)), Proof(QImage(), seen))
+        proof = builder.render(item.slot, item.source, side, item.tweak, item.framing)
+        return Rendered(shown(proof.image), replace(proof, image=QImage()))
     except SamError as exc:
         return Rendered(error=exc.message)
     except OSError as exc:
@@ -215,7 +243,8 @@ def _render(builder: SpriteBuilder, slot: Slot | None, source: SpriteSource, sid
 
 
 def full_pair_job(
-    catalog: Catalog, outfit: Outfit, slot: Slot, source: SpriteSource | None, applied: tuple[Path, str] | None
+    catalog: Catalog, outfit: Outfit, slot: Slot, source: SpriteSource | None, applied: tuple[Path, str] | None,
+    framing: Framing | None = None,
 ) -> Job:
     """(original, remplacement) en pleine définition. ``source`` : image pas encore appliquée ; à défaut, ``applied`` :
     (dossier de remplacement, fichier)."""
@@ -228,7 +257,7 @@ def full_pair_job(
             return left, None
         if source is not None:
             builder = SpriteBuilder(catalog.game, catalog.characters, outfit, cancel=cancel)
-            return left, _render(builder, slot, source, FULL_SIDE).shown
+            return left, _render(builder, Wanted(slot, source, framing=framing), FULL_SIDE).shown
         if applied is not None:
             try:
                 return left, shown(load_preview(FolderContent(applied[0]), applied[1], FULL_SIDE))
@@ -237,6 +266,81 @@ def full_pair_job(
         return left, None
 
     return job
+
+
+@dataclass
+class Stage:
+    """Ce qu'il faut pour régler le cadrage d'une image."""
+
+    original: QImage | None  # image du jeu, en pleine définition
+    marks: Figure | None  # repères du personnage d'origine
+    picture: QImage  # image du joueur, dont les dimensions sont ramenées à celles du fichier
+    seen: Preview
+    auto: Framing  # cadrage actuel, et placement automatique dont il part
+    pack: Placement | None  # cadrage de l'auteur du pack, s'il a dessiné l'image pour cet emplacement
+
+
+def stage_job(catalog: Catalog, outfit: Outfit, slot: Slot, source: SpriteSource, framing: Framing | None, company: Company) -> Job:
+    """Prépare la fenêtre « Ajuster le cadrage »."""
+
+    def job(_reporter: Reporter, cancel: CancelToken) -> Stage:
+        path = sprite_folder(catalog, outfit.sprites).images.get(slot)
+        original = _read(catalog, path, FULL_SIDE) if path else None
+        builder = SpriteBuilder(catalog.game, catalog.characters, outfit, cancel=cancel, company=company)
+        if framing is None:
+            builder.study([(slot, source)], FULL_SIDE)
+        return Stage(original, *builder.stage(slot, source, FULL_SIDE, framing))
+
+    return job
+
+
+def recover_job(shop: "Workshop", folder: Path, changes: list[SpriteChange], kept: KeptImages) -> Job:
+    """Retrouve les images de départ de sprites déjà en place : [(emplacement, image, image avant détourage)].
+
+    Dans l'ordre : la copie conservée par le logiciel, le fichier du PC, le pack du Workshop, et enfin l'image que le jeu
+    affiche, qui convient aussi mais a déjà été redimensionnée une fois.
+    """
+
+    def job(reporter: Reporter, cancel: CancelToken) -> list[tuple[Slot, SpriteSource, bytes]]:
+        found, packs = [], {}
+        dirs = shop.pipeline(Reporter(), cancel).workshop_dirs()
+        for index, change in enumerate(changes):
+            if cancel.cancelled:
+                break
+            reporter.progress(index / len(changes), "Lecture des images...")
+            origin = change.origin
+            data = kept.read(change.kept) if change.kept else None
+            source = SpriteSource(data, origin) if data else None
+            if source is None and not origin.workshop_id and origin.detail:
+                try:
+                    source = SpriteSource(Path(origin.detail).read_bytes(), origin)
+                    if not open_picture(source, 64)[1].transparent:
+                        source = None  # son fond avait été supprimé : le fichier du PC ne suffit plus
+                except (OSError, SamError):
+                    source = None
+            if source is None and origin.workshop_id:
+                if origin.workshop_id not in packs:
+                    packs[origin.workshop_id] = _pack(dirs, origin.workshop_id)
+                content = packs[origin.workshop_id]
+                if content is not None and origin.detail in content:
+                    source = SpriteSource((content, origin.detail), origin)
+            if source is None:
+                source = SpriteSource((FolderContent(folder), shown_file(change)), origin)
+            found.append((change.slot, source, (kept.read(change.raw) or b"") if change.raw else b""))
+        return found
+
+    return job
+
+
+def _pack(dirs: Iterable[Path], workshop_id: str) -> GmaContent | None:
+    """Paquet d'un addon, là où Steam l'a téléchargé."""
+    for root in dirs:
+        for path in sorted((Path(root) / workshop_id).glob("*.gma")):
+            try:
+                return GmaContent(path)
+            except (SamError, OSError):
+                continue
+    return None
 
 
 # --------------------------------------------------------------------------- ouvrir un addon
@@ -294,7 +398,9 @@ class SpriteOrder:
     outfit: Outfit
     choices: dict[Slot, SpriteSource]
     icons: dict[Slot, SpriteSource] = field(default_factory=dict)  # petites icônes fournies avec les expressions
-    previews: dict[int, Preview] = field(default_factory=dict)
+    framings: dict[Slot, Framing] = field(default_factory=dict)  # cadrages montrés au joueur
+    proofs: dict[Slot, Proof] = field(default_factory=dict)  # aperçus qu'il a vus
+    raws: dict[Slot, bytes] = field(default_factory=dict)  # images avant suppression de leur fond
 
     def locked(self, engine: ReplacementEngine) -> Collection[Slot]:
         """Icônes que le joueur a déjà choisies lui-même : on ne les refait pas à sa place."""
@@ -308,7 +414,7 @@ def plan_sprites_job(shop: Workshop, order: SpriteOrder) -> Job:
             engine = shop.engine(Reporter(), cancel)
             builder = SpriteBuilder(engine.catalog.game, engine.catalog.characters, order.outfit, cancel=cancel)
             changes = builder.outline(order.choices, icons=order.icons, locked=order.locked(engine))
-            issues: list[Issue] = builder.check(order.choices, order.previews)
+            issues: list[Issue] = builder.check(order.choices, order.proofs)
             return PlanResult(engine.plan_sprites(order.character, order.outfit, changes, {}, issues))
         except SamError as exc:
             return PlanResult(error=exc.full_message())
@@ -318,14 +424,35 @@ def plan_sprites_job(shop: Workshop, order: SpriteOrder) -> Job:
 
 def apply_sprites_job(shop: Workshop, order: SpriteOrder) -> Job:
     def job(reporter: Reporter, cancel: CancelToken) -> Replacement:
+        kept = KeptImages(shop.store.data_dir / IMAGES)
         engine = shop.engine(reporter, cancel)
         reporter.step(f"Conversion des images de {order.character.name}...")
         builder = SpriteBuilder(engine.catalog.game, engine.catalog.characters, order.outfit, reporter, cancel)
-        changes, files = builder.build(order.choices, icons=order.icons, locked=order.locked(engine))
+        changes, files = builder.build(
+            order.choices, icons=order.icons, locked=order.locked(engine), framings=order.framings
+        )
         reporter.progress(0.97, "Mise en place...")
-        return engine.apply_sprites(engine.plan_sprites(order.character, order.outfit, changes, files))
+        changes = [_keep(change, order, kept) for change in changes]
+        record = engine.apply_sprites(engine.plan_sprites(order.character, order.outfit, changes, files))
+        kept.prune(used_images(engine.addons_dir) | PackStore(shop.store.data_dir).used_images())
+        return record
 
     return job
+
+
+def used_images(addons_dir: Path | None) -> set[str]:
+    """Images de départ encore utiles : ne pas les oublier."""
+    names = {name for r in active_replacements(addons_dir) for c in r.sprites for name in (c.kept, c.raw)}
+    return (names | {name for c in resource_changes(addons_dir).values() for name in (c.kept, c.raw)}) - {""}
+
+
+def _keep(change: SpriteChange, order: SpriteOrder, kept: KeptImages) -> SpriteChange:
+    """Conserve l'image de départ, pour pouvoir la recadrer plus tard."""
+    source = order.choices.get(change.slot)
+    if source is None or change.framing is None:
+        return change
+    raw = order.raws.get(change.slot, b"")
+    return replace(change, kept=kept.save(source.read()), raw=kept.save(raw) if raw else "")
 
 
 # --------------------------------------------------------------------------- restaurer
@@ -363,11 +490,6 @@ def applied_previews_job(addons_dir: Path) -> Job:
         return {key: shown(image) for key, image in found}
 
     return job
-
-
-def shown_file(change: SpriteChange) -> str:
-    """Fichier qui contient l'image, parmi ceux d'un remplacement."""
-    return next((p for p in (change.path, *change.extra) if not p.endswith((".vmt", "_n.vtf"))), change.path)
 
 
 def _applied(

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QPointF  # noqa: E402
-from PySide6.QtWidgets import QFileDialog  # noqa: E402
+from PySide6.QtWidgets import QFileDialog, QPushButton  # noqa: E402
 
 from shinri_addon_manager.constants import REPLACEMENT_PREFIX  # noqa: E402
 from shinri_addon_manager.core.characters import embedded_characters  # noqa: E402
@@ -15,14 +17,15 @@ from shinri_addon_manager.core.images import opaque_box, read_image  # noqa: E40
 from shinri_addon_manager.core.sprites import INTERRUPTION_WINDOW, Slot  # noqa: E402
 from shinri_addon_manager.gui import sprites_panel  # noqa: E402
 from shinri_addon_manager.gui.compare_dialog import CompareDialog  # noqa: E402
-from shinri_addon_manager.gui.photos import CutoutDialog, read_photo  # noqa: E402
+from shinri_addon_manager.gui.cutout_dialog import CutoutDialog  # noqa: E402
+from shinri_addon_manager.gui.photos import read_photo  # noqa: E402
 from shinri_addon_manager.gui.picture_grid import ChoiceDialog  # noqa: E402
 from shinri_addon_manager.gui.replace_tab import SPRITES  # noqa: E402
 from shinri_addon_manager.gui.sprite_cards import Draft, State  # noqa: E402
 from shinri_addon_manager.gui.sprites_panel import FROM_OTHER_PACK, FROM_PACK, FROM_PC, SpritesPanel  # noqa: E402
 
 from .gamekit import KOTOKO, KOTOKO_SPRITES, NAGISA, install_game, png, sprite_files  # noqa: E402
-from .test_gui import dialogs, pump, qapp, ready_window  # noqa: E402,F401
+from .test_gui import closed, dialogs, pump, qapp, ready_window  # noqa: E402,F401
 from .test_gui_replace import SPRITE_PACK, Player  # noqa: E402
 
 pytestmark = pytest.mark.gui
@@ -50,7 +53,7 @@ class Sprites(Player):
         self.windows.append(type(dialog))
         dialog.show()
         self.settle()
-        return bool(self.answers.pop(0)(dialog)) if self.answers else True
+        return closed(dialog, bool(self.answers.pop(0)(dialog)) if self.answers else True)
 
     def card(self, slot: Slot):
         return (self.importer.area if self.panel.importing else self.panel.area).cards[slot]
@@ -101,7 +104,7 @@ def test_choose_an_image_then_apply_then_restore(sprites, tmp_path, monkeypatch)
     sprites.settle()
     assert card.badge.text() == "● Modification en attente" and card.pair.right is not None
     assert card.right_name.text() == "surprise.png" and card.undo.text() == "Annuler"
-    assert recap.headline.text() == "1 modification en attente" and recap.button.text() == "Appliquer la modification"
+    assert recap.headline.text() == "1 modification en attente" and recap.button.text() == "Appliquer les changements"
     assert sprites.windows == [] and sprites.folders == []  # déjà transparente : rien à demander ; rien n'est écrit
 
     recap.button.click()
@@ -129,7 +132,7 @@ def test_importing_a_pack(sprites):
     assert page.prepare_button.text() == "Préparer les 5 images"
     page.prepare_button.click()
     sprites.settle()
-    assert not sprites.panel.importing and sprites.panel.recap.button.text() == "Appliquer les 5 modifications"
+    assert not sprites.panel.importing and sprites.panel.recap.button.text() == "Appliquer les changements"
     assert set(sprites.states()) == {"ct_sprite:1", "ct_sprite:3", "ct_argue:1", "ct_argue:2", "ct_argue:3"}
     assert not any(c.include.isVisible() for c in sprites.panel.area.cards.values())
     sprites.apply(sprites.panel)
@@ -234,7 +237,7 @@ def test_interruption_visual_is_shown_first_and_replaced_everywhere(sprites, tmp
 
     panel._spread.click()  # « Mettre la même image partout », à partir de ce qui est déjà en place
     sprites.settle()
-    assert panel.recap.button.text() == "Appliquer la modification"
+    assert panel.recap.button.text() == "Appliquer les changements"
     sprites.apply(panel)
     for n in (1, 2, 3):
         assert sprites.seen(argue(n)).pixelColor(16, 20).blue() > 180
@@ -270,7 +273,8 @@ def test_white_background_is_removed_and_shown(sprites, tmp_path):
     sprites.answers = [check, lambda dialog: dialog.grid.choose([FOURTH]) or True]
     sprites.panel.add_files([drawing])
     sprites.settle()
-    assert sprites.windows == [CutoutDialog, ChoiceDialog] and checked == [("Fond blanc uni détecté.", True, True)]
+    assert sprites.windows == [CutoutDialog, ChoiceDialog]
+    assert [(state.split(".")[0], *rest) for state, *rest in checked] == [("Fond blanc uni détecté", True, True)]
     card = sprites.card(FOURTH)
     assert card.badge.text() == "● Modification en attente" and card.keep.isVisible() and not card.keep.isChecked()
     sprites.apply(sprites.panel)
@@ -319,9 +323,11 @@ def test_batch_import(sprites, tmp_path):
     }
     assert "1 image reste à associer" in page.summary.text()
     assert page.pairs[FIRST].photo.removed and page.pairs[FOURTH].source.data == files[2].read_bytes()  # déjà transparente
-    assert not sprites.card(FOURTH).review.isVisible()
-    sprites.card(SECOND).keep.click()
+    assert sprites.card(FOURTH).review.text() == "Retoucher le détourage" and not sprites.card(FOURTH).keep.isVisible()
+    sprites.answers = [lambda dialog: dialog.grid.choose([page.pairs[SECOND]]) or True]
+    page.decor_button.click()  # « Garder le décor de certaines images… »
     sprites.settle()
+    assert sprites.card(SECOND).keep.isChecked() and not sprites.card(FIRST).keep.isChecked()
     loose = next(key for key in page.area.cards if not isinstance(key, Slot))
     sprites.answers = [lambda dialog: dialog.grid.choose([Slot("ct_sprite", 5)]) or True]
     page.area.cards[loose].pick.click()
@@ -487,9 +493,9 @@ def test_replacement_of_an_image_the_game_no_longer_has(sprites, tmp_path):
     assert card.badge.text() == "● Actif" and card.undo.text() == "Retirer"
     panel.add_files([write(tmp_path, "a.png", png(60, 120, (200, 0, 0)))], Slot("ct_sprite", 5))
     sprites.settle()
-    assert sprites.card(FIRST) is first and panel.area.scroll.verticalScrollBar().value() > 0  # on voit l'image choisie
-    shown = panel.area.scroll.viewport().rect()
-    top = sprites.card(Slot("ct_sprite", 5)).mapTo(panel.area.scroll.viewport(), first.rect().topLeft())
+    assert sprites.card(FIRST) is first and panel.area.view.verticalScrollBar().value() > 0  # on voit l'image choisie
+    shown = panel.area.view.viewport().rect()
+    top = sprites.card(Slot("ct_sprite", 5)).mapTo(panel.area.view.viewport(), first.rect().topLeft())
     assert shown.contains(top)
 
 
@@ -533,7 +539,7 @@ def test_icons_follow_their_expression(sprites, web):
     assert set(sprites.importer.pairs) == {FIRST, SECOND} and not sprites.importer._loose()
     sprites.importer.prepare_button.click()
     sprites.settle()
-    assert sprites.panel.recap.button.text() == "Appliquer les 2 modifications"
+    assert sprites.panel.recap.button.text() == "Appliquer les changements"
     sprites.apply(sprites.panel)
     active = sprites.panel.sheet.active
     icon = Slot("ct_spriteico", 1)
@@ -544,7 +550,8 @@ def test_icons_follow_their_expression(sprites, web):
 
 
 def test_opacity_reaches_the_game(sprites, tmp_path):
-    """Contours adoucis compris : la transparence n'est pas réduite à « tout ou rien »."""
+    """La transparence n'est pas réduite à « tout ou rien ». En procès, le jeu n'affiche que les points opaques à 80 % : une
+    partie à moitié transparente est portée à ce seuil, sinon elle disparaîtrait."""
     from PySide6.QtGui import QColor, QImage, QPainter
 
     from shinri_addon_manager.core.images import to_png
@@ -553,13 +560,93 @@ def test_opacity_reaches_the_game(sprites, tmp_path):
     image.fill(0)
     painter = QPainter(image)
     painter.fillRect(16, 8, 32, 112, QColor(200, 0, 0, 255))
-    painter.fillRect(24, 40, 16, 40, QColor(0, 0, 0, 0))
     painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
-    painter.fillRect(16, 60, 32, 20, QColor(200, 0, 0, 120))
+    painter.fillRect(16, 60, 32, 30, QColor(200, 0, 0, 128))
+    painter.fillRect(4, 100, 8, 20, QColor(200, 0, 0, 40))  # ombre légère
     painter.end()
-    sprites.panel.add_files([write(tmp_path, "a.png", to_png(image))], FIRST)
+    hud = Slot("hud_ico")
+    path = write(tmp_path, "a.png", to_png(image))
+    sprites.panel.add_files([path], FIRST)
+    sprites.settle()
+    sprites.panel.add_files([path], hud)
     sprites.settle()
     sprites.apply(sprites.panel)
-    found = sprites.seen(FIRST)
-    assert opaque_box(found) is not None and 100 < found.pixelColor(16, 34).alpha() < 140
+
+    def opacities(slot: Slot) -> set[int]:
+        found = sprites.seen(slot)
+        assert opaque_box(found) is not None
+        return {found.pixelColor(x, y).alpha() for x in range(found.width()) for y in range(found.height())}
+
+    assert {a for a in opacities(FIRST) if 0 < a < 255} and any(200 <= a <= 210 for a in opacities(FIRST))
+    assert any(10 < a < 60 for a in opacities(FIRST))  # l'ombre reste une ombre
+    assert any(110 < a < 140 for a in opacities(hud))  # une icône, elle, garde sa transparence exacte
     assert sprites_panel.SEE_IN_GAME in sprites.panel.recap.details.text()
+
+
+def test_wide_pictures_can_be_widened_in_one_click(sprites, tmp_path):
+    """Une grande cape dépasse du cadre du jeu : un bouton élargit celui de toutes les images concernées."""
+    from PySide6.QtCore import QBuffer, QIODevice
+    from PySide6.QtGui import QColor, QImage, QPainter
+
+    image = QImage(480, 600, QImage.Format.Format_ARGB32)
+    image.fill(0)
+    painter = QPainter(image)
+    painter.drawImage(90, 0, QImage.fromData(png(300, 600, (250, 40, 40))))
+    painter.fillRect(0, 330, 480, 60, QColor(250, 40, 40))
+    painter.end()
+    buffer = QBuffer()
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    image.save(buffer, "PNG")
+    recap = sprites.panel.recap
+    for slot in (FIRST, SECOND):
+        sprites.panel.add_files([write(tmp_path, f"cape{slot.index}.png", bytes(buffer.data().data()))], slot)
+        sprites.settle()
+    assert "Plus large que le cadre du jeu : Expressions 1 et 2" in recap.details.text() and recap.extra.isVisible()
+    recap.extra.click()
+    sprites.settle()
+    assert recap.extra.isHidden() and "Plus large" not in recap.details.text()
+    recap.button.click()
+    sprites.settle()
+    seen = sprites.seen(FIRST)
+    assert (seen.width(), seen.height()) == (64, 64)  # deux fois plus large que l'original (32 × 64)
+    assert max(seen.pixelColor(12, y).alpha() for y in range(64)) > 200  # la cape dépasse de l'ancien cadre
+
+
+# --------------------------------------------------------------------------- sprites placés par une version précédente
+
+
+def forget_framing(steam) -> None:  # noqa: ANN001
+    """Remplacement tel que le décrivaient les versions 1.4 et 1.5 : sans cadrage ni image de départ."""
+    record = steam.addons / f"{REPLACEMENT_PREFIX}4_5_kotoko_utsugi_sprites" / "sam_remplacement.json"
+    data = json.loads(record.read_text("utf-8"))
+    for sprite in data["sprites"]:
+        for key in ("framing", "kept", "raw"):
+            sprite.pop(key, None)
+    record.write_text(json.dumps(data), "utf-8")
+
+
+def test_old_sprites_are_offered_the_new_placement(sprites):
+    """Après la mise à jour : l'accueil le dit, « Mes modifications » aussi, et un clic prépare le nouveau cadrage."""
+    window, home, page = sprites.window, sprites.window.home_tab, sprites.window.replacements_tab
+    sprites.import_pack(SPRITE_PACK)
+    sprites.apply(sprites.panel)
+    window.tabs.setCurrentWidget(home)
+    sprites.settle()
+    assert home.older.isHidden()  # placés par cette version : rien à reprendre
+    forget_framing(sprites.steam)
+    home.refresh()
+    assert not home.older.isHidden() and home.older.text().startswith("3 sprites d'une ancienne version")
+    sprites.choose(NAGISA)  # une autre fiche est ouverte
+    window.tabs.setCurrentWidget(home)
+    home.older.click()
+    assert window.tabs.currentWidget() is page
+    page.refresh()
+    sprites.settle()
+    page.findChild(QPushButton, f"reframe:{KOTOKO}").click()
+    sprites.settle()
+    assert window.tabs.currentWidget() is sprites.tab and sprites.panel.sheet.character.id == KOTOKO
+    assert set(sprites.panel.drafts) == {FIRST, SECOND, Slot("ct_sprite", 3)} and sprites.card(FIRST).badge.text() == "● Modification en attente"
+    sprites.panel.recap.button.click()
+    sprites.settle()
+    home.refresh()
+    assert home.older.isHidden() and all(change.framing is not None for change in sprites.panel.sheet.current.sprites if change.slot.kind == "ct_sprite")

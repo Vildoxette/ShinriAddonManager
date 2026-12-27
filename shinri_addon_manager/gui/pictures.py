@@ -401,13 +401,18 @@ class SyncView(QWidget):
             painter.save()
             fill_pane(painter, area, self._kind, 8)
             if picture is not None:
-                draw_picture(painter, area, picture, self._centres[index], self._scale)
+                if not self._draw_pane(painter, index, area):
+                    draw_picture(painter, area, picture, self._centres[index], self._scale)
                 if self._window is not None:
                     self._paint_window(painter, area, self._centres[index])
             painter.restore()
             if picture is None:
                 painter.setPen(QColor("#22252c" if self._kind != DARK else COLORS["dim"]))
                 painter.drawText(area.adjusted(30, 0, -30, 0), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, self._empty[index])
+
+    def _draw_pane(self, _painter: QPainter, _index: int, _area: QRectF) -> bool:
+        """À redéfinir pour dessiner soi-même l'une des deux images."""
+        return False
 
     def _paint_window(self, painter: QPainter, area: QRectF, centre: QPointF) -> None:
         """Assombrit ce que le jeu coupe."""

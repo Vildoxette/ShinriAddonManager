@@ -21,8 +21,13 @@ a = Analysis(
     ["main.py"],
     pathex=["."],
     binaries=[],
-    datas=[(f"assets/{name}", "assets") for name in ("icon.png", "coche.png", "fleche.png", "personnages.json", "licences.txt")],
-    hiddenimports=[*collect_submodules("shinri_addon_manager"), "srctools._cy_vtf_readwrite"],
+    datas=[
+        *((f"assets/{name}", "assets") for name in (
+            "icon.png", "coche.png", "fleche.png", "fleche_haut.png", "personnages.json", "licences.txt", "silhouette.onnx", "titres.ttf",
+        )),
+        ("assets/icones/*.png", "assets/icones"),
+    ],
+    hiddenimports=[*collect_submodules("shinri_addon_manager"), "srctools._cy_vtf_readwrite", "_cffi_backend"],
     hookspath=[],
     runtime_hooks=[],
     # Modules inutiles ici : pas de Tk, pas de base de données. « ssl » non plus : les pages Steam sont lues par Qt,
@@ -34,6 +39,9 @@ a = Analysis(
         # NumPy : seul le calcul sur les tableaux est utilisé (détourage des images).
         "numpy.random", "numpy.fft", "numpy.polynomial", "numpy.f2py", "numpy.testing", "numpy.distutils",
         "numpy.tests", "numpy._pyinstaller",
+        # ONNX Runtime : seul le calcul d'un modèle déjà prêt est utilisé.
+        "onnxruntime.quantization", "onnxruntime.tools", "onnxruntime.transformers", "onnxruntime.datasets",
+        "onnxruntime.backend", "onnx", "google", "flatbuffers", "sympy", "mpmath", "coloredlogs", "humanfriendly", "packaging",
     ],
     noarchive=False,
 )
@@ -55,12 +63,21 @@ def is_useful(entry):
         return base == "qtbase_fr.qm"
     if base.removeprefix("lib").startswith(UNUSED_DLLS):
         return False
+    if base in ("onnxruntime.dll", "onnxruntime_providers_shared.dll"):
+        return False  # pour les programmes en C et les cartes graphiques : le module Python contient déjà tout le calcul
     if "/plugins/" in name:
         return any(part in name for part in USED_PLUGINS)
     return True
 
 
 a.binaries = [entry for entry in a.binaries if is_useful(entry)]
+if sys.platform == "win32":
+    # ONNX Runtime a besoin d'une bibliothèque Visual C++ récente, que tous les PC n'ont pas : on lui donne celle de Qt.
+    import PySide6
+
+    runtime = {name.lower(): name for name in os.listdir(PySide6.__path__[0]) if name.lower().startswith(("msvcp140", "vcruntime140"))}
+    a.binaries = [entry for entry in a.binaries if entry[0].lower() not in runtime]
+    a.binaries += [(name, os.path.join(PySide6.__path__[0], name), "BINARY") for name in runtime.values()]
 a.datas = [entry for entry in a.datas if is_useful(entry)]
 pyz = PYZ(a.pure)
 
@@ -81,7 +98,7 @@ if sys.platform == "win32":
                     StringStruct("FileVersion", APP_VERSION),
                     StringStruct("ProductVersion", APP_VERSION),
                     StringStruct("OriginalFilename", EXE_NAME + ".exe"),
-                    StringStruct("Comments", "Outil communautaire non officiel, sans lien avec Valve, Facepunch ou Shinri Trial."),
+                    StringStruct("Comments", "Outil communautaire non officiel, sans lien avec Valve, Facepunch ou Spike Chunsoft."),
                 ])
             ]),
             VarFileInfo([VarStruct("Translation", [0x040C, 1200])]),

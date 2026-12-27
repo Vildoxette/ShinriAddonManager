@@ -404,7 +404,7 @@ class AddonPipeline:
                 "Le dossier Workshop de Garry's Mod est introuvable.",
                 hint=(
                     "Steam ne crée « steamapps\\workshop\\content\\4000 » qu'après votre premier abonnement à un addon. "
-                    "Vérifiez le chemin dans l'onglet Paramètres."
+                    "Vérifiez le chemin dans les Paramètres."
                 ),
             )
         return existing
@@ -414,12 +414,12 @@ class AddonPipeline:
         if addons is None:
             raise ConfigError(
                 "Le dossier addons de Shinri Trial n'est pas défini.",
-                hint="Indiquez-le dans l'onglet Paramètres (Shinri Trial Host\\garrysmod\\addons).",
+                hint="Indiquez-le dans les Paramètres (Shinri Trial Host\\garrysmod\\addons).",
             )
         if not addons.is_dir() and not (addons.name.lower() == "addons" and addons.parent.is_dir()):
             raise ConfigError(
                 f"Le dossier addons de Shinri Trial est introuvable : {addons}",
-                hint="Shinri Trial est-il installé ? Corrigez le chemin dans l'onglet Paramètres.",
+                hint="Shinri Trial est-il installé ? Corrigez le chemin dans les Paramètres.",
             )
         return addons
 
@@ -429,7 +429,7 @@ class AddonPipeline:
                 "gmad.exe est introuvable.",
                 hint=(
                     "Il est fourni avec Garry's Mod (dossier GarrysMod\\bin). Installez Garry's Mod via Steam "
-                    "ou indiquez son chemin dans l'onglet Paramètres."
+                    "ou indiquez son chemin dans les Paramètres."
                 ),
             )
         return Path(self.settings.gmad_path)

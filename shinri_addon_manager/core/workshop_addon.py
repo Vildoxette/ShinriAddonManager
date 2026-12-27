@@ -79,7 +79,7 @@ def open_addon(
             raise IsCollection(
                 f"Ce lien est celui de la collection « {found.collections[0].title} », pas d'un addon.",
                 hint="Ouvrez l'addon qui vous intéresse sur sa page, et collez son lien ici. Pour installer toute la "
-                "collection, collez-la plutôt dans l'onglet « Installer ».",
+                "collection, collez-la plutôt dans « Installer un addon ».",
             )
         look = pipeline.lookup(workshop_id)
         raise AddonNotFound(f"« {look.title} » : {_lower_first(look.message)}" if look.title else look.message)

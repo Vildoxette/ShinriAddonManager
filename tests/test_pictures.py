@@ -8,9 +8,12 @@ pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt  # noqa: E402
 from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 
-from shinri_addon_manager.core.images import cover_image, head_box, opaque_box, read_image  # noqa: E402
-from shinri_addon_manager.gui.photos import CutoutDialog, Photo, examine, read_photo  # noqa: E402
+from shinri_addon_manager.core.images import head_box, opaque_box, read_image  # noqa: E402
+from shinri_addon_manager.core.placement import covering, paint  # noqa: E402
+from shinri_addon_manager.gui.cutout_dialog import ERASE, RESTORE, CutoutDialog  # noqa: E402
+from shinri_addon_manager.gui.photos import Photo, examine, read_photo  # noqa: E402
 from shinri_addon_manager.gui.pictures import NEUTRAL, PairView, SyncView, backdrop, common_view, shown  # noqa: E402
 
 from . import drawing  # noqa: E402
@@ -143,7 +146,7 @@ def test_scenery_fills_the_whole_frame():
     painter = QPainter(image)
     painter.fillRect(140, 40, 20, 20, QColor("red"))
     painter.end()
-    result = cover_image(image, (64, 64))
+    result = paint(image, covering((300, 100), (64, 64)))
     assert (result.width(), result.height()) == (64, 64) and opaque_box(result) == (0, 0, 64, 64)
     reds = [x for x in range(64) if result.pixelColor(x, 32).red() > 200]
     assert 11 <= len(reds) <= 15 and 24 < reds[0] and reds[-1] < 40
@@ -164,7 +167,7 @@ def photo(tmp_path) -> Photo:
     path = tmp_path / "kotoko.jpg"
     path.write_bytes(drawing.encoded(drawing.on("#ffffff", drawing.figure(600)), "JPG", 92))
     found = read_photo(path)
-    examine(found, True)
+    examine(found, read_image(found.data), True)
     return found
 
 
@@ -186,7 +189,7 @@ def test_before_and_after(qapp, ready_window, photo):
     dialog.view.pointClicked.emit(1, QPointF(x, y))  # un clic efface la chemise…
     assert pump(qapp, lambda: dialog.use_button.isEnabled()) and dialog.reset.isVisible()
     dialog.view.pointClicked.emit(0, QPointF(300, 360))  # …la veste, elle, ne peut pas l'être
-    assert "Rien à changer ici" in dialog.state.text()
+    assert "Rien à changer d'un clic ici" in dialog.state.text()
     dialog.use_button.click()
     assert alpha(photo, drawing.SHIRT) == 0 and photo.flips
 
@@ -212,11 +215,63 @@ def test_background_that_cannot_be_removed(qapp, ready_window, tmp_path):
     path = tmp_path / "decor.png"
     path.write_bytes(drawing.encoded(drawing.on("décor", drawing.figure(400))))
     found = read_photo(path)
-    examine(found, True)
-    assert not found.removed and "trop détaillé" in found.note and found.source().data == path.read_bytes()
+    examine(found, read_image(found.data), True)
+    assert not found.removed and "conservé" in found.note and found.source().data == path.read_bytes()
     dialog = CutoutDialog(ready_window.ctx, found, ready_window)
     dialog.show()
-    assert pump(qapp, lambda: "impossible" in dialog.state.text())
+    assert pump(qapp, lambda: "effacer le fond au pinceau" in dialog.state.text())
     assert not dialog.use_button.isEnabled()
     dialog.keep_button.click()
-    assert found.keep
+    assert found.keep and not found.cut
+
+
+def stroke(dialog: CutoutDialog, tool: int, points: list[tuple[float, float]], size: int = 30) -> None:
+    """Coup de pinceau à la souris. ``points`` : dans une image de 1000 × 1000, comme les repères de ``drawing``."""
+    dialog.tools.button(tool).click()
+    dialog.brush_size.setValue(size)
+    view, height = dialog.view, dialog.view._canvas.height()
+    area = view.panes()[1]
+    places = [
+        area.center() + (QPointF(x / 1000 - 0.5, y / 1000) - view._centres[1]) * view._scale for x, y in points
+    ]
+    assert height and all(area.contains(place) for place in places)
+    left, none = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+    QTest.mousePress(view, left, none, places[0].toPoint())
+    for place in places[1:]:
+        QTest.mouseMove(view, place.toPoint())
+    QTest.mouseRelease(view, left, none, places[-1].toPoint())
+
+
+def test_brush_erases_and_restores(qapp, ready_window, photo):
+    dialog = opened(qapp, ready_window, photo)
+    stroke(dialog, ERASE, [drawing.SHIRT])
+    assert not dialog.slider.isVisible() and dialog.brush_size.isVisible()
+    stroke(dialog, RESTORE, [(700, 60)])  # un bout du fond blanc revient
+    dialog.use_button.click()
+    assert len(photo.strokes) == 2 and [s.erase for s in photo.strokes] == [True, False]
+    assert alpha(photo, drawing.SHIRT) == 0 and alpha(photo, (700, 60)) == 255 and alpha(photo, (20, 20)) == 0
+    assert alpha(photo, (440, 560)) == 255  # la veste, hors du pinceau
+
+    again = opened(qapp, ready_window, photo)
+    again.back.click()  # annule le dernier coup de pinceau seulement
+    again.use_button.click()
+    assert len(photo.strokes) == 1 and alpha(photo, drawing.SHIRT) == 0 and alpha(photo, (700, 60)) == 0
+
+
+def test_brush_is_enough_on_any_picture(qapp, ready_window, tmp_path):
+    """Décor impossible à reconnaître : on peut tout de même effacer à la main. Et une image déjà détourée se retouche."""
+    path = tmp_path / "decor.png"
+    path.write_bytes(drawing.encoded(drawing.on("décor", drawing.figure(400))))
+    scenery = read_photo(path)
+    dialog = CutoutDialog(ready_window.ctx, scenery, ready_window)
+    dialog.show()
+    assert pump(qapp, lambda: dialog._step is not None)
+    stroke(dialog, ERASE, [(60, 60), (60, 300)], 60)
+    dialog.use_button.click()
+    assert alpha(scenery, (60, 180)) == 0 and alpha(scenery, (300, 60)) == 255
+    ready = Photo("pack.png", "", drawing.encoded(drawing.figure(400)))
+    dialog = opened(qapp, ready_window, ready)
+    assert "déjà détourée" in dialog.state.text() and not dialog.slider.isVisible()
+    stroke(dialog, ERASE, [drawing.TEETH], 14)
+    dialog.use_button.click()
+    assert alpha(ready, drawing.TEETH) == 0 and alpha(ready, drawing.SHIRT) == 255

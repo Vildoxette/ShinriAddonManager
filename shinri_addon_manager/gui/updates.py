@@ -27,7 +27,7 @@ from .workers import Job, JobWorker, LatestTask, start_job
 
 log = logging.getLogger("sam.updates")
 
-NO_ADDRESS = "L'adresse des mises à jour n'est pas encore connue de cette version : elle se saisit dans l'onglet Paramètres."
+NO_ADDRESS = "L'adresse des mises à jour n'est pas encore connue de cette version : elle se saisit dans les Paramètres."
 
 
 def check_job(repository: str, tests: bool) -> Job:
@@ -246,6 +246,7 @@ class UpdateDialog(QDialog):
         self.progress.show()
         self.step.setText("Connexion à GitHub…")
         self.step.show()
+        self.adjustSize()
 
     def _on_progress(self, fraction: float, message: str) -> None:
         self.progress.setValue(int(fraction * 1000))
@@ -263,6 +264,7 @@ class UpdateDialog(QDialog):
         if not cancelled:
             self.warning.setText(f"⚠  {message}\nVotre version actuelle n'a pas été modifiée : elle fonctionne toujours.")
             self.warning.show()
+            self.adjustSize()
 
     def _on_close(self) -> None:
         if self._worker is not None:
@@ -278,17 +280,16 @@ class UpdateDialog(QDialog):
 
 
 class UpdateBadge(QWidget):
-    """En-tête : version installée, et bouton de recherche ou d'installation."""
+    """Bas de la navigation : version installée, et bouton de recherche ou d'installation."""
 
     opened = Signal()
 
     def __init__(self, updater: Updater, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._updater = updater
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 8, 0)
-        layout.setSpacing(10)
-        layout.addStretch(1)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(4, 0, 0, 0)
+        layout.setSpacing(1)
         self.version = hint_label(f"Version {APP_VERSION}", wrap=False)
         self.button = make_button("", "link")
         layout.addWidget(self.version)
@@ -300,7 +301,7 @@ class UpdateBadge(QWidget):
     def refresh(self) -> None:
         release = self._updater.release
         found = self._updater.state == "available" and release is not None
-        self.button.setText(f"Mise à jour {release.label} disponible" if found and release else "Rechercher une mise à jour")
+        self.button.setText(f"Installer la version {release.label}" if found and release else "Rechercher une mise à jour")
         set_property(self.button, "variant", "accent" if found else "link")
         self.version.setText(f"Version {APP_VERSION}" + (" · à jour" if self._updater.state == "latest" else ""))
         self.version.setStyleSheet(f"color: {COLORS['ok']};" if self._updater.state == "latest" else "")

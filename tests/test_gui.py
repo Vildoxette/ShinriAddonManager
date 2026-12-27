@@ -46,6 +46,13 @@ def pump(app, condition, timeout: float = 25.0) -> bool:
     return bool(condition())
 
 
+def closed(dialog, accepted: bool) -> bool:  # noqa: ANN001
+    """Ferme vraiment cette fenêtre, comme le font ses boutons."""
+    (dialog.accept if accepted else dialog.reject)()
+    assert dialog.isHidden() and dialog.result() == int(accepted)
+    return accepted
+
+
 class Dialogs:
     """Remplace toutes les boîtes de dialogue modales par des enregistreurs (jamais de blocage)."""
 
@@ -95,6 +102,7 @@ def ready_window(qapp, steam, settings, tmp_path, dialogs):
     settings_store.save(settings)
     ctx = AppContext(settings_store, InstallStore(data_dir))
     window = MainWindow(ctx)
+    window.tabs.setCurrentWidget(window.install_tab)
     window.show()
     assert pump(qapp, lambda: not ctx.busy)
     yield window
@@ -118,7 +126,8 @@ def test_window_structure_and_ready_environment(ready_window):
     window = ready_window
     assert window.windowTitle() == "Shinri Addon Manager"
     assert [window.tabs.tabText(i) for i in range(window.tabs.count())] == [
-        "Installer", "Remplacer un personnage", "Remplacements", "Mes addons", "Paramètres",
+        "Accueil", "Installer un addon", "Personnages", "Ressources", "Workshop communautaire", "Mes modifications", "Mes addons",
+        "Paramètres",
     ]
     assert not window.install_tab.config_banner.isVisible()
     assert all("trouvé" in b.toolTip() for b in window.pills.values())
@@ -140,7 +149,7 @@ def test_first_run_detects_paths_automatically(qapp, steam, tmp_path, dialogs, m
     assert ctx.settings_store.exists()  # enregistré pour les prochaines utilisations
     saved = json.loads((data_dir / "settings.json").read_text(encoding="utf-8"))
     assert saved["gmad_path"] == str(steam.gmad)
-    assert window.tabs.currentWidget() is window.install_tab
+    assert window.tabs.currentWidget() is window.home_tab
     assert "Configuration détectée automatiquement" in log_text(window)
     window.close()
 

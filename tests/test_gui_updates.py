@@ -80,7 +80,7 @@ def test_new_version_is_presented_then_installed(qapp, github, ready_window):
     """Tout se ferme de soi-même : la nouvelle version attend la fermeture de celle-ci pour prendre sa place."""
     github.publish(body="## Nouveautés\n- Zoom sur les visages\n- <script>non</script>")
     updater = ready(qapp, ready_window)
-    assert ready_window.badge.button.text() == "Mise à jour 9.1.0 disponible"
+    assert ready_window.badge.button.text() == "Installer la version 9.1.0"
     dialog = UpdateDialog(updater, lambda: 0)
     dialog.show()
     assert dialog.headline.text() == "Version 9.1.0 disponible" and "Zoom sur les visages" in dialog.notes.toPlainText()

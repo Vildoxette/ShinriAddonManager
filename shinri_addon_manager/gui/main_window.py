@@ -2,21 +2,30 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QTimer
-from PySide6.QtGui import QCloseEvent, QGuiApplication, QIcon
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QMessageBox, QTabWidget, QVBoxLayout, QWidget, QMainWindow
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QCloseEvent, QDragEnterEvent, QDropEvent, QGuiApplication, QIcon
+from PySide6.QtWidgets import QMainWindow, QMessageBox
 
 from ..constants import APP_NAME, APP_VERSION
 from ..core.environment import check_environment
+from ..core.packs import SUFFIX as PACK_SUFFIX
 from ..core.steam_locator import DetectionReport
 from ..resources import resource_path
+from .about import AboutDialog
 from .addons_tab import AddonsTab
+from .community_tab import CommunityTab
 from .context import AppContext
 from .game import GameWatcher
+from .home_tab import HomeTab
 from .install_tab import InstallTab
 from .links import LinksWatcher
-from .replace_tab import ReplaceTab
+from .navigation import Pages
+from .pack_dialogs import ExportDialog
+from .replace_tab import SPRITES, ReplaceTab
 from .replacements_tab import ReplacementsTab
+from .resources_tab import ResourcesTab
 from .settings_tab import SettingsTab
 from .theme import COLORS, dot_icon
 from .updates import UpdateBadge, UpdateDialog, Updater
@@ -33,42 +42,48 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{APP_NAME}")
         screen = QGuiApplication.primaryScreen()
         available = screen.availableGeometry() if screen is not None else None
-        width = min(1160, available.width() - 60) if available else 1160
-        height = min(880, available.height() - 60) if available else 880
-        self.resize(max(width, 880), max(height, 640))
-        self.setMinimumSize(880, 640)
+        width = min(1420, available.width() - 60) if available else 1420
+        height = min(900, available.height() - 60) if available else 900
+        self.resize(max(width, 1080), max(height, 660))
+        self.setMinimumSize(1080, 660)
         icon_file = resource_path("assets/icon.png")
         if icon_file.exists():
             self.setWindowIcon(QIcon(str(icon_file)))
 
         self.updater = Updater(ctx, self)
-        central = QWidget()
-        root = QVBoxLayout(central)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
-        root.addWidget(self._build_header())
-        self.news = Banner()
-        news_host = QVBoxLayout()
-        news_host.setContentsMargins(22, 0, 22, 0)
-        news_host.addWidget(self.news)
-        root.addLayout(news_host)
-
+        self.game = GameWatcher(ctx, self)
+        self.home_tab = HomeTab(ctx)
         self.install_tab = InstallTab(ctx)
         self.addons_tab = AddonsTab(ctx)
-        self.game = GameWatcher(ctx, self)
         self.replace_tab = ReplaceTab(ctx, self.game)
+        self.resources_tab = ResourcesTab(ctx, self.game)
         self.replacements_tab = ReplacementsTab(ctx, self.game)
+        self.community_tab = CommunityTab(ctx, self.game)
         self.settings_tab = SettingsTab(ctx, self.updater)
-        self.tabs = QTabWidget()
-        self.tabs.setDocumentMode(True)
-        self.tabs.addTab(self.install_tab, "Installer")
-        self.tabs.addTab(self.replace_tab, "Remplacer un personnage")
-        self.tabs.addTab(self.replacements_tab, "Remplacements")
-        self.tabs.addTab(self.addons_tab, "Mes addons")
-        self.tabs.addTab(self.settings_tab, "Paramètres")
-        root.addWidget(self.tabs, 1)
-        self.setCentralWidget(central)
+        self.tabs = Pages()
+        self.tabs.addTab(self.home_tab, "Accueil", "accueil")
+        self.tabs.addTab(self.install_tab, "Installer un addon", "installer")
+        self.tabs.addTab(self.replace_tab, "Personnages", "personnages")
+        self.tabs.addTab(self.resources_tab, "Ressources", "ressources")
+        self.tabs.addTab(self.community_tab, "Workshop communautaire", "communaute")
+        self.tabs.add_gap()
+        self.tabs.addTab(self.replacements_tab, "Mes modifications", "modifications")
+        self.tabs.addTab(self.addons_tab, "Mes addons", "addons")
+        self.tabs.addTab(self.settings_tab, "Paramètres", "parametres")
+        self._build_foot()
+        self.news = Banner()
+        self.tabs.top.addWidget(self.news)
+        self.setCentralWidget(self.tabs)
+        self.setAcceptDrops(True)
 
+        self.home_tab.opened.connect(self._on_home)
+        for source in (self.replace_tab.sprites_panel, self.resources_tab):
+            source.pendingChanged.connect(self._show_pending)
+        self.resources_tab.requestSettings.connect(lambda: self.tabs.setCurrentWidget(self.settings_tab))
+        self.replacements_tab.resourceRequested.connect(self._on_edit_resource)
+        self.replacements_tab.shareRequested.connect(self.share)
+        self.replacements_tab.reframeRequested.connect(self._on_reframe)
+        self.replacements_tab.packs.publishWanted.connect(self._on_publish)
         self.install_tab.requestSettings.connect(lambda: self.tabs.setCurrentWidget(self.settings_tab))
         self.install_tab.showAddons.connect(lambda: self.tabs.setCurrentWidget(self.addons_tab))
         self.replace_tab.requestSettings.connect(lambda: self.tabs.setCurrentWidget(self.settings_tab))
@@ -88,36 +103,18 @@ class MainWindow(QMainWindow):
         self._leaving = False
         QTimer.singleShot(0, self.startup)
 
-    # ------------------------------------------------------------------ en-tête
+    # ------------------------------------------------------------------ bas de la navigation
 
-    def _build_header(self) -> QWidget:
-        header = QWidget()
-        layout = QHBoxLayout(header)
-        layout.setContentsMargins(22, 16, 18, 6)
-        titles = QVBoxLayout()
-        titles.setSpacing(1)
-        title = QLabel(APP_NAME)
-        title.setObjectName("appTitle")
-        subtitle = QLabel("Addons Workshop, modèles 3D et sprites de procès pour Shinri Trial")
-        subtitle.setObjectName("appSubtitle")
-        titles.addWidget(title)
-        titles.addWidget(subtitle)
-        layout.addLayout(titles, 1)
-        right = QVBoxLayout()
-        right.setSpacing(2)
-        pills = QHBoxLayout()
-        pills.addStretch(1)
+    def _build_foot(self) -> None:
         self.pills = {}
         for key, label in PILLS:
             button = make_button(label, "pill")
             button.clicked.connect(lambda _checked=False: self.tabs.setCurrentWidget(self.settings_tab))
             self.pills[key] = button
-            pills.addWidget(button)
-        right.addLayout(pills)
+            self.tabs.foot.addWidget(button)
+        self.tabs.foot.addSpacing(6)
         self.badge = UpdateBadge(self.updater)
-        right.addWidget(self.badge)
-        layout.addLayout(right)
-        return header
+        self.tabs.foot.addWidget(self.badge)
 
     def refresh_environment(self) -> None:
         status = check_environment(self.ctx.settings)
@@ -155,7 +152,7 @@ class MainWindow(QMainWindow):
         if status.ready:
             self.ctx.log("success", "Configuration détectée automatiquement.")
         else:
-            self.ctx.log("warning", "La détection est incomplète : vérifiez l'onglet Paramètres.")
+            self.ctx.log("warning", "La détection est incomplète : vérifiez les Paramètres.")
             self.settings_tab.message.show_message(
                 "warn",
                 "La détection automatique n'a pas tout trouvé : "
@@ -178,9 +175,83 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ navigation
 
     def _on_tab_changed(self, _index: int) -> None:
-        if self.tabs.currentWidget() is self.addons_tab:
+        page = self.tabs.currentWidget()
+        if page is self.addons_tab:
             self.addons_tab.refresh()
             self.links.refresh()
+        elif page is self.replacements_tab:
+            self.community_tab.look_up()  # pour proposer la publication dès l'ouverture de « Partager »
+
+    def _on_home(self, goal: str) -> None:
+        if goal == "apropos":
+            AboutDialog(self.updater.repository, self).exec()
+            return
+        if goal == "pack":
+            self.tabs.setCurrentWidget(self.replacements_tab)
+            self.replacements_tab.packs.choose_file()
+            return
+        self.tabs.setCurrentWidget({
+            "installer": self.install_tab, "ressources": self.resources_tab, "communaute": self.community_tab, "personnages": self.replace_tab,
+            "modifications": self.replacements_tab, "parametres": self.settings_tab,
+            "attente": self.replace_tab if self.replace_tab.sprites_panel.pending_count() else self.resources_tab,
+        }[goal])
+
+    def pending_count(self) -> int:
+        return self.replace_tab.sprites_panel.pending_count() + self.resources_tab.pending_count()
+
+    def _show_pending(self) -> None:
+        self.tabs.button(self.replace_tab).set_badge(self.replace_tab.sprites_panel.pending_count())
+        self.tabs.button(self.resources_tab).set_badge(self.resources_tab.pending_count())
+        self.home_tab.set_pending(self.pending_count())
+
+    def share(self, only: set[tuple] | None) -> None:
+        """Depuis « Mes modifications » : un élément, ou tout. La publication est proposée dès qu'on sait le Workshop ouvert."""
+        community = self.community_tab
+        community.look_up()
+        self.replacements_tab.packs.share(only, can_publish=community.api is not None, opened=community.opened)
+
+    def _on_publish(self, dialog: ExportDialog) -> None:
+        self.tabs.setCurrentWidget(self.community_tab)
+        self.community_tab.send(dialog)
+
+    def open_pack(self, path: Path) -> None:
+        """Pack ouvert depuis l'Explorateur, ou déposé dans la fenêtre."""
+        self.tabs.setCurrentWidget(self.replacements_tab)
+        self.replacements_tab.packs.open_file(path)
+
+    def open_when_ready(self, path: Path) -> None:
+        """Attend la fin du démarrage (détection de Steam et du jeu)."""
+        if self.ctx.busy or self.isHidden():
+            QTimer.singleShot(150, lambda: self.open_when_ready(path))
+        else:
+            self.open_pack(path)
+
+    def on_other_launch(self, path: Path | None) -> None:
+        """Le logiciel vient d'être lancé une deuxième fois, peut-être en double-cliquant sur un pack."""
+        self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.raise_()
+        self.activateWindow()
+        if path is not None:
+            self.open_when_ready(path)
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
+        if self._dropped_pack(event) is not None:
+            event.acceptProposedAction()
+
+    def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
+        path = self._dropped_pack(event)
+        if path is not None and not self.ctx.busy:
+            event.acceptProposedAction()
+            self.open_pack(path)
+
+    @staticmethod
+    def _dropped_pack(event: QDropEvent) -> Path | None:
+        paths = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
+        return next((path for path in paths if path.suffix.lower() == PACK_SUFFIX), None)
+
+    def _on_edit_resource(self, path: str) -> None:
+        self.tabs.setCurrentWidget(self.resources_tab)
+        self.resources_tab.show_resource(path)
 
     def _on_show_replacements(self, character_id: str) -> None:
         self.tabs.setCurrentWidget(self.replacements_tab)
@@ -189,6 +260,10 @@ class MainWindow(QMainWindow):
     def _on_edit_replacement(self, character_id: str, view: int) -> None:
         self.tabs.setCurrentWidget(self.replace_tab)
         self.replace_tab.open_character(character_id, view)
+
+    def _on_reframe(self, character_id: str, outfit_id: str) -> None:
+        self._on_edit_replacement(character_id, SPRITES)
+        self.replace_tab.sprites_panel.reframe_outfit(character_id, outfit_id)
 
     def _on_reinstall_requested(self, ids: list[str]) -> None:
         self.tabs.setCurrentWidget(self.install_tab)
@@ -204,7 +279,7 @@ class MainWindow(QMainWindow):
         """Depuis l'en-tête ou les paramètres. Une version déjà trouvée est présentée tout de suite."""
         if self.updater.state not in ("available", "checking"):
             self.updater.check()
-        UpdateDialog(self.updater, self.replace_tab.sprites_panel.pending_count, self).exec()
+        UpdateDialog(self.updater, self.pending_count, self).exec()
 
     def announce_update(self, previous: str) -> None:
         self.news.show_message(
@@ -244,9 +319,9 @@ class MainWindow(QMainWindow):
         return box.clickedButton() is leave
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        waiting = self.replace_tab.sprites_panel.pending_count()
+        waiting = self.pending_count()
         if waiting and not self._leaving and not self._confirm_leaving(waiting):
-            self.tabs.setCurrentWidget(self.replace_tab)
+            self._on_home("attente")
             event.ignore()
             return
         worker = self.ctx.active_worker

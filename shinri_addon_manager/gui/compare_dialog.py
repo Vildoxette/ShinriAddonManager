@@ -29,6 +29,7 @@ class Pair:
     state: State = State.ORIGINAL
     has_original: bool = True
     included: bool | None = None  # None : fiche du personnage ; sinon, import d'un pack
+    adjustable: bool = False  # on peut régler son cadrage
 
 
 class PairSource(Protocol):
@@ -45,6 +46,8 @@ class PairSource(Protocol):
         """Partie de l'image que le jeu montre vraiment, s'il en coupe une partie."""
 
     def pick(self, slot: Slot) -> None: ...
+
+    def adjust(self, slot: Slot) -> None: ...
 
     def undo(self, slot: Slot) -> None: ...
 
@@ -78,11 +81,12 @@ class CompareDialog(QDialog):
         self.badge.setProperty("role", "badge")
         self.include = QCheckBox()
         self.undo = make_button("")
+        self.adjust = make_button("Ajuster le cadrage", tooltip="Taille et place du personnage en jeu")
         self.pick = make_button("", "accent")
         for widget in (self.previous, self.names, self.next, self.count, self.badge):
             head.addWidget(widget)
         head.addStretch(1)
-        for widget in (self.include, self.undo, self.pick):
+        for widget in (self.include, self.undo, self.adjust, self.pick):
             head.addWidget(widget)
         root.addLayout(head)
         titles = QHBoxLayout()
@@ -127,6 +131,7 @@ class CompareDialog(QDialog):
         self.include.clicked.connect(self._on_include)
         self.pick.clicked.connect(lambda: self._change(self._source.pick))
         self.undo.clicked.connect(lambda: self._change(self._source.undo))
+        self.adjust.clicked.connect(lambda: self._change(self._source.adjust))
         close.clicked.connect(self.accept)
         if faces:
             self.view.face()
@@ -178,6 +183,7 @@ class CompareDialog(QDialog):
         self.undo.setText(
             "Annuler ce choix" if pair.state is State.PENDING else "Restaurer l'original" if pair.has_original else "Retirer"
         )
+        self.adjust.setVisible(pair.adjustable)
         self.window_box.setVisible(self._source.visible_part(self._slot) is not None)
         self._show(pair, pair.left, pair.right)
         self._show_window()

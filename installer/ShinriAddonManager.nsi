@@ -18,6 +18,8 @@ ManifestSupportedOS all
 !define ID "ShinriAddonManager"
 !define EXE "ShinriAddonManager.exe"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${ID}"
+!define PACK_EXT ".shinripack"
+!define PACK_TYPE "${ID}.Pack"
 
 Name "${APP}"
 Caption "Installation de ${APP}"
@@ -31,14 +33,14 @@ VIAddVersionKey /LANG=1036 "ProductName" "${APP}"
 VIAddVersionKey /LANG=1036 "FileDescription" "Installateur de ${APP}"
 VIAddVersionKey /LANG=1036 "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=1036 "ProductVersion" "${VERSION}"
-VIAddVersionKey /LANG=1036 "LegalCopyright" "Outil communautaire non officiel"
+VIAddVersionKey /LANG=1036 "LegalCopyright" "Fait par Vildox. Outil communautaire non officiel"
 
 !define MUI_ICON "..\assets\icon.ico"
 !define MUI_UNICON "..\assets\icon.ico"
 !define MUI_WELCOMEFINISHPAGE_BITMAP "bandeau.bmp"
 
 !define MUI_WELCOMEPAGE_TITLE "Installer ${APP}"
-!define MUI_WELCOMEPAGE_TEXT "Installez des addons et des collections du Workshop dans Shinri Trial, et changez l'apparence de ses personnages.$\r$\n$\r$\nAucun droit administrateur n'est nécessaire. Un raccourci sera créé sur le Bureau.$\r$\n$\r$\nCliquez sur Installer pour commencer."
+!define MUI_WELCOMEPAGE_TEXT "Installez des addons du Workshop dans Shinri Trial, changez ses personnages, ses musiques et ses images, et partagez vos créations avec les autres joueurs.$\r$\n$\r$\nAucun droit administrateur n'est nécessaire. Un raccourci sera créé sur le Bureau.$\r$\n$\r$\nCliquez sur Installer pour commencer."
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfUpdate
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
@@ -121,6 +123,11 @@ Function Relaunch ; $1 : ce que le logiciel doit annoncer
     Exec '"$INSTDIR\${EXE}" $1'
 FunctionEnd
 
+; L'Explorateur relit les icônes et les types de fichiers connus.
+!macro RefreshIcons
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+!macroend
+
 Section "Programme"
   Call WaitForClose
   ; La nouvelle version est d'abord écrite à part. L'ancienne n'est touchée qu'une fois tout copié : si le disque est plein
@@ -180,11 +187,18 @@ Section "Programme"
     CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${EXE}"
   ${EndIf}
 
+  ; Un double-clic sur un pack reçu d'un ami l'ouvre dans le logiciel
+  WriteRegStr HKCU "Software\Classes\${PACK_EXT}" "" "${PACK_TYPE}"
+  WriteRegStr HKCU "Software\Classes\${PACK_TYPE}" "" "Pack ${APP}"
+  WriteRegStr HKCU "Software\Classes\${PACK_TYPE}\DefaultIcon" "" "$INSTDIR\${EXE},0"
+  WriteRegStr HKCU "Software\Classes\${PACK_TYPE}\shell\open\command" "" '"$INSTDIR\${EXE}" "%1"'
+  !insertmacro RefreshIcons
+
   ; Entrée dans Paramètres Windows > Applications
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "${APP}"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\${EXE}"
-  WriteRegStr HKCU "${UNINST_KEY}" "Publisher" "Outil communautaire non officiel"
+  WriteRegStr HKCU "${UNINST_KEY}" "Publisher" "Vildox"
   WriteRegStr HKCU "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINST_KEY}" "UninstallString" '"$INSTDIR\Desinstaller.exe"'
   WriteRegStr HKCU "${UNINST_KEY}" "QuietUninstallString" '"$INSTDIR\Desinstaller.exe" /S'
@@ -209,9 +223,16 @@ Section "Uninstall"
   Delete "$DESKTOP\${APP}.lnk"
   Delete "$SMPROGRAMS\${APP}.lnk"
   DeleteRegKey HKCU "${UNINST_KEY}"
+  DeleteRegKey HKCU "Software\Classes\${PACK_TYPE}"
+  ReadRegStr $0 HKCU "Software\Classes\${PACK_EXT}" ""
+  ${If} $0 == "${PACK_TYPE}" ; sinon, un autre logiciel a repris ce type de fichier
+    DeleteRegKey HKCU "Software\Classes\${PACK_EXT}"
+  ${EndIf}
+  !insertmacro RefreshIcons
 
-  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Effacer aussi les réglages et la liste des addons installés par le logiciel ?$\r$\n$\r$\nLes addons déjà présents dans Shinri Trial restent en place dans tous les cas." /SD IDNO IDNO keep
-    ; uniquement nos fichiers : « recovered » peut contenir d'anciennes versions mises à l'abri
+  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Effacer aussi les réglages, la liste des addons installés par le logiciel et l'état d'avant vos packs ?$\r$\n$\r$\nLes addons et les remplacements présents dans Shinri Trial restent en place dans tous les cas." /SD IDNO IDNO keep
+    ; Uniquement nos fichiers. Restent : « recovered », qui peut contenir d'anciennes versions mises à l'abri, et « auteur.json »,
+    ; la clé sans laquelle un joueur ne pourrait plus modifier ni retirer ce qu'il a publié.
     Delete "$LOCALAPPDATA\${ID}\settings.json"
     Delete "$LOCALAPPDATA\${ID}\installed.json"
     Delete "$LOCALAPPDATA\${ID}\app.lock"
@@ -220,6 +241,10 @@ Section "Uninstall"
     RMDir /r "$LOCALAPPDATA\${ID}\logs"
     RMDir /r "$LOCALAPPDATA\${ID}\apercus"
     RMDir /r "$LOCALAPPDATA\${ID}\maj"
+    RMDir /r "$LOCALAPPDATA\${ID}\images"
+    RMDir /r "$LOCALAPPDATA\${ID}\packs"
+    RMDir /r "$LOCALAPPDATA\${ID}\packs_travail"
+    RMDir /r "$LOCALAPPDATA\${ID}\detourage"
     RMDir "$LOCALAPPDATA\${ID}"
   keep:
 SectionEnd

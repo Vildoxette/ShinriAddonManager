@@ -9,7 +9,6 @@ from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
-    QDialog,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -21,12 +20,15 @@ from PySide6.QtWidgets import (
 )
 
 from ..constants import APP_NAME, APP_VERSION, UPDATE_REPOSITORY
+from ..core.community import clean_address
 from ..core.config import Settings
 from ..core.environment import check_environment, normalize_addons_dir
 from ..core.steam_locator import DetectionReport
 from ..core.updates import Form, clean_repository
-from ..resources import resource_path
+from . import precise_cutout
+from .about import show_licences
 from .context import AppContext
+from .navigation import page_header
 from .theme import COLORS
 from .updates import Updater
 from .widgets import Banner, hint_label, make_button, rule, section_label, text_label
@@ -90,7 +92,13 @@ class SettingsTab(QWidget):
         root = QVBoxLayout(content)
         root.setContentsMargins(22, 16, 22, 14)
         root.setSpacing(8)
+        header, _note = page_header("Paramètres")
+        root.addLayout(header)
+        root.addSpacing(6)
         self._build_updates(root)
+        root.addSpacing(6)
+        root.addWidget(rule())
+        self._build_cutout(root)
         root.addSpacing(6)
         root.addWidget(rule())
         root.addWidget(section_label("Emplacements des fichiers"))
@@ -167,6 +175,14 @@ class SettingsTab(QWidget):
         root.addSpacing(6)
         root.addWidget(rule())
         root.addWidget(section_label(f"{APP_NAME} — version {APP_VERSION}"))
+        community = QHBoxLayout()
+        community.setSpacing(8)
+        self.community_edit = QLineEdit()
+        self.community_edit.setPlaceholderText("Laissez vide pour utiliser l'adresse officielle")
+        community.addWidget(hint_label("Workshop communautaire : adresse d'essai", wrap=False))
+        community.addWidget(self.community_edit, 1)
+        root.addLayout(community)
+        self.community_edit.editingFinished.connect(self._on_community)
         self.data_label = hint_label(f"Dossier des données, de l'historique et des journaux : {self.ctx.data_dir}")
         self.data_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         root.addWidget(self.data_label)
@@ -186,7 +202,41 @@ class SettingsTab(QWidget):
         self.btn_save.clicked.connect(self.on_save)
         self.btn_open_data.clicked.connect(lambda: self._open_path(self.ctx.data_dir))
         self.btn_open_log.clicked.connect(self._open_log)
-        self.btn_licences.clicked.connect(self._show_licences)
+        self.btn_licences.clicked.connect(lambda: show_licences(self))
+
+    def _build_cutout(self, root: QVBoxLayout) -> None:
+        """Modèle facultatif, bien plus sûr que celui livré avec le logiciel."""
+        root.addWidget(section_label("Suppression du fond des images"))
+        row = QHBoxLayout()
+        row.setSpacing(14)
+        self.precise_state = hint_label("")
+        self.btn_precise = make_button("")
+        row.addWidget(self.btn_precise)
+        row.addWidget(self.precise_state, 1)
+        root.addLayout(row)
+        self.btn_precise.clicked.connect(self._on_precise)
+        self._show_precise()
+
+    def _show_precise(self) -> None:
+        there = precise_cutout.installed(self.ctx)
+        self.btn_precise.setText("Supprimer le détourage précis" if there else "Installer le détourage précis…")
+        self.precise_state.setText(
+            "Détourage précis installé." if there
+            else "Facultatif : reconnaît bien mieux les personnages sur un décor, un dégradé ou un faux fond transparent."
+        )
+
+    def _on_precise(self) -> None:
+        if precise_cutout.installed(self.ctx):
+            precise_cutout.remove(self.ctx)
+        else:
+            dialog = precise_cutout.PreciseDialog(self.ctx, self)
+            dialog.exec()
+            dialog.deleteLater()
+        self._show_precise()
+
+    def showEvent(self, event) -> None:  # noqa: N802, ANN001
+        super().showEvent(event)
+        self._show_precise()  # il a pu être installé depuis la fenêtre de détourage
 
     def _build_updates(self, root: QVBoxLayout) -> None:
         """Version installée, recherche d'une nouvelle version, et préférences (enregistrées tout de suite)."""
@@ -227,6 +277,16 @@ class SettingsTab(QWidget):
         if self.updater.repository:
             self.updater.check()
 
+    def _on_community(self) -> None:
+        """Pour essayer un serveur avant de l'ouvrir à tout le monde."""
+        text = self.community_edit.text().strip()
+        address = clean_address(text)
+        if text and not address:
+            self.message.show_message("err", "Cette adresse n'est pas valable : elle doit commencer par « https:// ».")
+        elif address != self.ctx.settings.community_url:
+            self.ctx.remember(community_url=address)
+            self.ctx.settingsChanged.emit()
+
     def _on_repository(self) -> None:
         repository = clean_repository(self.repository_edit.text())
         self.repository_edit.setText(repository)
@@ -243,17 +303,6 @@ class SettingsTab(QWidget):
         self.update_state.setText(text)
         self.btn_update.setText("Voir la mise à jour" if updater.state == "available" else "Rechercher une mise à jour")
 
-    def _show_licences(self) -> None:
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Logiciels libres utilisés")
-        dialog.resize(760, 560)
-        text = QPlainTextEdit(resource_path("assets/licences.txt").read_text(encoding="utf-8"))
-        text.setObjectName("detectionView")
-        text.setReadOnly(True)
-        layout = QVBoxLayout(dialog)
-        layout.addWidget(text)
-        dialog.exec()
-
     # ------------------------------------------------------------------ données <-> champs
 
     def load_from_settings(self) -> None:
@@ -266,6 +315,7 @@ class SettingsTab(QWidget):
         self.chk_updates.setChecked(self.ctx.settings.check_updates)
         self.chk_tests.setChecked(self.ctx.settings.test_versions)
         self.repository_edit.setText(self.ctx.settings.update_repository)
+        self.community_edit.setText(self.ctx.settings.community_url)
         self._validate()
 
     def _settings_from_fields(self) -> Settings:

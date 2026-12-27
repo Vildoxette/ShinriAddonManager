@@ -130,7 +130,7 @@ def test_replace_a_model_then_restore_it(player):
     player.pick_model("Teto")
     assert "Choisissez le personnage" in player.model.recap.details.text() and not player.model.recap.button.isVisible()
     player.choose(KOTOKO)
-    assert player.model.recap.headline.text() == "Remplacer le modèle de Kotoko Utsugi par « Teto »"
+    assert player.model.recap.headline.text() == "Modification en attente : remplacer le modèle de Kotoko Utsugi par « Teto »"
     assert player.folders == []  # rien n'est écrit avant la confirmation
     player.apply(player.model)
     assert player.folders == ["4_5_kotoko_utsugi_modele"]

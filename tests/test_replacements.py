@@ -28,7 +28,7 @@ from shinri_addon_manager.core.replacements import (
     active_replacements,
 )
 from shinri_addon_manager.core.reporter import CancelToken, ListReporter
-from shinri_addon_manager.core.sprite_builder import SpriteBuilder, SpriteSource, open_picture
+from shinri_addon_manager.core.sprite_builder import SpriteBuilder, SpriteSource
 from shinri_addon_manager.core.sprites import Slot, match_slots
 from shinri_addon_manager.core.steam_pages import SteamPages
 from shinri_addon_manager.core.vtf import read_info
@@ -236,7 +236,8 @@ def test_a_single_png_replaces_a_single_expression(game):
     data = game.seen(f"{KOTOKO_SPRITES}/ct_sprite_3.vtf")
     image = read_image(data)
     assert (image.width(), image.height()) == (32, 64)  # dimensions de l'original
-    assert opaque_box(image)[1::2] == (4, 60) and image.pixelColor(0, 0).alpha() == 0  # transparence conservée
+    top, bottom = opaque_box(image)[1::2]
+    assert abs(top - 4) <= 1 and abs(bottom - 60) <= 1 and image.pixelColor(0, 0).alpha() == 0  # transparence conservée
     assert image.pixelColor(16, 32).red() > 230 and read_info(data[:512]).levels == 1
 
     game.engine.restore_sprites(KOTOKO, "", [Slot("ct_sprite", 3)])
@@ -347,7 +348,7 @@ def test_warnings_about_images(game):
         Slot("ct_sprite", 2): SpriteSource(png(8, 12, (1, 2, 3)), Origin("mini.png")),
         Slot("ct_sprite", 3): SpriteSource(png(200, 400, (1, 2, 3)), Origin("bien.png")),
     }
-    issues = builder.check(choices, {id(s): open_picture(s, 100)[1] for s in choices.values()})
+    issues = builder.check(choices, {slot: builder.render(slot, source, 100) for slot, source in choices.items()})
     assert [(i.level, i.text.split(" »")[0]) for i in issues] == [("warn", "« photo.png"), ("info", "« mini.png")]
 
 

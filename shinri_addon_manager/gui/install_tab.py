@@ -44,6 +44,7 @@ from ..core.priority import join_names
 from ..core.workshop_id import ParseResult, parse_workshop_input
 from .context import AppContext
 from .links import MAX_PAGES_TO_OPEN, LinksBanner, open_workshop_pages
+from .navigation import page_header
 from .theme import COLORS, LOG_STYLES, STATE_STYLES
 from .widgets import Banner, StageTracker, hint_label, make_button, section_label
 from .workers import JobWorker, SearchOutcome, install_job, priority_job, resolve_job, search_job, start_job
@@ -115,6 +116,8 @@ class InstallTab(QWidget):
         root.setContentsMargins(22, 16, 22, 14)
         root.setSpacing(10)
 
+        header, _note = page_header("Installer un addon", "Collez un ou plusieurs liens du Steam Workshop : addons, ou collections entières.")
+        root.addLayout(header)
         self.config_banner = Banner()
         root.addWidget(self.config_banner)
 
@@ -861,7 +864,7 @@ class InstallTab(QWidget):
         masked = [r for r in done if r.masked_by]
         if listed and any(not r.required_by for r in missing):
             if masked:
-                lines.append(f"{len(masked)} addon(s) sont masqués par d'autres : voyez l'onglet « Mes addons ».")
+                lines.append(f"{len(masked)} addon(s) sont masqués par d'autres : voyez « Mes addons ».")
             self._show_listing_banner(tone, lines, True)
         elif len(masked) == 1:
             self._show_masked(tone, lines, masked[0], named=masked[0] is not asked[0] or len(asked) > 1)

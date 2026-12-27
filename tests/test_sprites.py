@@ -10,7 +10,6 @@ pytest.importorskip("PySide6")
 
 from shinri_addon_manager.core.images import (
     UnreadableImageError,
-    fit_image,
     from_rgba,
     has_transparency,
     head_icon,
@@ -18,6 +17,7 @@ from shinri_addon_manager.core.images import (
     read_image,
     to_rgba,
 )
+from shinri_addon_manager.core.placement import paint, untouched
 from shinri_addon_manager.core.sprites import (
     Group, Slot, complete_debate, fill_interruptions, find_images, guess_slots, match_slots, roles,
 )
@@ -180,14 +180,13 @@ def test_damaged_textures_are_refused(data):
 @pytest.mark.parametrize("suffix", ["PNG", "WEBP"])
 def test_player_images_keep_their_transparency(suffix):
     image = read_image(png(80, 160, (250, 40, 40), suffix=suffix))
-    assert has_transparency(image) and opaque_box(image) == (20, 20, 60, 160)
-    fitted = fit_image(image, (64, 64), (8, 4, 56, 60)).image
-    left, top, right, bottom = opaque_box(fitted)
-    assert (top, bottom) == (4, 60)  # même hauteur et même appui que le personnage d'origine
-    assert abs((left + right) / 2 - 32) <= 1 and abs((right - left) / (bottom - top) - 40 / 140) < 0.05  # sans déformation
-    middle = pixel(fitted, 32, 32)
-    assert abs(middle[0] - 250) < 4 and middle[3] == 255 and pixel(fitted, 1, 1)[3] == 0
-    assert pixel(fitted, left - 2, 32)[0] > 200  # couleur prolongée sous le bord : pas de liseré noir en jeu
+    assert has_transparency(image) and opaque_box(image)[1::2] == (20, 160)
+    painted = paint(image, untouched((80, 160), (64, 128)))
+    left, top, right, bottom = opaque_box(painted)
+    assert (top, bottom) == (16, 128) and abs((left + right) / 2 - 32) <= 1
+    middle = pixel(painted, 32, 64)
+    assert abs(middle[0] - 250) < 4 and middle[3] == 255 and pixel(painted, 1, 1)[3] == 0
+    assert pixel(painted, left - 2, 64)[0] > 200  # couleur prolongée sous le bord : pas de liseré noir en jeu
 
 
 def test_opaque_and_unreadable_images():

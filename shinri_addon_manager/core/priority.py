@@ -20,7 +20,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..constants import BACKUP_MARKER, REPLACEMENT_PREFIX, STAGING_MARKER
+from ..constants import BACKUP_MARKER, REPLACEMENT_PREFIX, RESOURCE_PREFIX, STAGING_MARKER
 from .errors import InvalidGmaError
 from .gma import GmaInfo, read_gma
 from .reporter import CancelToken
@@ -49,8 +49,8 @@ def prefixed(rank: int, base: str) -> str:
 
 
 def is_replacement(folder: str) -> bool:
-    """Vrai pour un dossier créé par l'onglet « Remplacer un personnage »."""
-    return folder.startswith(REPLACEMENT_PREFIX)
+    """Vrai pour un dossier créé en remplaçant un personnage ou une ressource du jeu."""
+    return folder.startswith((REPLACEMENT_PREFIX, RESOURCE_PREFIX))
 
 
 def mount_key(name: str) -> bytes:

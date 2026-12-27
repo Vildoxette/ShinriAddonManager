@@ -6,5 +6,10 @@
 PySide6-Essentials==6.9.3
 # Suppression du fond des images importées.
 numpy==2.2.6
+# Reconnaissance du personnage pour la suppression du fond (calcul fait sur le PC, dans un programme à part).
+onnxruntime==1.22.1
+# Lecture et conversion des sons (MP3, OGG, WAV, FLAC), avec la bibliothèque qui lui sert d'intermédiaire.
+soundfile==0.13.1
+cffi==2.1.1
 # Compression des textures du jeu (sprites). Version exacte, car le logiciel utilise directement son compresseur.
 srctools==2.7.0

@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import logging
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, Signal
 
@@ -14,6 +15,8 @@ from ..core.steam_pages import Fetch, SteamPages
 from ..core.store import InstallStore
 from .net import fetch_pages
 
+if TYPE_CHECKING:
+    from ..core.segmenter import Segmenter
 
 log = logging.getLogger("sam.gui")
 
@@ -42,6 +45,7 @@ class AppContext(QObject):
         self.background: set = set()  # lectures en arrière-plan, sans effet sur « busy »
         self.pages = SteamPages(store.data_dir / "steam_pages.json", fetch or fetch_pages)
         self.catalog: tuple[object, Catalog] | None = None  # personnages et fichiers du jeu, lus par GameWatcher
+        self._segmenter: Segmenter | None = None
 
     @property
     def data_dir(self) -> Path:
@@ -51,6 +55,15 @@ class AppContext(QObject):
     def previews_dir(self) -> Path:
         """Fichiers Legacy décompressés le temps de regarder un addon."""
         return self.data_dir / "apercus"
+
+    @property
+    def segmenter(self) -> "Segmenter":
+        """Reconnaît les personnages sur les images à détourer. Chargé à la première image : il amène NumPy avec lui."""
+        if self._segmenter is None:
+            from ..core.segmenter import Segmenter
+
+            self._segmenter = Segmenter(self.data_dir)
+        return self._segmenter
 
     @property
     def busy(self) -> bool:

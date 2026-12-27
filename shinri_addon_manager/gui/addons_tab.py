@@ -27,8 +27,9 @@ from ..core.priority import ConflictReport, join_names, split_name
 from ..core.store import InstalledAddon
 from .context import AppContext
 from .links import LinksBanner, installed_that_need, needs_text, open_workshop_pages, remember_uninstalled
+from .navigation import page_header
 from .theme import COLORS
-from .widgets import Banner, hint_label, make_button, section_label
+from .widgets import Banner, hint_label, make_button
 from .workers import JobWorker, conflicts_job, priority_job, start_background, start_job, uninstall_job
 
 STATUS_STYLES = {
@@ -86,10 +87,10 @@ class AddonsTab(QWidget):
         root.setSpacing(10)
 
         top = QHBoxLayout()
-        top.addWidget(section_label("Addons installés par Shinri Addon Manager"))
-        top.addStretch(1)
+        header, _note = page_header("Mes addons", "Addons du Workshop installés dans Shinri Trial par ce logiciel.")
+        top.addLayout(header, 1)
         self.btn_refresh = make_button("Actualiser", "flat")
-        top.addWidget(self.btn_refresh)
+        top.addWidget(self.btn_refresh, 0, Qt.AlignmentFlag.AlignBottom)
         root.addLayout(top)
 
         self.links_banner = LinksBanner(self.ctx)
@@ -120,7 +121,7 @@ class AddonsTab(QWidget):
         placeholder.setProperty("role", "empty")
         placeholder_layout = QVBoxLayout(placeholder)
         empty = hint_label(
-            "Aucun addon installé par ce logiciel pour l'instant.\nUtilisez l'onglet « Installer » pour en ajouter."
+            "Aucun addon installé par ce logiciel pour l'instant.\nOuvrez « Installer un addon » pour en ajouter."
         )
         empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         placeholder_layout.addWidget(empty)

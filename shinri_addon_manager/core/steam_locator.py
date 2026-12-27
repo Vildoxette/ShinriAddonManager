@@ -325,7 +325,7 @@ def detect_all(*, steam_hints: Iterable[Path] | None = None) -> DetectionReport:
         report.steam_path = roots[0]
     if report.steam_path is None:
         report.notes.append(
-            "Steam est introuvable. Indiquez les chemins manuellement dans l'onglet Paramètres."
+            "Steam est introuvable. Indiquez les chemins manuellement dans les Paramètres."
         )
 
     ordered_roots = ([report.steam_path] if report.steam_path else []) + [r for r in roots if r != report.steam_path]

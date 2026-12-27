@@ -38,6 +38,11 @@ def isolated_env(tmp_path, monkeypatch):
     monkeypatch.delenv("FAKE_GMAD_MODE", raising=False)
     monkeypatch.delenv("FAKE_GMAD_LOG", raising=False)
     monkeypatch.setattr(updates, "UPDATE_REPOSITORY", "")  # les tests ne dépendent pas de l'adresse inscrite pour publier
+    monkeypatch.delenv("SAM_COMMUNITY_URL", raising=False)
+    try:  # sauf demande contraire, le détourage se fait d'après les couleurs seules : c'est rapide et toujours identique
+        monkeypatch.setattr("shinri_addon_manager.core.segmenter.best_engine", lambda _data_dir: None)
+    except ImportError:
+        pass
 
 
 @pytest.fixture(autouse=True)
@@ -49,6 +54,7 @@ def web(monkeypatch) -> FakeWeb:
     except ImportError:  # PySide6 absent : tests du moteur seulement
         return fake
     monkeypatch.setattr(context, "fetch_pages", fake)
+    monkeypatch.setattr("shinri_addon_manager.gui.community_api.UPDATE_REPOSITORY", "")  # Workshop communautaire : pas encore ouvert
     return fake
 
 

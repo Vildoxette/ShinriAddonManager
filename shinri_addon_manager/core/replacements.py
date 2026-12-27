@@ -28,23 +28,18 @@ from .game_files import Catalog
 from .materials import MaterialCollector, look_there_first
 from .mdl import InvalidModelError, Model, adapt_model, fit_physics, parse_model
 from .models import MESHES, Issue, ModelInfo, companions, compatibility
-from .priority import folders_in_mount_order, is_replacement, join_names, mount_key
+from .overlay import PATH_TOO_LONG, OverlayEngine, Titles, rivals_line
+from .placement import Framing
+from .priority import folders_in_mount_order, join_names
 from .reporter import CancelToken, Reporter
 from .safefs import slugify
-from .sprites import Slot, SpriteFolder, roles
+from .sprites import TALL, Slot, SpriteFolder, roles
 from .store import now_iso
 from .workshop_addon import OpenedAddon
 
 log = logging.getLogger("sam.replacements")
 
 RECORD_FILE = "sam_remplacement.json"
-
-
-PATH_TOO_LONG = Issue(
-    "warn",
-    "Certains fichiers auront un chemin de plus de 260 caractères, que le jeu risque de ne pas pouvoir ouvrir : le dossier de "
-    "Steam est trop profond sur ce disque.",
-)
 
 
 class Layer(str, Enum):
@@ -59,14 +54,17 @@ class Origin:
     label: str  # titre de l'addon, ou nom du fichier du joueur
     workshop_id: str = ""  # vide : fichier du PC
     detail: str = ""  # modèle ou image précis dans l'addon
+    pack: str = ""  # titre du pack qui l'apporte
 
     def describe(self) -> str:
+        if self.pack:
+            return f"« {self.label} » (pack « {self.pack} »)"
         return f"« {self.label} » (Workshop)" if self.workshop_id else f"« {self.label} » (votre PC)"
 
     @classmethod
     def load(cls, data: object) -> "Origin":
         data = data if isinstance(data, dict) else {}
-        return cls(*(str(data.get(k) or "") for k in ("label", "workshop_id", "detail")))
+        return cls(*(str(data.get(k) or "") for k in ("label", "workshop_id", "detail", "pack")))
 
 
 @dataclass(frozen=True)
@@ -77,6 +75,10 @@ class SpriteChange:
     applied_at: str = ""
     follows: str = ""  # image créée automatiquement avec cette expression : retirée en même temps qu'elle
     extra: tuple[str, ...] = ()  # fichiers qui l'accompagnent (carte de relief)
+    framing: Framing | None = None  # cadrage : on peut le reprendre plus tard
+    kept: str = ""  # image utilisée, conservée par le logiciel pour pouvoir la recadrer
+    raw: str = ""  # la même avant suppression du fond
+    pack: str = ""  # pack qui l'a mise en place : « Retirer le pack » la retrouvera
 
     @property
     def files(self) -> set[str]:
@@ -101,10 +103,16 @@ class Replacement:
     files: list[tuple[str, int]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     folder: str = ""  # nom du dossier dans addons
+    pack: str = ""  # modèle : pack qui l'a mis en place
 
     @property
     def managed(self) -> set[str]:
         return {rel for rel, _size in self.files} | {RECORD_FILE}
+
+    @property
+    def old_framings(self) -> list[SpriteChange]:
+        """Sprites mis en place par une version qui comptait les marges, les capes et les armes dans la taille du personnage."""
+        return [c for c in self.sprites if c.slot.kind in TALL and c.framing is None and not c.origin.detail.lower().endswith(".vtf")]
 
     @property
     def label(self) -> str:
@@ -130,8 +138,8 @@ class Replacement:
 
     def to_bytes(self) -> bytes:
         data: dict = {
-            "info": f"Dossier créé par {APP_NAME}. Pour retrouver l'apparence d'origine, utilisez l'onglet "
-                    "« Remplacements », ou supprimez ce dossier.",
+            "info": f"Dossier créé par {APP_NAME}. Pour retrouver l'apparence d'origine, ouvrez "
+                    "« Mes modifications », ou supprimez ce dossier.",
             "version": 1,
             "tool_version": APP_VERSION,
             "layer": self.layer.value,
@@ -143,11 +151,14 @@ class Replacement:
         }
         if self.layer is Layer.MODEL:
             data |= {"model": self.model, "target": self.target, "arms": self.arms, "origin": vars(self.origin)}
+            data |= {"pack": self.pack} if self.pack else {}
         else:
             data["sprites"] = [
                 {
                     "slot": c.slot.key, "path": c.path, "origin": vars(c.origin), "applied_at": c.applied_at,
                     "follows": c.follows, "extra": list(c.extra),
+                    **({"framing": c.framing.to_json()} if c.framing is not None else {}),
+                    **{key: name for key, name in (("kept", c.kept), ("raw", c.raw), ("pack", c.pack)) if name},
                 }
                 for c in self.sprites
             ]
@@ -164,7 +175,7 @@ class Replacement:
                 text("applied_at"), text("model"), text("target"), bool(data.get("arms")), Origin.load(data.get("origin")),
                 files=[(str(rel), int(size)) for rel, size in data["files"]],
                 notes=[str(n) for n in data.get("notes") or []],
-                folder=folder.name,
+                folder=folder.name, pack=text("pack"),
             )
             for item in data.get("sprites") or []:
                 slot = Slot.parse(str(item["slot"]))
@@ -172,6 +183,7 @@ class Replacement:
                     found.sprites.append(SpriteChange(
                         slot, str(item["path"]), Origin.load(item.get("origin")), str(item.get("applied_at") or ""),
                         str(item.get("follows") or ""), tuple(str(e) for e in item.get("extra") or ()),
+                        Framing.load(item.get("framing")), *(str(item.get(key) or "") for key in ("kept", "raw", "pack")),
                     ))
             return found if found.character_id else None
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -235,7 +247,7 @@ class ModelPlan:
         else:
             lines.append("Bras en vue subjective : ceux du nouveau modèle.")
         lines.append(f"Les sprites de procès de {self.character.name} ne changent pas.")
-        return lines + _rivals_line(self.others, "ce personnage")
+        return lines + rivals_line(self.others, "ce personnage")
 
 
 @dataclass
@@ -274,15 +286,7 @@ class SpritePlan:
                 + " ; ".join(f"{title(c.slot)} ({c.origin.describe()})" for c in self.replaced[:4])
                 + (f" ; et {len(self.replaced) - 4} autre(s)" if len(self.replaced) > 4 else "") + "."
             )
-        return lines + _rivals_line(self.others, "ces images")
-
-
-def _rivals_line(names: list[str], what: str) -> list[str]:
-    if not names:
-        return []
-    many = len(names) > 1
-    verb, stay = ("modifient", "ces addons restent installés") if many else ("modifie", "cet addon reste installé")
-    return [f"{join_names(names)} {verb} aussi {what} : {stay}, mais votre remplacement passera devant."]
+        return lines + rivals_line(self.others, "ces images")
 
 
 def describe_slots(slots: Iterable[Slot], folder: SpriteFolder | None = None) -> str:
@@ -315,21 +319,13 @@ class RestoreResult:
 # --------------------------------------------------------------------------- moteur
 
 
-class ReplacementEngine:
+class ReplacementEngine(OverlayEngine):
     def __init__(
-        self,
-        addons_dir: Path,
-        catalog: Catalog,
-        reporter: Reporter | None = None,
-        cancel: CancelToken | None = None,
-        *,
-        titles: Callable[[list[str]], dict[str, str]] | None = None,
+        self, addons_dir: Path, catalog: Catalog, reporter: Reporter | None = None, cancel: CancelToken | None = None,
+        *, titles: Titles | None = None,
     ) -> None:
-        self.addons_dir = Path(addons_dir)
+        super().__init__(addons_dir, reporter, cancel, titles=titles)
         self.catalog = catalog
-        self.reporter = reporter or Reporter()
-        self.cancel = cancel or CancelToken()
-        self._titles = titles or (lambda _folders: {})  # dossiers d'addons → titres lisibles
 
     def active(self) -> list[Replacement]:
         return active_replacements(self.addons_dir)
@@ -340,27 +336,6 @@ class ReplacementEngine:
             r for r in self.active()
             if r.layer is layer and r.character_id == character_id and (wanted is None or r.outfit_id in wanted)
         ]
-
-    def _rivals(self, folder: str, files: Iterable[str]) -> tuple[list[str], list[Issue]]:
-        """Autres addons (installés par le logiciel ou à la main) qui fournissent l'un de ces fichiers du jeu.
-
-        Le remplacement passe devant eux. Seule exception, à signaler : un dossier dont le nom viendrait encore avant.
-        """
-        files = list(files)
-        names = [
-            name for name in folders_in_mount_order(self.addons_dir)
-            if not is_replacement(name) and any((self.addons_dir / name).joinpath(*f.split("/")).is_file() for f in files)
-        ]
-        titles = self._titles(names) if names else {}
-        before = [titles.get(n, n) for n in names if mount_key(n) < mount_key(folder)]
-        behind = [titles.get(n, n) for n in names if mount_key(n) >= mount_key(folder)]
-        if not before:
-            return behind, []
-        text = f"{join_names(before)} passe avant ce remplacement et le masquera : renommez ou retirez son dossier."
-        return behind, [Issue("warn", text)]
-
-    def _too_long(self, folder: str, files: Iterable[str]) -> bool:
-        return any(len(str(self.addons_dir / folder)) + 1 + len(rel) > 259 for rel in files)
 
     # ------------------------------------------------------------------ modèle 3D
 
@@ -462,20 +437,8 @@ class ReplacementEngine:
         """Met le modèle en place pour toutes les tenues choisies, ou ne change rien."""
         self._say("step", f"{plan.headline}...")
         swap = FolderSwap(self.addons_dir, self.cancel)
-        done: list[Replacement] = []
         try:
-            for index, outfit in enumerate(plan.outfits):
-                self.reporter.progress(index / len(plan.outfits), f"{plan.character.name} : {outfit.name}")
-                files = plan.files[outfit.id]
-                record = Replacement(
-                    Layer.MODEL, plan.character.id, plan.character.name, outfit.id, outfit.name, now_iso(),
-                    plan.model.name, outfit.model, plan.arms is not None and bool(outfit.arms), plan.origin,
-                    notes=[i.text for i in plan.issues if i.level == "warn"],
-                    folder=folder_name(plan.character, outfit, Layer.MODEL),
-                )
-                self._stage(swap, record, files, self._find(Layer.MODEL, plan.character.id, [outfit.id]))
-                done.append(record)
-            self._check_staged(plan)
+            done = self.stage_model(swap, plan)
             self.reporter.progress(0.95, "Mise en place...")
             self._report_kept(swap.commit())
         except BaseException:
@@ -483,6 +446,23 @@ class ReplacementEngine:
             raise
         self.reporter.progress(1.0, "Terminé")
         self._say("success", f"{plan.character.name} utilise maintenant « {plan.model.name} ».")
+        return done
+
+    def stage_model(self, swap: FolderSwap, plan: ModelPlan, pack: str = "") -> list[Replacement]:
+        """Prépare les dossiers de ce modèle, sans rien changer dans le jeu. ``pack`` : pack qui l'apporte."""
+        done: list[Replacement] = []
+        for index, outfit in enumerate(plan.outfits):
+            self.reporter.progress(index / len(plan.outfits), f"{plan.character.name} : {outfit.name}")
+            files = plan.files[outfit.id]
+            record = Replacement(
+                Layer.MODEL, plan.character.id, plan.character.name, outfit.id, outfit.name, now_iso(),
+                plan.model.name, outfit.model, plan.arms is not None and bool(outfit.arms), plan.origin,
+                notes=[i.text for i in plan.issues if i.level == "warn"],
+                folder=folder_name(plan.character, outfit, Layer.MODEL), pack=pack,
+            )
+            self.stage(swap, record, files, self._find(Layer.MODEL, plan.character.id, [outfit.id]))
+            done.append(record)
+        self._check_staged(plan)
         return done
 
     @staticmethod
@@ -534,7 +514,7 @@ class ReplacementEngine:
         self._say("step", f"{plan.headline}...")
         chosen = {c.slot for c in plan.changes}
         existing = self.current_sprites(plan.character.id, plan.outfit.id)
-        kept = _without(existing.sprites, chosen) if existing else []
+        kept = without(existing.sprites, chosen) if existing else []
         record = self._write_sprites(plan.character.id, plan.character.name, plan.outfit, kept + plan.changes, plan.files, existing)
         assert record is not None
         names = describe_slots((c.slot for c in plan.main), plan.folder)
@@ -542,15 +522,24 @@ class ReplacementEngine:
         return record
 
     def _write_sprites(
-        self,
-        character_id: str,
-        character: str,
-        outfit: Outfit,
-        changes: list[SpriteChange],
-        new_files: dict[str, Payload],
+        self, character_id: str, character: str, outfit: Outfit, changes: list[SpriteChange], new_files: dict[str, Payload],
         existing: Replacement | None,
     ) -> Replacement | None:
         """Reconstruit le dossier de sprites avec exactement ces images. None s'il n'en reste aucune."""
+        swap = FolderSwap(self.addons_dir, self.cancel)
+        try:
+            record = self.stage_sprites(swap, character_id, character, outfit, changes, new_files, existing)
+            self._report_kept(swap.commit())
+        except BaseException:
+            swap.abort()
+            raise
+        return record
+
+    def stage_sprites(
+        self, swap: FolderSwap, character_id: str, character: str, outfit: Outfit, changes: list[SpriteChange],
+        new_files: dict[str, Payload], existing: Replacement | None,
+    ) -> Replacement | None:
+        """Prépare ce dossier, sans rien changer dans le jeu."""
         name = folder_name(Character(character_id, character, outfits=(outfit,)), outfit, Layer.SPRITES)
         files: dict[str, Payload] = {}
         if existing is not None:
@@ -566,16 +555,10 @@ class ReplacementEngine:
             Layer.SPRITES, character_id, character, outfit.id, outfit.name, now_iso(),
             sprites=sorted(changes, key=lambda c: c.slot.order), folder=name,
         )
-        swap = FolderSwap(self.addons_dir, self.cancel)
-        try:
-            if changes:
-                self._stage(swap, record, files, [existing] if existing else [])
-            elif existing is not None:
-                swap.replace(existing.folder, existing.managed)
-            self._report_kept(swap.commit())
-        except BaseException:
-            swap.abort()
-            raise
+        if changes:
+            self.stage(swap, record, files, [existing] if existing else [])
+        elif existing is not None:
+            swap.replace(existing.folder, existing.managed)
         return record if changes else None
 
     # ------------------------------------------------------------------ restauration
@@ -598,7 +581,7 @@ class ReplacementEngine:
         scrum = [c for c in existing.sprites if c.slot.kind == "scrum_sprite"]
         if chosen & {c.slot for c in scrum} and not any(self.catalog.game.source(c.path) for c in scrum):
             chosen |= {c.slot for c in scrum}  # sans images d'origine, le jeu veut les quatre ou aucune
-        kept = _without(existing.sprites, chosen)
+        kept = without(existing.sprites, chosen)
         if len(kept) == len(existing.sprites):
             raise InstallError("Cette image est déjà celle d'origine.")
         outfit = Outfit(existing.outfit_id, existing.outfit, "")
@@ -633,7 +616,7 @@ class ReplacementEngine:
 
     # ------------------------------------------------------------------ outils
 
-    def _stage(
+    def stage(
         self, swap: FolderSwap, record: Replacement, files: dict[str, Payload], existing: Iterable[Replacement]
     ) -> None:
         swap.replace(record.folder, ())  # reste d'un ancien remplacement : ses fichiers ne sont pas à nous, on les garde
@@ -642,16 +625,8 @@ class ReplacementEngine:
         record.files = sorted((rel, payload_size(payload)) for rel, payload in files.items())
         swap.add(record.folder, {**files, RECORD_FILE: record.to_bytes()})
 
-    def _report_kept(self, kept: list[str]) -> None:
-        for name in kept:
-            self._say("info", f"Des fichiers que vous aviez ajoutés dans « {name} » ont été conservés.")
 
-    def _say(self, level: str, message: str) -> None:
-        self.reporter.log(level, message)
-        log.info(message)
-
-
-def _without(changes: list[SpriteChange], slots: set[Slot]) -> list[SpriteChange]:
+def without(changes: list[SpriteChange], slots: set[Slot]) -> list[SpriteChange]:
     """Ces images, sauf celles-ci et les petites icônes créées avec elles."""
     keys = {slot.key for slot in slots}
     return [c for c in changes if c.slot not in slots and c.follows not in keys]

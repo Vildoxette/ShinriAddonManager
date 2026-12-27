@@ -251,7 +251,7 @@ Sur la page GitHub qui s'ouvre (connectez-vous si besoin) :
   3. laissez « Release label » sur Pre-release, puis cliquez sur Publish release.
 
 Elle n'est alors proposée qu'à ceux qui ont coché « Recevoir aussi les versions d'essai » : essayez-la.
-Pour la proposer à tout le monde : le crayon, « Release label » sur None, puis Update release.""")
+Pour la proposer à tout le monde : le crayon, « Release label » sur Latest, puis Update release.""")
     print(f"\nSi la page ne s'ouvre pas, copiez cette adresse dans votre navigateur :\n{page}")
     if options.sans_ouvrir:
         return

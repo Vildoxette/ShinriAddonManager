@@ -6,13 +6,15 @@ l'efface en partant des bords de l'image, puis on recalcule la transparence du c
 restent, même sur un fond blanc. Les vides fermés (entre un bras et le corps) sont traités à part, et chacun peut être
 enlevé ou remis d'un clic.
 
-Un décor détaillé n'a rien de régulier : il est annoncé comme tel, et l'image est laissée intacte.
+Une silhouette proposée par un réseau de neurones (``segmenter``) départage les cas ambigus : sur un fond uni, elle dit si
+une zone de la même couleur est un vêtement ou un vide. Sur un décor détaillé, qui n'a rien de régulier, c'est elle qui sert
+de base. Sans elle, un tel décor est annoncé comme tel, et l'image est laissée intacte.
 """
 
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Iterable
 
 import numpy as np
@@ -20,88 +22,15 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
 
 from .images import from_rgba, has_transparency, to_rgba
+from .masks import components, dilate, erode, is_thin, opened, outside, spread
+from .matting import matte
 
 WORK_SIDE = 2048  # les sprites du jeu ne dépassent pas cette taille
 STRENGTHS = range(-3, 4)  # réglage fin laissé au joueur : plus prudent … plus énergique
 
 _STEPS = (3, 4, 5, 6, 8, 10, 12, 15, 18, 22, 26, 31, 37, 44, 52, 62)  # tolérances essayées (écart de couleur sur 255)
+_MOST_STRANGE = 0.04  # part du fond qui peut ne pas ressembler au fond reconnu
 _AROUND = [(y, x) for y in (-1, 0, 1) for x in (-1, 0, 1) if y or x]
-
-
-# --------------------------------------------------------------------------- outils sur les masques
-
-
-def _dilate(mask: np.ndarray, times: int = 1) -> np.ndarray:
-    """Épaissit une zone d'un point dans toutes les directions, plusieurs fois."""
-    out = mask.copy()
-    for _ in range(times):
-        rows = out.copy()
-        out[1:] |= rows[:-1]
-        out[:-1] |= rows[1:]
-        columns = out.copy()
-        out[:, 1:] |= columns[:, :-1]
-        out[:, :-1] |= columns[:, 1:]
-    return out
-
-
-def _spread(seed: np.ndarray, allowed: np.ndarray, times: int) -> np.ndarray:
-    """Étend une zone, de proche en proche, dans les seuls points permis."""
-    out, count = seed, -1
-    for _ in range(times):
-        out = (_dilate(out) & allowed) | out
-        now = int(np.count_nonzero(out))
-        if now == count:
-            break
-        count = now
-    return out
-
-
-def _components(mask: np.ndarray) -> tuple[np.ndarray, int]:
-    """(numéro de la zone de chaque point, nombre de zones) ; 0 : hors de toute zone.
-
-    On relie les segments horizontaux d'une ligne à l'autre : c'est rapide, même pour quatre millions de points.
-    """
-    height, width = mask.shape
-    padded = np.zeros((height, width + 2), np.int8)
-    padded[:, 1:-1] = mask
-    steps = np.diff(padded, axis=1)
-    rows, starts = np.nonzero(steps == 1)
-    ends = np.nonzero(steps == -1)[1]
-    count = len(starts)
-    if not count:
-        return np.zeros((height, width), np.int32), 0
-    stride = width + 2
-    first = np.searchsorted(rows * stride + ends, (rows + 1) * stride + starts, side="right")
-    last = np.searchsorted(rows * stride + starts, (rows + 1) * stride + ends, side="left")
-    links = np.maximum(last - first, 0)
-    above = np.repeat(np.arange(count), links)
-    below = np.arange(links.sum()) - np.repeat(np.cumsum(links) - links, links) + np.repeat(first, links)
-    parent = np.arange(count)
-    while True:
-        a, b = parent[above], parent[below]
-        apart = a != b
-        if not apart.any():
-            break
-        np.minimum.at(parent, np.maximum(a, b)[apart], np.minimum(a, b)[apart])
-        while not np.array_equal(shorter := parent[parent], parent):
-            parent = shorter
-    roots, label = np.unique(parent, return_inverse=True)
-    label = (label + 1).astype(np.int32)
-    flat = np.zeros(height * width + 1, np.int32)
-    flat[rows * width + starts] += label
-    np.subtract.at(flat, rows * width + ends, label)
-    return np.cumsum(flat[:-1], dtype=np.int32).reshape(height, width), len(roots)
-
-
-def _outside(mask: np.ndarray) -> np.ndarray:
-    """Partie de ``mask`` reliée au bord du cadre."""
-    label, _count = _components(np.pad(mask, 1, constant_values=True))
-    return (label == label[0, 0])[1:-1, 1:-1]
-
-
-def _is_thin(mask: np.ndarray, width: int) -> bool:
-    """Vrai si la zone n'est nulle part plus large que ``2 × width`` points."""
-    return bool(_dilate(~np.pad(mask, 1), width).all())
 
 
 # --------------------------------------------------------------------------- reconnaître le fond
@@ -115,10 +44,11 @@ class Backdrop:
     colours: tuple[tuple[float, float, float], ...] = ()
     noise: float = 0.0
     fit: np.ndarray | None = field(default=None, compare=False, repr=False)  # dégradé : un polynôme par couleur
+    guided: bool = False  # une silhouette est connue : on peut donc retirer n'importe quel décor
 
     @property
     def removable(self) -> bool:
-        return self.kind in ("plain", "gradient", "checker")
+        return self.guided or self.kind in ("plain", "gradient", "checker")
 
     @property
     def label(self) -> str:
@@ -325,10 +255,28 @@ class Cutout:
     visible: float  # part de l'image qui reste ; 0 : rien ne se détachait du fond
 
 
+@dataclass(frozen=True)
+class Silhouette:
+    """Part du personnage en chaque point, de 0 à 1, d'après un réseau de neurones."""
+
+    share: np.ndarray
+    coarse: bool  # calculée sur une petite image : ses contours sont flous
+
+    def sized(self, width: int, height: int) -> np.ndarray:
+        if self.share.shape == (height, width):
+            return self.share
+        values = (np.clip(self.share, 0, 1) * 255).astype(np.uint8)
+        image = QImage(values.tobytes(), values.shape[1], values.shape[0], values.shape[1], QImage.Format.Format_Grayscale8)
+        image = image.scaled(width, height, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        image = image.convertToFormat(QImage.Format.Format_Grayscale8)
+        rows = np.frombuffer(bytes(image.constBits()), np.uint8).reshape(height, image.bytesPerLine())
+        return rows[:, :width].astype(np.float32) / 255
+
+
 class Cutter:
     """Détourage d'une image. ``render`` peut être rappelé avec d'autres réglages : l'analyse n'est pas refaite."""
 
-    def __init__(self, image: QImage) -> None:
+    def __init__(self, image: QImage, silhouette: Silhouette | None = None) -> None:
         self._lock = threading.Lock()  # une demande abandonnée peut encore être en cours dans un autre thread
         if max(image.width(), image.height()) > WORK_SIDE:
             image = image.scaled(
@@ -340,6 +288,9 @@ class Cutter:
             return
         pixels = np.frombuffer(to_rgba(image), np.uint8).reshape(self.height, self.width, 4)
         self._rgb = pixels[..., :3]
+        self._ready: _Difference | None = None
+        self._regions: dict[int, _Regions] = {}
+        self._share, self._coarse = None, silhouette is not None and silhouette.coarse
         self.backdrop = recognise(self._rgb)
         self._inside = _inside_frame(self._rgb, self.backdrop)  # bandes noires, passe-partout…
         if self._inside is not None:
@@ -348,26 +299,48 @@ class Cutter:
                 self._inside = None
             else:
                 self._rgb, self.backdrop = self._rgb[self._inside], inner
-        self._ready: _Difference | None = None
-        self._regions: dict[int, _Regions] = {}
+        if silhouette is not None:
+            self._use(silhouette.sized(self.width, self.height)[self._inside or ...])
+
+    def _use(self, share: np.ndarray) -> None:
+        """Retient la silhouette si elle montre bien quelque chose, et vérifie que le fond reconnu en est vraiment un."""
+        covered = float((share > 0.5).mean())
+        if not 0.004 <= covered <= 0.97:
+            return
+        self._share = share
+        if self.backdrop.removable:
+            self._ready = _Difference(self._rgb, self.backdrop)
+            margin = max(3, round(max(share.shape) / 100))
+            behind = ~dilate(share > 0.05, margin)
+            strange = float((self._ready.total[behind] > 26).mean()) if behind.any() else 1.0
+            if strange > _MOST_STRANGE:  # dégradé circulaire, sol et mur… : ce n'est pas un fond régulier
+                self.backdrop, self._ready = Backdrop("detailed"), None
+        self.backdrop = replace(self.backdrop, guided=True)
 
     def render(self, strength: int = 0, flips: Iterable[tuple[int, int]] = ()) -> Cutout:
         """``strength`` : de -3 (prudent) à 3 (énergique). ``flips`` : points cliqués, dont la zone change d'état."""
         if not self.backdrop.removable:
             raise ValueError("ce fond ne peut pas être supprimé")
         with self._lock:
-            if self._ready is None:
-                self._ready = _Difference(self._rgb, self.backdrop)
-            if strength not in self._regions:
-                self._regions[strength] = _Regions(self._ready, self.backdrop.noise, strength)
-            regions = self._regions[strength]
-            if self._inside is not None:
-                flips = [(x - self._inside[1].start, y - self._inside[0].start) for x, y in flips]
-            empty, zones = regions.choose(flips)
-            alpha, colour = _soften(self._rgb, self._ready, empty, regions.tolerance, regions.reach)
+            zones: list[Zone] = []
+            doubtful = 0
+            if self.backdrop.kind == "detailed":
+                assert self._share is not None
+                alpha, colour = matte(self._rgb, self._share, coarse=self._coarse, strength=strength)
+            else:
+                if self._ready is None:
+                    self._ready = _Difference(self._rgb, self.backdrop)
+                if strength not in self._regions:
+                    self._regions[strength] = _Regions(self._ready, self.backdrop.noise, strength, self._share)
+                regions = self._regions[strength]
+                if self._inside is not None:
+                    flips = [(x - self._inside[1].start, y - self._inside[0].start) for x, y in flips]
+                empty, zones = regions.choose(flips)
+                alpha, colour = _soften(self._rgb, self._ready, empty, regions.tolerance, regions.reach)
+                doubtful = regions.doubtful
         rgba = np.zeros((self.height, self.width, 4), np.uint8)
         rgba[self._inside or ...] = np.dstack([colour, alpha]).astype(np.uint8)
-        return Cutout(from_rgba(self.width, self.height, rgba.tobytes()), zones, regions.doubtful, float((alpha > 127).mean()))
+        return Cutout(from_rgba(self.width, self.height, rgba.tobytes()), zones, doubtful, float((alpha > 127).mean()))
 
     def touches(self, x: int, y: int, strength: int = 0) -> bool:
         """Vrai si cliquer à cet endroit change quelque chose (après un premier ``render``)."""
@@ -444,7 +417,7 @@ def _tolerance(total: np.ndarray, noise: float, strength: int) -> int:
         rows, columns = total.shape[0] // factor, total.shape[1] // factor
         cells = total[: rows * factor, : columns * factor].reshape(rows, factor, columns, factor)
         total = cells.max(axis=(1, 3))  # le contour, même fin, reste une barrière
-    areas = np.array([np.count_nonzero(_outside(total <= step)) for step in _STEPS], float)
+    areas = np.array([np.count_nonzero(outside(total <= step)) for step in _STEPS], float)
     growth = np.diff(areas) / np.maximum(areas[:-1], 1)
     first = next(i for i, step in enumerate(_STEPS) if step >= min(max(3.0, noise * 1.6 + 1), 40))
     while first < len(growth) - 1 and growth[first] > 0.004:
@@ -458,7 +431,8 @@ def _tolerance(total: np.ndarray, noise: float, strength: int) -> int:
 class _Regions:
     """Partage de l'image entre le fond, le personnage et les zones incertaines."""
 
-    def __init__(self, difference: _Difference, noise: float, strength: int) -> None:
+    def __init__(self, difference: _Difference, noise: float, strength: int, share: np.ndarray | None = None) -> None:
+        """``share`` : silhouette connue. Une zone de la couleur du fond qui s'y trouve est un vêtement, pas un vide."""
         self._total = total = difference.total
         corner = np.median(difference.back[:4].reshape(-1, 3), axis=0)
         self._vivid = float(corner.max() - corner.min()) >= 60  # fond vert, rose… : seul un vide a cette couleur
@@ -467,10 +441,18 @@ class _Regions:
         self.tolerance = tolerance = _tolerance(total, noise, strength)
         self.reach = reach = max(3, round(max(total.shape) / 260))
         like = total <= tolerance
+        self._share = share
+        if share is not None:
+            kept = erode(share > 0.75, reach)
+            like &= ~kept
         # Tout près du fond, on admet le grain du JPG et un léger halo, tant que la luminosité reste celle du fond.
         self._soft = (difference.light <= tolerance + 5) & (difference.tint <= 3 * tolerance + 14)
-        empty = _spread(_spread(self._main(like), like, 4), self._soft, reach)
-        self._label, count = _components(like & ~empty)
+        if share is not None:
+            self._soft &= ~kept
+        empty = spread(spread(self._main(like), like, 4), self._soft, reach)
+        if share is not None:  # entre un bras et le corps, par exemple
+            empty |= opened((total <= 3 * tolerance + 14) & (share < 0.12), 2)
+        self._label, count = components(like & ~empty)
         self._drop = np.zeros(count + 1, bool)
         self._zones: list[Zone] = []
         self.doubtful = 0
@@ -483,8 +465,8 @@ class _Regions:
 
         Le bas ne compte pas : un buste y est souvent coupé, et sa chemise blanche n'est pas du fond.
         """
-        clear = ~_dilate(~like, 2)
-        label, _count = _components(np.pad(clear, ((1, 0), (1, 1)), constant_values=True))
+        clear = ~dilate(~like, 2)
+        label, _count = components(np.pad(clear, ((1, 0), (1, 1)), constant_values=True))
         return (label == label[0, 0])[1:, 1:-1] & clear
 
     def _sort_zones(self, empty: np.ndarray, count: int, noise: float) -> np.ndarray:
@@ -502,25 +484,29 @@ class _Regions:
             np.minimum.at(low[axis], labels, values)
             np.maximum.at(high[axis], labels, values + 1)
         # Zones reliées au fond par une ouverture dont le grain du JPG cachait la couleur (entre deux mèches, par exemple)
-        loose, _count = _components(~_dilate(self._total > max(32, 2 * self.tolerance)))
+        loose, _count = components(~dilate(self._total > max(32, 2 * self.tolerance)))
         outside = np.unique(loose[empty & (loose > 0)])
-        opened = np.zeros(count + 1, bool)
-        opened[np.unique(self._label[np.isin(loose, outside) & (self._label > 0)])] = True
+        linked = np.zeros(count + 1, bool)
+        linked[np.unique(self._label[np.isin(loose, outside) & (self._label > 0)])] = True
         cropped = float(body[-1].mean()) > 0.12  # buste ou plan à mi-cuisses : l'image coupe le personnage
         touching = np.zeros(count + 1, bool)
-        touching[np.unique(self._label[_dilate(empty) & (self._label > 0)])] = True
+        touching[np.unique(self._label[dilate(empty) & (self._label > 0)])] = True
         for index in np.nonzero(sizes >= 6)[0]:
             if not index:
                 continue
             box = int(low[1, index]), int(low[0, index]), int(high[1, index]), int(high[0, index])
             inside = self._label[box[1] : box[3], box[0] : box[2]] == index
-            if touching[index] and (sizes[index] < 80 or _is_thin(inside, 3)):
+            if touching[index] and (sizes[index] < 80 or is_thin(inside, 3)):
                 self._drop[index] = True  # filet de fond entre deux mèches
                 continue
             share = sizes[index] / surface
-            if share < 1.5e-4 or not (opened[index] or self._same_colour(box, inside, noise, share)):
+            if share < 1.5e-4 or not (linked[index] or self._same_colour(box, inside, noise, share)):
                 continue
-            hole, sure = self._is_hole(box, int(index), share, empty, top, tall, bool(opened[index]), cropped)
+            if self._share is not None:
+                hole = float(np.median(self._share[box[1] : box[3], box[0] : box[2]][inside])) < 0.5
+                sure = True
+            else:
+                hole, sure = self._is_hole(box, int(index), share, empty, top, tall, bool(linked[index]), cropped)
             self._drop[index] = hole
             self.doubtful += not sure
             self._zones.append(Zone(int(index), float(share), box, hole))
@@ -528,7 +514,7 @@ class _Regions:
 
     def _same_colour(self, box: tuple[int, int, int, int], inside: np.ndarray, noise: float, share: float) -> bool:
         """Une vraie ouverture a exactement la couleur du fond. Un tissu blanc est presque toujours un peu teinté."""
-        core = ~_dilate(~np.pad(inside, 1), 2)[1:-1, 1:-1]
+        core = ~dilate(~np.pad(inside, 1), 2)[1:-1, 1:-1]
         values = self._total[box[1] : box[3], box[0] : box[2]][core if np.count_nonzero(core) > 20 else inside]
         limit = max(self.tolerance * 0.7, 6) if self._vivid else max(1.6, noise + 1.0)
         return float(np.percentile(values, 60 if share > 0.004 else 80)) <= limit
@@ -546,16 +532,16 @@ class _Regions:
         x0, x1 = max(0, box[0] - far), min(width, box[2] + far)
         zone = self._label[y0:y1, x0:x1] == index
         around, total = empty[y0:y1, x0:x1], self._total[y0:y1, x0:x1]
-        rim = _dilate(zone, 6) & ~_dilate(zone)
+        rim = dilate(zone, 6) & ~dilate(zone)
         clear_edge = float((total[rim] > self._contrast).mean()) if rim.any() else 0.0
-        drawn = ~_outside(~zone) & ~zone & (total > self._contrast * 0.7)  # traits tracés à l'intérieur
+        drawn = ~outside(~zone) & ~zone & (total > self._contrast * 0.7)  # traits tracés à l'intérieur
         folds = float(np.count_nonzero(drawn)) / max(1, np.count_nonzero(zone))
         line = max(5, round(tall * 0.007))  # épaisseur d'un simple trait de contour
-        edge = zone & _dilate(~zone)
-        behind_line = float(_dilate(around, line)[edge].mean()) if edge.any() else 0.0
+        edge = zone & dilate(~zone)
+        behind_line = float(dilate(around, line)[edge].mean()) if edge.any() else 0.0
         wall, grown = 0, zone
         while wall < far and not (grown & around).any():
-            grown, wall = _dilate(grown, 3), wall + 3
+            grown, wall = dilate(grown, 3), wall + 3
         if clear_edge < 0.35 or folds > 0.12:
             return False, True  # pas de contour net, ou des plis : c'est du tissu
         if opened:
@@ -589,7 +575,7 @@ class _Regions:
 
     def _loose_pieces(self, empty: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Morceaux séparés du personnage. Les poussières pâles sont retirées d'office."""
-        label, count = _components(~empty)
+        label, count = components(~empty)
         sizes = np.bincount(label.ravel(), minlength=count + 1)
         sizes[0] = 0
         strongest = np.zeros(count + 1, np.float32)
@@ -623,7 +609,7 @@ class _Regions:
             elif element < 0:
                 gone[-element] ^= True
         holes = drop[self._label]
-        empty = self._empty | _spread(holes, self._soft & ~self._empty, self.reach) | gone[self._pieces]
+        empty = self._empty | spread(holes, self._soft & ~self._empty, self.reach) | gone[self._pieces]
         return empty, [Zone(z.label, z.share, z.box, bool(drop[z.label])) for z in self._zones]
 
 
@@ -707,9 +693,9 @@ def _without_outliers(share: np.ndarray, rows: np.ndarray, columns: np.ndarray, 
 
 def _wide(mask: np.ndarray, radius: int) -> np.ndarray:
     """Zones de ``mask`` plus larges que ``2 × radius`` points quelque part."""
-    label, count = _components(mask)
+    label, count = components(mask)
     wide = np.zeros(count + 1, bool)
-    wide[np.unique(label[~_dilate(~mask, radius)])] = True
+    wide[np.unique(label[~dilate(~mask, radius)])] = True
     wide[0] = False
     return wide[label]
 
@@ -721,7 +707,7 @@ def _rising_edge(total: np.ndarray, empty: np.ndarray, width: int) -> np.ndarray
     slope = min(4.0, 4400 / max(empty.shape))  # sur une grande image, le contour s'étale sur plus de points
     front, found = empty, np.zeros(empty.shape, np.uint8)
     for step in range(width):
-        rows, columns = np.nonzero(_dilate(front) & ~empty & (found == 0))
+        rows, columns = np.nonzero(dilate(front) & ~empty & (found == 0))
         if step and len(rows):
             before = np.full(len(rows), np.inf, np.float32)
             for y, x in _AROUND:
@@ -742,13 +728,13 @@ def _specks(pale: np.ndarray, empty: np.ndarray, edge: np.ndarray, width: int) -
 
     Une grande zone pâle est au contraire un vrai morceau du personnage : cheveux clairs, tissu blanc.
     """
-    label, count = _components(pale & ~edge)
+    label, count = components(pale & ~edge)
     if not count:
         return np.zeros_like(empty)
     sizes = np.bincount(label.ravel(), minlength=count + 1)
     small = sizes <= 60
     small[0] = False
-    small[np.unique(label[~_dilate(empty, width) & (label > 0)])] = False  # va plus loin que le contour
+    small[np.unique(label[~dilate(empty, width) & (label > 0)])] = False  # va plus loin que le contour
     beside = np.zeros(count + 1, bool)
-    beside[np.unique(label[_dilate(edge | empty) & (label > 0)])] = True
+    beside[np.unique(label[dilate(edge | empty) & (label > 0)])] = True
     return (small & beside)[label]

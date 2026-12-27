@@ -87,6 +87,7 @@ class GameFiles:
     archived: set[str] = field(default_factory=set)  # noms trouvés dans les .vpk
     roots: list[Path] = field(default_factory=list)  # dossiers du jeu contenant des fichiers en vrac
     _index: dict[str, GmaContent] = field(default_factory=dict, repr=False)
+    measures: dict[str, object] = field(default_factory=dict, repr=False, compare=False)  # images déjà mesurées
 
     def __post_init__(self) -> None:
         for package in self.packages:

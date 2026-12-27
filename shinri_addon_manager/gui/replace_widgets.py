@@ -208,25 +208,34 @@ class Recap(QFrame):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setProperty("role", "recap")
-        layout = QHBoxLayout(self)
+        layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 12)
-        layout.setSpacing(18)
-        texts = QVBoxLayout()
-        texts.setSpacing(5)
+        layout.setSpacing(5)
         self.headline = text_label("", "headline")
         self.details = hint_label()
         self.warnings = text_label("", "warning")
-        texts.addStretch(1)
-        for label in (self.headline, self.details, self.warnings):
-            texts.addWidget(label)
-        texts.addStretch(1)
-        layout.addLayout(texts, 1)
         self.discard = make_button("Tout annuler", "flat", tooltip="Oublier ces choix : rien n'a encore changé en jeu")
         self.discard.clicked.connect(self.discarded)
+        self.extra = make_button("", "small")
+        self.extra.hide()
+        self._on_extra: Callable[[], None] | None = None
+        self.extra.clicked.connect(lambda: self._on_extra() if self._on_extra is not None else None)
         self.button = make_button("Remplacer", "primary")
         self.button.clicked.connect(self.confirmed)
-        layout.addWidget(self.discard, 0, Qt.AlignmentFlag.AlignVCenter)
-        layout.addWidget(self.button, 0, Qt.AlignmentFlag.AlignVCenter)
+        top = QHBoxLayout()  # le texte garde toute la largeur : le cadre reste bas, même sur une petite fenêtre
+        top.setSpacing(16)
+        top.addWidget(self.headline, 1)
+        for button in (self.discard, self.button):
+            top.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addStretch(1)
+        layout.addLayout(top)
+        below = QHBoxLayout()
+        below.setSpacing(16)
+        below.addWidget(self.details, 1)
+        below.addWidget(self.extra, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addLayout(below)
+        layout.addWidget(self.warnings)
+        layout.addStretch(1)
         self.show_hint("")
 
     def show_hint(self, text: str) -> None:
@@ -242,10 +251,10 @@ class Recap(QFrame):
         self.discard.setVisible(discardable)
 
     def show_done(self, headline: str, details: str) -> None:
-        """Le remplacement est fait. La hauteur ne change pas : la liste au-dessus ne bouge pas sous la souris."""
+        """Le remplacement est fait. Le cadre ne se referme pas tout à fait : un double-clic ne doit pas atteindre la liste."""
         height = self.height()
         self._show(f"✓  {headline}", [details], [], None)
-        self.setMinimumHeight(height)
+        self.setMinimumHeight(min(height, 100))
         set_property(self, "tone", "ok")
 
     def _show(self, headline: str, details: list[str], warnings: list[str], action: str | None) -> None:
@@ -257,3 +266,11 @@ class Recap(QFrame):
         self.button.setVisible(action is not None)
         self.button.setText(action or "")
         self.discard.hide()
+        self.extra.hide()
+
+    def offer(self, text: str, action: Callable[[], None], tooltip: str = "") -> None:
+        """Propose en plus une correction en un clic."""
+        self._on_extra = action
+        self.extra.setText(text)
+        self.extra.setToolTip(tooltip)
+        self.extra.show()

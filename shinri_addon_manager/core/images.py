@@ -6,9 +6,7 @@ thread de travail. Les pixels circulent au format RVBA, 4 octets par point.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QRect, QRectF, QSize, Qt
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QRect, QSize, Qt
 from PySide6.QtGui import QImage, QImageReader, QPainter
 
 from .errors import SamError
@@ -103,59 +101,30 @@ def has_transparency(image: QImage) -> bool:
     return hidden * 100 >= len(alpha)
 
 
-# --------------------------------------------------------------------------- cadrage
+def without_dust(image: QImage) -> QImage:
+    """Retire les points isolés, invisibles à l'œil nu. En procès, le jeu règle la hauteur de sa caméra sur le premier
+    point visible de l'image : une poussière au-dessus de la tête suffirait à décaler le personnage à l'écran."""
+    import numpy as np
+
+    from .masks import components
+
+    width, height = image.width(), image.height()
+    pixels = np.frombuffer(to_rgba(image), np.uint8).reshape(height, width, 4)
+    visible = pixels[..., 3] >= 10
+    label, count = components(visible)
+    if count < 2:
+        return image
+    sizes = np.bincount(label.ravel(), minlength=count + 1)
+    least = max(3, round(sizes[1:].max() * 1e-4))
+    dust = (sizes < least)[label] & visible
+    if not dust.any():
+        return image
+    cleaned = pixels.copy()
+    cleaned[dust] = 0
+    return from_rgba(width, height, cleaned.tobytes())
 
 
-@dataclass(frozen=True)
-class Fitted:
-    image: QImage
-    zoom: float  # agrandissement appliqué à l'image du joueur (> 1 : elle paraîtra floue)
-
-
-def fit_zoom(box: Box, size: tuple[int, int], silhouette: Box | None = None) -> float:
-    """Agrandissement nécessaire pour que ``box`` (partie visible d'une image) prenne la hauteur de la silhouette."""
-    top, bottom = (silhouette[1], silhouette[3]) if silhouette else (0, size[1])
-    return min((bottom - top) / (box[3] - box[1]), size[0] / (box[2] - box[0]))
-
-
-def fit_image(image: QImage, size: tuple[int, int], silhouette: Box | None = None) -> Fitted:
-    """Place l'image dans un cadre de ``size`` points, à la taille et à l'emplacement de la silhouette d'origine.
-
-    Le personnage garde ainsi sa hauteur et son point d'appui à l'écran, même si l'image choisie a d'autres dimensions
-    ou de grandes marges vides. Ses proportions ne sont jamais déformées.
-    """
-    width, height = size
-    box = opaque_box(image) or (0, 0, image.width(), image.height())
-    left, top, right, bottom = box
-    ref_left, _ref_top, ref_right, ref_bottom = silhouette or (0, 0, width, height)
-    zoom = fit_zoom(box, size, silhouette)
-    new_width, new_height = (right - left) * zoom, (bottom - top) * zoom
-    x = min(max((ref_left + ref_right - new_width) / 2, 0), width - new_width)
-    out = QImage(width, height, _PREMULTIPLIED)
-    out.fill(0)
-    source = image.convertToFormat(_PREMULTIPLIED)
-    if zoom < 0.5:  # réduction forte : Qt lisse mieux en réduisant d'abord l'image entière
-        scaled = QSize(max(1, round(image.width() * zoom)), max(1, round(image.height() * zoom)))
-        source = source.scaled(scaled, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
-        left, top, right, bottom = (v * zoom for v in (left, top, right, bottom))
-    painter = QPainter(out)
-    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-    painter.drawImage(
-        QRectF(x, ref_bottom - new_height, new_width, new_height), source, QRectF(left, top, right - left, bottom - top)
-    )
-    painter.end()
-    return Fitted(clean_edges(out), zoom)
-
-
-def cover_image(image: QImage, size: tuple[int, int]) -> QImage:
-    """Remplit tout le cadre, en rognant ce qui dépasse : pour une image avec décor, dans un emplacement carré."""
-    width, height = size
-    zoom = max(width / image.width(), height / image.height())
-    scaled = image.convertToFormat(_PREMULTIPLIED).scaled(
-        max(width, round(image.width() * zoom)), max(height, round(image.height() * zoom)),
-        Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation,
-    )
-    return scaled.copy((scaled.width() - width) // 2, (scaled.height() - height) // 2, width, height).convertToFormat(_RGBA)
+# --------------------------------------------------------------------------- contours
 
 
 def _solid(image: QImage) -> QImage:

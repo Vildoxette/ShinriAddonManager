@@ -4,7 +4,8 @@ from __future__ import annotations
 
 APP_NAME = "Shinri Addon Manager"
 APP_DIR_NAME = "ShinriAddonManager"
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.6.0"
+AUTHOR = "Vildox"
 
 # Dépôt GitHub où sont publiées les mises à jour : « compte/dépôt ». Tant qu'il est vide, l'auteur peut l'indiquer dans
 # l'onglet Paramètres pour faire ses essais. Voir PUBLIER.md.
@@ -59,6 +60,7 @@ BACKUP_MARKER = "__sam_old_"
 # Dossiers créés par l'onglet « Remplacer un personnage ». « !! » vient avant tout autre nom, y compris ceux des addons
 # rendus prioritaires (« !500_… ») : un remplacement choisi par le joueur est toujours celui que le jeu affiche.
 REPLACEMENT_PREFIX = "!!perso_"
+RESOURCE_PREFIX = "!!ressource_"  # musiques, sons, images… remplacés un par un
 
 # Dossier de travail créé (le temps d'une installation) à côté de « addons » : même disque que le jeu,
 # donc mise en place instantanée et droits d'accès identiques à ceux des autres fichiers du jeu.

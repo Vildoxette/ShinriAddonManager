@@ -44,7 +44,7 @@ def run_gmad_extract(
     if not gmad.is_file():
         raise ConfigError(
             f"gmad.exe est introuvable : {gmad}",
-            hint="Il est fourni avec Garry's Mod (dossier GarrysMod\\bin). Indiquez son chemin dans l'onglet Paramètres.",
+            hint="Il est fourni avec Garry's Mod (dossier GarrysMod\\bin). Indiquez son chemin dans les Paramètres.",
         )
     out_dir.mkdir(parents=True, exist_ok=True)
     try:

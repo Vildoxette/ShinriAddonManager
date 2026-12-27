@@ -87,13 +87,17 @@ def is_ansi_safe(path: str | os.PathLike[str], encoding: str | None = None) -> b
 
 
 def atomic_write_text(path: str | os.PathLike[str], text: str, encoding: str = "utf-8") -> None:
+    atomic_write_bytes(path, text.encode(encoding))
+
+
+def atomic_write_bytes(path: str | os.PathLike[str], data: bytes) -> None:
     """Écrit un fichier de façon atomique (fichier temporaire puis remplacement)."""
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(f"{target.name}.{secrets.token_hex(4)}.tmp")
     try:
-        with open(tmp, "w", encoding=encoding, newline="\n") as handle:
-            handle.write(text)
+        with open(tmp, "wb") as handle:
+            handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
         for attempt in range(5):  # un antivirus peut verrouiller brièvement la cible (Windows)

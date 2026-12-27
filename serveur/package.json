@@ -1,0 +1,17 @@
+{
+  "name": "shinri-workshop",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Workshop communautaire de Shinri Addon Manager",
+  "scripts": { "dev": "wrangler dev", "deploy": "wrangler deploy", "test": "node test/essai.mjs" },
+  "devDependencies": { "wrangler": "^4.0.0" },
+  "cloudflare": {
+    "bindings": {
+      "ADMIN_KEY": { "description": "Votre mot de passe pour la page **/admin** : choisissez-en un d'au moins 12 caractères, et gardez-le pour vous." },
+      "VALIDATION": { "description": "`non` : les packs sont en ligne tout de suite. `oui` : vous validez chaque nouveau pack dans **/admin**." },
+      "FICHIERS": { "description": "Les packs et leurs aperçus." },
+      "BASE": { "description": "Les fiches, les signalements et les limites d'usage." }
+    }
+  }
+}

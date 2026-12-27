@@ -61,7 +61,7 @@ class _Painter(QStyledItemDelegate):
         else:
             painter.setPen(QColor(COLORS["dim"]))
             painter.drawText(frame, Qt.AlignmentFlag.AlignCenter, "…")
-        edge = COLORS["amber"] if chosen else COLORS["dim_off"] if hovered else COLORS["line"]
+        edge = COLORS["accent_hover"] if chosen else COLORS["dim_off"] if hovered else COLORS["line"]
         painter.setPen(QPen(QColor(edge), 2 if chosen else 1))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRoundedRect(frame, 6, 6)
@@ -140,15 +140,18 @@ class ChoiceDialog(QDialog):
     def __init__(
         self,
         title: str,
-        reference: Choice,
+        reference: Choice | None,
         question: str,
         choices: list[Choice],
         chosen: Iterable[Any] = (),
         *,
         several: bool = False,
+        toggles: bool = False,
         faces: bool = False,
+        action: str = "Choisir",
         parent: QWidget | None = None,
     ) -> None:
+        """``toggles`` : un clic ajoute ou retire l'image de la sélection, qui peut être vide."""
         super().__init__(parent)
         self.setWindowTitle(title)
         host = parent.window().size() if parent is not None else QSize(1160, 880)
@@ -156,17 +159,19 @@ class ChoiceDialog(QDialog):
         root = QHBoxLayout(self)
         root.setContentsMargins(22, 18, 22, 18)
         root.setSpacing(22)
-        left = QVBoxLayout()
-        left.setSpacing(8)
-        left.addWidget(section_label(reference.note))
+        self._toggles = toggles
         self._single = PictureView(280, 400)
-        self._single.set_picture(reference.picture)
-        left.addWidget(self._single)
-        name = text_label(reference.title, "headline")
-        name.setFixedWidth(self._single.width())
-        left.addWidget(name)
-        left.addStretch(1)
-        root.addLayout(left)
+        if reference is not None:
+            left = QVBoxLayout()
+            left.setSpacing(8)
+            left.addWidget(section_label(reference.note))
+            self._single.set_picture(reference.picture)
+            left.addWidget(self._single)
+            name = text_label(reference.title, "headline")
+            name.setFixedWidth(self._single.width())
+            left.addWidget(name)
+            left.addStretch(1)
+            root.addLayout(left)
         right = QVBoxLayout()
         right.setSpacing(10)
         head = QHBoxLayout()
@@ -175,24 +180,31 @@ class ChoiceDialog(QDialog):
         head.addWidget(self.views)
         right.addLayout(head)
         self.grid = PictureGrid()
-        mode = QListWidget.SelectionMode.ExtendedSelection if several else QListWidget.SelectionMode.SingleSelection
-        self.grid.setSelectionMode(mode)
+        modes = QListWidget.SelectionMode
+        self.grid.setSelectionMode(modes.MultiSelection if toggles else modes.ExtendedSelection if several else modes.SingleSelection)
         self.grid.fill(choices)
         self.grid.choose(chosen)
         right.addWidget(self.grid, 1)
-        if several:
+        if several and not toggles:
             right.addWidget(hint_label("Pour l'utiliser plusieurs fois, maintenez Ctrl en cliquant."))
         buttons = QHBoxLayout()
+        if toggles:
+            every, none = make_button("Tout sélectionner", "link"), make_button("Ne rien sélectionner", "link")
+            every.clicked.connect(self.grid.selectAll)
+            none.clicked.connect(self.grid.clearSelection)
+            buttons.addWidget(every)
+            buttons.addWidget(none)
         buttons.addStretch(1)
         cancel = make_button("Annuler")
-        self.ok = make_button("Choisir", "primary")
+        self.ok = make_button(action, "primary")
         buttons.addWidget(cancel)
         buttons.addWidget(self.ok)
         right.addLayout(buttons)
         root.addLayout(right, 1)
         self.views.changed.connect(self._on_view)
         self.grid.itemSelectionChanged.connect(self._refresh)
-        self.grid.itemDoubleClicked.connect(lambda _item: self.accept())
+        if not toggles:
+            self.grid.itemDoubleClicked.connect(lambda _item: self.accept())
         self.ok.clicked.connect(self.accept)
         cancel.clicked.connect(self.reject)
         if faces:
@@ -204,7 +216,7 @@ class ChoiceDialog(QDialog):
         self._single.set_faces(index == 1)
 
     def _refresh(self) -> None:
-        self.ok.setEnabled(bool(self.grid.selectedItems()))
+        self.ok.setEnabled(self._toggles or bool(self.grid.selectedItems()))
 
     def refresh(self) -> None:
         """Des images viennent d'être lues."""

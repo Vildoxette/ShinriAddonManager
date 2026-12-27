@@ -235,7 +235,7 @@ class ModelPanel(QWidget):
             self.recap.show_hint(result.error)
             return
         self._plan = plan = result.plan
-        self.recap.show_plan(plan.headline, plan.details(), plan.issues, "Remplacer le modèle")
+        self.recap.show_plan(f"Modification en attente : {plan.headline[0].lower()}{plan.headline[1:]}", plan.details(), plan.issues, "Appliquer les changements")
         self._refresh_button()
 
     def _refresh_button(self) -> None:
@@ -251,7 +251,7 @@ class ModelPanel(QWidget):
 
     def _on_applied(self, plan: ModelPlan, _done: list[Replacement]) -> None:
         self._done = True
-        self.recap.show_done(f"{plan.character.name} utilise maintenant « {plan.model.name} »", SEE_IN_GAME)
+        self.recap.show_done(f"Actif : {plan.character.name} utilise maintenant « {plan.model.name} »", SEE_IN_GAME)
         self.ctx.replacementsChanged.emit()
         self.applied.emit(plan.character)
 

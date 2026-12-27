@@ -1,12 +1,12 @@
 """« Sprites de procès » : la fiche d'un personnage, image par image.
 
 Chaque image du jeu a sa carte, dans l'un de ces trois états : originale, modification en attente, ou active. Choisir une
-image la met en attente ; « Appliquer les N modifications » la rend active ; « Restaurer l'original » revient en arrière.
+image la met en attente ; « Appliquer les changements » la rend active ; « Restaurer l'original » revient en arrière.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Iterable
 
@@ -19,24 +19,29 @@ from PySide6.QtWidgets import (
 from ..core.characters import Character, Outfit
 from ..core.content import FolderContent
 from ..core.environment import normalize_addons_dir
+from ..core.errors import SamError
 from ..core.game_files import Catalog
 from ..core.images import IMAGE_SUFFIXES
+from ..core.kept_images import FOLDER as IMAGES, KeptImages
+from ..core.placement import Framing, Measure
 from ..core.replacements import Layer, Origin, Replacement, SpriteChange, SpritePlan, active_replacements, describe_slots
-from ..core.sprite_builder import SpriteSource, icon_of
+from ..core.sprite_builder import SpriteSource, family_of, icon_of
 from ..core.sprites import (
-    HOST_INTERRUPTION_WINDOW, INTERRUPTION_WINDOW, OPTIONAL, Group, Slot, SpriteFolder, complete_debate,
+    HOST_INTERRUPTION_WINDOW, INTERRUPTION_WINDOW, OPTIONAL, TALL, Group, Slot, SpriteFolder, complete_debate,
     fill_interruptions, guess_slots, needs_whole_debate,
 )
 from ..core.workshop_addon import OpenedAddon
 from .compare_dialog import CompareDialog, Pair
 from .context import AppContext
+from .cutout_dialog import CutoutDialog
+from .framing_dialog import FramingDialog
 from .game import GameWatcher
-from .photos import CutoutDialog, Photo, examine_job, read_photo
+from .photos import Photo, examine_job, read_photo
 from .picture_grid import Choice, ChoiceDialog
 from .renderer import Renderer
 from .replace_jobs import (
-    Look, PlanResult, SpriteOrder, Workshop, apply_sprites_job, full_pair_job, look_job, plan_sprites_job, restore_job,
-    shown_file, sprite_folder,
+    Look, PlanResult, SpriteOrder, Workshop, apply_sprites_job, full_pair_job, look_job, plan_sprites_job, recover_job,
+    restore_job, shown_file, sprite_folder, stage_job,
 )
 from .replace_widgets import SEE_IN_GAME, JobBar, Recap
 from .sprite_cards import CardArea, Draft, LookBar, PairCard, Section, State, dropped_files, origin_text
@@ -95,14 +100,16 @@ class SpritesPanel(QWidget):
         self._catalog: Catalog | None = None
         self._drafts: dict[tuple[str, str], dict[Slot, Draft]] = {}  # gardés quand on change de personnage
         self._wanted: Slot | None = None  # emplacement pour lequel on ouvre un pack
+        self._reframe_wanted: tuple[str, str] | None = None  # tenue à recadrer dès que possible
         self._more = False  # montrer aussi les images que le personnage n'a pas
         self._icons: Section | None = None
         self._interruption: Section | None = None
+        self._expressions: Section | None = None
         self._compare: CompareDialog | None = None
         self._planned: tuple[list[str], list] | None = None  # derniers détails du récapitulatif
         self._done = False
         self._folder = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.PicturesLocation)
-        self.renderer = Renderer(ctx, game, self)
+        self.renderer = Renderer(ctx, game, self._company, self)
         self.renderer.ready.connect(self._on_rendered)
         self._planner = LatestTask(ctx, self, delay=60)
         self._planner.done.connect(self._on_planned)
@@ -111,7 +118,7 @@ class SpritesPanel(QWidget):
         self._reader.done.connect(self._on_look)
         self.setAcceptDrops(True)
         self._build()
-        ctx.busyChanged.connect(lambda _busy: self._refresh_buttons())
+        ctx.busyChanged.connect(self._on_busy)
         ctx.replacementsChanged.connect(self._on_replacements)
         self._changed()
 
@@ -181,11 +188,17 @@ class SpritesPanel(QWidget):
         self.area.picked.connect(self.pick)
         self.area.undone.connect(self.undo)
         self.area.backdropKept.connect(lambda slot, on: self.keep_backdrop(self.drafts[slot].photo, on))
-        self.area.backdropRequested.connect(lambda slot: self.review_backdrop(self.drafts[slot].photo))
+        self.area.backdropRequested.connect(self.retouch)
+        self.area.framingRequested.connect(self.adjust)
         self.area.filesDropped.connect(lambda slot, paths: self.add_files(paths, slot))
         self.recap.confirmed.connect(self.apply)
         self.recap.discarded.connect(self.discard)
         return board
+
+    def _on_busy(self, busy: bool) -> None:
+        self._refresh_buttons()
+        if not busy:
+            QTimer.singleShot(0, self._reframe_asked)
 
     # ------------------------------------------------------------------ pages
 
@@ -288,6 +301,7 @@ class SpritesPanel(QWidget):
         if self.importing:
             self.importer.retarget()
         self._changed()
+        QTimer.singleShot(0, self._reframe_asked)
 
     def _find_active(self) -> None:
         """Relit ce qui est en place : c'est décrit dans le dossier du jeu lui-même."""
@@ -343,7 +357,7 @@ class SpritesPanel(QWidget):
     def _fill_board(self) -> None:
         """Une carte par image du personnage : le visuel d'interruption d'abord, puis les expressions."""
         self.area.clear()
-        self._icons = self._interruption = None
+        self._icons = self._interruption = self._expressions = None
         sheet = self.sheet
         target = sheet.target
         self._stack.setCurrentIndex(1 if target.images else 0)
@@ -360,7 +374,11 @@ class SpritesPanel(QWidget):
         self._interruption = self._add_section(Group.INTERRUPTION.value, groups[Group.INTERRUPTION])
         self._spread = self._interruption.add_action("Mettre la même image partout")
         self._spread.clicked.connect(self._spread_interruption)
-        self._add_section(f"{Group.EXPRESSIONS.value} ({len(groups[Group.EXPRESSIONS])})", groups[Group.EXPRESSIONS])
+        self._expressions = self._add_section(
+            f"{Group.EXPRESSIONS.value} ({len(groups[Group.EXPRESSIONS])})", groups[Group.EXPRESSIONS]
+        )
+        self._reframe = self._expressions.add_action("Recadrer automatiquement")
+        self._reframe.clicked.connect(self.reframe)
         others = self._add_section(Group.OTHERS.value, groups[Group.OTHERS])
         if any(slot not in groups[Group.OTHERS] for slot in sheet.optional()):
             more = others.add_action("Ajouter une image que ce personnage n'a pas", "Objection, débat d'équipe")
@@ -415,7 +433,34 @@ class SpritesPanel(QWidget):
         card.show_state(
             pair.state, pair.left, pair.right, pair.right_name, has_original=pair.has_original, loading=sheet.loading, note=note,
         )
-        card.show_photo(draft.photo if draft is not None else None)
+        found = self.renderer.get(slot, draft.source) if draft is not None else None
+        possible = self._adjustable(slot)
+        card.show_photo(
+            draft.photo if draft is not None else None,
+            None if not possible else found.seen.transparent if found is not None and found.seen is not None else True,
+        )
+        card.show_framing(possible)
+
+    def _adjustable(self, slot: Slot) -> bool:
+        """Une petite icône créée avec son expression suit le cadrage de celle-ci."""
+        change = self.sheet.active.get(slot)
+        return slot in self.drafts or (change is not None and not change.follows)
+
+    def _old_framings(self) -> list[SpriteChange]:
+        """Sprites placés par une version précédente, et pas encore repris."""
+        current = self.sheet.current
+        return [change for change in current.old_framings if change.slot not in self.drafts] if current is not None else []
+
+    def _refresh_old_framings(self) -> None:
+        if self._expressions is None:
+            return
+        count = len(self._old_framings())
+        self._reframe.setVisible(count > 0)
+        many = count > 1
+        self._expressions.set_note("", (
+            f"{count} image{'s' if many else ''} en place {'viennent' if many else 'vient'} d'une version précédente du logiciel : "
+            "le personnage peut y être trop petit ou décalé."
+        ) if count else "")
 
     def _refresh_interruption(self) -> None:
         """Le jeu montre l'un ou l'autre de ces visuels : tant qu'il en reste un d'origine, il réapparaîtra."""
@@ -463,7 +508,8 @@ class SpritesPanel(QWidget):
             found = self.renderer.get(slot, draft.source)
             right, name = found.shown if found is not None else None, draft.name
         return Pair(
-            sheet.target.title(slot), sheet.look.originals.get(slot), right, name, self.state(slot), slot in sheet.target.images
+            sheet.target.title(slot), sheet.look.originals.get(slot), right, name, self.state(slot),
+            slot in sheet.target.images, adjustable=self._adjustable(slot),
         )
 
     def full_job(self, slot: Slot) -> Job | None:
@@ -476,7 +522,8 @@ class SpritesPanel(QWidget):
         if catalog is None or sheet.outfit is None:
             return None
         applied = (folder, shown_file(change)) if source is None and folder is not None and change is not None else None
-        return full_pair_job(catalog, sheet.outfit, slot, source, applied)
+        framing = self.renderer.framing(slot, source) if source is not None else None
+        return full_pair_job(catalog, sheet.outfit, slot, source, applied, framing)
 
     def visible_part(self, slot: Slot) -> list[tuple[float, float]] | None:
         return self.sheet.visible_part(slot)
@@ -505,6 +552,131 @@ class SpritesPanel(QWidget):
     def _host(self) -> QWidget:
         """Fenêtre sur laquelle ouvrir une boîte de dialogue."""
         return self._compare if self._compare is not None and self._compare.isVisible() else self
+
+    # ------------------------------------------------------------------ cadrage
+
+    def _company(self) -> dict[str, list[Measure]]:
+        """Taille en jeu des images déjà choisies ou en place : les suivantes, du même pack ou dossier, auront la même."""
+        found: dict[str, list[Measure]] = {}
+        chosen = {**self.drafts, **(self.importer.pairs if self.importing else {})}
+        framings = [(d.source.family, self.renderer.framing(slot, d.source)) for slot, d in chosen.items() if slot.kind in TALL]
+        framings += [
+            (family_of(change.origin), change.framing) for slot, change in self.sheet.active.items()
+            if slot.kind in TALL and slot not in chosen
+        ]
+        for family, framing in framings:
+            if framing is not None and framing.placed is not None:
+                found.setdefault(family, []).append(framing.placed)
+        return found
+
+    def adjust(self, slot: Slot) -> None:
+        """« Ajuster le cadrage » d'une image en attente, ou déjà en place."""
+        draft = self.drafts.get(slot)
+        if draft is None:
+            change = self.sheet.active.get(slot)
+            if change is not None:
+                self._recover([change], lambda found: self._adjust_active(change, found))
+            return
+        others = {s: d for s, d in self.drafts.items() if s != slot}
+        if self.edit_framing(slot, draft, others):
+            self._changed()
+
+    def _adjust_active(self, change: SpriteChange, found: dict[Slot, Draft]) -> None:
+        draft = found.get(change.slot)
+        if draft is not None and self.edit_framing(change.slot, draft, self.drafts):
+            self.add_drafts({change.slot: draft}, fill=False)
+
+    def _recover(self, changes: list[SpriteChange], then) -> None:  # noqa: ANN001
+        """Images de départ de ces sprites déjà en place, prêtes à être modifiées de nouveau."""
+        folder, key = self._applied_folder, self.sheet.key
+        if folder is None or self.ctx.busy:
+            return
+
+        def ready(found: list[tuple[Slot, SpriteSource, bytes]]) -> None:
+            if self.sheet.key != key:
+                return
+            by_slot = {change.slot: change for change in changes}
+            drafts = {}
+            for slot, source, raw in found:
+                change = by_slot[slot]
+                drafts[slot] = Draft(origin_text(change.origin), source, Photo.revived(change.origin, source, raw) if raw else None)
+                if change.framing is not None:
+                    self.renderer.set_framing(slot, source, change.framing)
+            then(drafts)
+
+        kept = KeptImages(self.ctx.data_dir / IMAGES)
+        self.bar.run(recover_job(Workshop.of(self.ctx), folder, changes, kept), ready, self._on_failed)
+
+    def edit_framing(self, slot: Slot, draft: Draft, others: dict[Slot, Draft]) -> bool:
+        """Fenêtre de cadrage. ``others`` : images auxquelles le même réglage peut s'appliquer. Vrai s'il est validé."""
+        catalog, sheet = self.game.catalog, self.sheet
+        if catalog is None or sheet.outfit is None:
+            return False
+        others = {s: d for s, d in others.items() if s.kind == slot.kind}
+        job = stage_job(catalog, sheet.outfit, slot, draft.source, self.renderer.framing(slot, draft.source), self._company())
+        dialog = FramingDialog(
+            self.ctx, sheet.target.title(slot), job, window=sheet.visible_part(slot), parent=self._host,
+            ask_others=(lambda: self._ask_same(slot, draft, others)) if others else None,
+        )
+        accepted = self._run_dialog(dialog) and dialog.framing is not None
+        if accepted:
+            assert dialog.framing is not None
+            self.renderer.set_framing(slot, draft.source, dialog.framing)
+            for other in dialog.also:
+                self.renderer.set_tweak(other, others[other].source, dialog.framing.tweak)
+        dialog.deleteLater()
+        return accepted
+
+    def _ask_same(self, slot: Slot, draft: Draft, others: dict[Slot, Draft]) -> list[Slot]:
+        """Expressions qui recevront le même réglage."""
+        def picture(key: Slot, source: SpriteSource):  # noqa: ANN202
+            found = self.renderer.get(key, source)
+            return found.shown if found is not None else None
+
+        target = self.sheet.target
+        choices = [
+            Choice(s, target.title(s), lambda s=s, d=d: picture(s, d.source)) for s, d in sorted(others.items(), key=lambda i: i[0].order)
+        ]
+        dialog = ChoiceDialog(
+            "Appliquer ce réglage à d'autres expressions",
+            Choice(slot, target.title(slot), lambda: picture(slot, draft.source), "Réglage de"),
+            "Même agrandissement et même décalage pour les expressions sélectionnées", choices, list(others),
+            several=True, toggles=True, action="Appliquer le réglage", parent=self._host,
+        )
+        found = dialog.chosen if self._run_dialog(dialog) else []
+        dialog.deleteLater()
+        return found
+
+    def reframe_outfit(self, character_id: str, outfit_id: str) -> None:
+        """Depuis « Mes modifications » : recadre cette tenue dès que sa fiche est ouverte et qu'aucune opération n'est en cours."""
+        self._reframe_wanted = character_id, outfit_id
+        self._find_active()
+        self._reframe_asked()
+
+    def _reframe_asked(self) -> None:
+        character = self.sheet.character
+        if self._reframe_wanted is None or character is None or character.id != self._reframe_wanted[0] or self.ctx.busy:
+            return
+        if self.sheet.key != self._reframe_wanted:
+            outfits = [self.outfit_combo.itemData(n).id for n in range(self.outfit_combo.count())]
+            if self._reframe_wanted[1] in outfits:
+                self.outfit_combo.setCurrentIndex(outfits.index(self._reframe_wanted[1]))
+                self._open_sheet()  # on revient ici juste après
+                return
+        self._reframe_wanted = None
+        self.show_board()
+        self.reframe()
+
+    def reframe(self) -> None:
+        """Reprend, avec le nouveau placement, les sprites mis en place par une version précédente."""
+        def prepared(found: dict[Slot, Draft]) -> None:
+            self.add_drafts(found, fill=False)
+            if found:
+                self.area.show_card(min(found))
+
+        changes = self._old_framings()
+        if changes:
+            self._recover(changes, prepared)
 
     # ------------------------------------------------------------------ choisir une image
 
@@ -587,7 +759,7 @@ class SpritesPanel(QWidget):
                 then()
 
         self.bar.run(
-            examine_job(photos, self.ctx.settings.remove_background), finish,
+            examine_job(photos, self.ctx.settings.remove_background, self.ctx.segmenter), finish,
             lambda message, cancelled: banner.show_message("info" if cancelled else "err", message),
             lambda _key, _kind, _text, info: self.importer.on_photo(info["photo"]),
         )
@@ -688,19 +860,75 @@ class SpritesPanel(QWidget):
         self.remove_box.setChecked(on)
         self.importer.on_removal(on)
 
-    def review_backdrop(self, photo: Photo) -> None:
-        if self._check_backdrop(photo):
-            self._photo_changed(photo)
+    def retouch(self, slot: Slot) -> None:
+        """« Supprimer le fond » ou « Retoucher le détourage » : image du PC, d'un pack, ou déjà en place."""
+        draft = self.drafts.get(slot)
+        if draft is not None:
+            self.retouch_draft(slot, draft)
+            return
+        change = self.sheet.active.get(slot)
+        if change is not None:
+            self._recover([change], lambda found: self._retouch_active(slot, found))
+
+    def _retouch_active(self, slot: Slot, found: dict[Slot, Draft]) -> None:
+        draft = found.get(slot)
+        if draft is not None and self.retouch_draft(slot, draft):
+            self.add_drafts({slot: draft}, fill=False)
+
+    def retouch_draft(self, slot: Slot | None, draft: Draft) -> bool:
+        """Vrai si le joueur a validé. Le cadrage choisi est conservé."""
+        photo = draft.photo
+        if photo is None:
+            try:
+                as_is = slot is not None and draft.source.fits(slot, self.sheet.target.file_for(slot))
+                photo = Photo.of(draft.name, draft.source, composed=as_is and self.renderer.framing(slot, draft.source) is None)
+            except (SamError, OSError) as exc:
+                self.banner.show_message("err", str(exc))
+                return False
+        if not self._check_backdrop(photo):
+            return False
+        draft.photo = photo
+        self._photo_changed(photo)
+        return True
+
+    def choose_kept(self) -> None:
+        """Import en lot : les images dont le joueur veut garder le décor."""
+        page = self.importer
+        photos = [draft for draft in page.pool if draft.photo is not None and draft.photo.cut]
+        slots = {id(draft): slot for slot, draft in page.pairs.items()}
+
+        def picture(draft: Draft):  # noqa: ANN202
+            found = self.renderer.get(slots.get(id(draft)), draft.source)
+            return found.shown if found is not None else None
+
+        choices = [Choice(draft, draft.name, lambda draft=draft: picture(draft)) for draft in photos]
+        dialog = ChoiceDialog(
+            "Garder le décor", None, "Sélectionnez les images dont il faut garder le décor", choices,
+            [draft for draft in photos if draft.photo is not None and draft.photo.keep], toggles=True, action="Valider", parent=self._host,
+        )
+        accepted, chosen = self._run_dialog(dialog), dialog.chosen
+        dialog.deleteLater()
+        for draft in photos if accepted else ():
+            assert draft.photo is not None
+            if draft.photo.keep != (draft in chosen):
+                self.keep_backdrop(draft.photo, draft in chosen)
 
     def keep_backdrop(self, photo: Photo, on: bool) -> None:
         photo.keep = on
         self._photo_changed(photo)
 
-    def _photo_changed(self, photo: Photo) -> None:
-        """La même image peut servir à plusieurs endroits."""
+    def refresh_source(self, photo: Photo) -> None:
+        """L'image à convertir a changé : son fond vient d'être retiré, retouché ou rétabli. Elle peut servir à plusieurs
+        endroits ; le cadrage choisi par le joueur est conservé."""
         source = photo.source()
-        for draft in (d for drafts in self._drafts.values() for d in drafts.values() if d.photo is photo):
-            draft.source = source
+        everywhere = [d for drafts in self._drafts.values() for d in drafts.values()]
+        for draft in {id(d): d for d in everywhere + self.importer.pool + list(self.importer.pairs.values())}.values():
+            if draft.photo is photo and draft.source.data is not source.data:
+                self.renderer.hand_over(draft.source, source)
+                draft.source = source
+
+    def _photo_changed(self, photo: Photo) -> None:
+        self.refresh_source(photo)
         if self.importing:
             self.importer.on_photo(photo)
         else:
@@ -757,6 +985,7 @@ class SpritesPanel(QWidget):
         for slot in self.area.cards:
             self._refresh_card(slot)
         self._refresh_interruption()
+        self._refresh_old_framings()
         self._request_previews()
         self._update_plan()
         self._refresh_buttons()
@@ -783,7 +1012,7 @@ class SpritesPanel(QWidget):
             return
         self._refresh_card(slot)
         self._refresh_compare(slot)
-        if all(self.renderer.get(s, d.source) for s, d in self.drafts.items()):
+        if all(self.renderer.current(s, d.source) for s, d in self.drafts.items()):
             self._update_plan()  # on connaît maintenant les images : place aux avertissements
 
     # ------------------------------------------------------------------ récapitulatif
@@ -792,11 +1021,14 @@ class SpritesPanel(QWidget):
         sheet, drafts = self.sheet, self.drafts
         if sheet.character is None or sheet.outfit is None or not drafts:
             return None
+        framings = {slot: self.renderer.framing(slot, draft.source) for slot, draft in drafts.items()}
         found = {slot: self.renderer.get(slot, draft.source) for slot, draft in drafts.items()}
         return SpriteOrder(
             sheet.character, sheet.outfit, {slot: draft.source for slot, draft in drafts.items()},
             {icon_of(slot): draft.icon for slot, draft in drafts.items() if draft.icon is not None},
-            {id(drafts[slot].source): seen.seen for slot, seen in found.items() if seen is not None and seen.seen is not None},
+            {slot: framing for slot, framing in framings.items() if framing is not None},
+            {slot: result.proof for slot, result in found.items() if result is not None and result.proof is not None},
+            {slot: draft.photo.data for slot, draft in drafts.items() if draft.photo is not None and draft.photo.removed},
         )
 
     def _update_plan(self) -> None:
@@ -823,8 +1055,27 @@ class SpritesPanel(QWidget):
     def _show_plan(self, details: list[str], issues: list) -> None:
         count = len(self.drafts)
         waiting = "1 modification en attente" if count == 1 else f"{count} modifications en attente"
-        action = "Appliquer la modification" if count == 1 else f"Appliquer les {count} modifications"
-        self.recap.show_plan(waiting, details, issues, action, discardable=True)
+        self.recap.show_plan(waiting, details, issues, "Appliquer les changements", discardable=True)
+        if self._too_wide():
+            self.recap.offer(
+                "Élargir leur cadre", self.widen, "L'image enregistrée est deux fois plus large : plus rien n'est coupé sur les côtés, et le "
+                "personnage garde sa taille et sa place en jeu.",
+            )
+
+    def _too_wide(self) -> dict[Slot, Framing]:
+        """Images en attente que le cadre du jeu coupe sur les côtés."""
+        found = {}
+        for slot, draft in self.drafts.items():
+            result, framing = self.renderer.get(slot, draft.source), self.renderer.framing(slot, draft.source)
+            if result is not None and result.proof is not None and result.proof.cropped[0] and framing is not None and not framing.tweak.wide:
+                found[slot] = framing
+        return found
+
+    def widen(self) -> None:
+        """« Élargir leur cadre » : la même option que dans « Ajuster le cadrage », pour toutes ces images d'un coup."""
+        for slot, framing in self._too_wide().items():
+            self.renderer.set_framing(slot, self.drafts[slot].source, replace(framing, tweak=replace(framing.tweak, wide=True)))
+        self._changed()
 
     def _on_planned(self, result: PlanResult) -> None:
         if isinstance(result.plan, SpritePlan):

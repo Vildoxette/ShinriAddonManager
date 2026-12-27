@@ -15,9 +15,10 @@ from .character_list import CharacterList
 from .context import AppContext
 from .game import GameWatcher
 from .model_panel import ModelPanel
+from .navigation import page_header
 from .replace_widgets import JobBar
 from .sprites_panel import SpritesPanel
-from .widgets import Banner, Segments, hint_label, make_button, section_label, text_label
+from .widgets import Banner, FlowLayout, Segments, hint_label, make_button, text_label
 
 MODEL, SPRITES = 0, 1
 
@@ -51,15 +52,16 @@ class ReplaceTab(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 16, 22, 14)
         root.setSpacing(10)
+        header, _note = page_header("Remplacer un personnage", "Modèle 3D, expressions de procès et visuel d'interruption.")
+        root.addLayout(header)
         self.banner = Banner()
         root.addWidget(self.banner)
         columns = QHBoxLayout()
-        columns.setSpacing(22)
+        columns.setSpacing(18)
         root.addLayout(columns, 1)
 
         left = QVBoxLayout()
         left.setSpacing(8)
-        left.addWidget(section_label("Personnage à remplacer"))
         self.characters = CharacterList()
         left.addWidget(self.characters, 1)
         self.origin_hint = hint_label("")
@@ -68,7 +70,7 @@ class ReplaceTab(QWidget):
         host = QWidget()
         host.setLayout(left)
         left.setContentsMargins(0, 0, 0, 0)
-        host.setFixedWidth(264)
+        host.setFixedWidth(250)
         columns.addWidget(host)
 
         right = QVBoxLayout()
@@ -86,10 +88,10 @@ class ReplaceTab(QWidget):
         header.addWidget(self.btn_restore)
         right.addLayout(header)
         self.segments = Segments(["Modèle 3D", "Sprites de procès"])
-        bar = QHBoxLayout()
+        views = QWidget()
+        bar = FlowLayout(views, 14, even=True)  # sur une petite fenêtre, la taille des images passe dessous
         bar.addWidget(self.segments)
-        bar.addStretch(1)
-        right.addLayout(bar)
+        right.addWidget(views)
         self.bar = JobBar(self.ctx)
         self.model_panel = ModelPanel(self.ctx, self._game, self.bar)
         self.sprites_panel = SpritesPanel(self.ctx, self._game, self.bar)

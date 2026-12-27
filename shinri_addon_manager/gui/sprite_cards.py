@@ -117,6 +117,7 @@ class PairCard(QFrame):
     undone = Signal()  # annuler le choix, ou restaurer l'original
     backdropRequested = Signal()  # revoir la suppression du fond
     backdropKept = Signal(bool)
+    framingRequested = Signal()  # régler la taille et la place du personnage
     included = Signal(bool)
     filesDropped = Signal(object)
 
@@ -154,12 +155,19 @@ class PairCard(QFrame):
         layout.addWidget(self.note)
         backdrop = QHBoxLayout()
         backdrop.setSpacing(12)
-        self.keep = QCheckBox("Garder le fond")
-        self.keep.setToolTip("Utiliser l'image telle qu'elle est, avec son décor")
+        self.keep = QCheckBox("Garder le décor")
+        self.keep.setToolTip("Utiliser l'image telle qu'elle est")
         self.review = make_button("", "link")
         self.backdrop_note = hint_label("")
+        self.framing = make_button("Ajuster le cadrage", "link", tooltip="Taille et place du personnage en jeu")
+        self.framing.hide()
+        links = QHBoxLayout()
+        links.setSpacing(14)
+        links.addWidget(self.framing)
+        links.addWidget(self.review)
+        links.addStretch(1)
+        layout.addLayout(links)
         backdrop.addWidget(self.keep)
-        backdrop.addWidget(self.review)
         backdrop.addWidget(self.backdrop_note, 1)
         backdrop.addStretch(1)
         layout.addLayout(backdrop)
@@ -178,6 +186,7 @@ class PairCard(QFrame):
         self.undo.clicked.connect(self.undone)
         self.review.clicked.connect(self.backdropRequested)
         self.keep.clicked.connect(self.backdropKept)
+        self.framing.clicked.connect(self.framingRequested)
         self.include.clicked.connect(self.included)
         self.show_photo(None)
 
@@ -241,16 +250,20 @@ class PairCard(QFrame):
         self.note.setVisible(bool(note))
         self._elide()
 
-    def show_photo(self, photo: Photo | None) -> None:
-        """Ce qu'est devenu le fond d'une image du PC, tant qu'elle n'est pas appliquée."""
-        useful = photo is not None and (photo.removable or bool(photo.cut) or photo.backdrop is None)
-        self.keep.setVisible(useful and bool(photo.cut))
-        self.review.setVisible(useful)
+    def show_framing(self, possible: bool) -> None:
+        self.framing.setVisible(possible)
+
+    def show_photo(self, photo: Photo | None, transparent: bool | None = None) -> None:
+        """Fond de l'image. ``transparent`` : celui d'une image de pack, ou déjà en place (None : rien à retoucher ici)."""
+        removed = photo is not None and bool(photo.cut)
+        self.keep.setVisible(removed)
+        self.review.setVisible(photo is not None or transparent is not None)
         self.backdrop_note.setText(photo.note if photo is not None else "")
         self.backdrop_note.setVisible(photo is not None and bool(photo.note))
+        cut = transparent or (photo is not None and photo.backdrop is not None and photo.backdrop.kind == "transparent")
+        self.review.setText("Retoucher le détourage" if removed or cut else "Supprimer le fond")
         if photo is not None:
             self.keep.setChecked(photo.keep)
-            self.review.setText("Vérifier le détourage" if photo.cut else "Supprimer le fond")
 
     # ------------------------------------------------------------------ dépôt de fichiers
 
@@ -286,7 +299,7 @@ class Section(QWidget):
         head.setSpacing(14)
         self.title = text_label(title, "headline", wrap=False)
         head.addWidget(self.title)
-        self.actions = head
+        self.head = head
         layout.addLayout(head)
         self.note = hint_label(note)
         self.note.setVisible(bool(note))
@@ -306,7 +319,7 @@ class Section(QWidget):
 
     def add_action(self, text: str, tooltip: str = "") -> "QWidget":
         button = make_button(text, "link", tooltip=tooltip or None)
-        self.actions.insertWidget(self.actions.count() - 1, button)
+        self.head.insertWidget(self.head.count() - 1, button)
         return button
 
     def set_note(self, note: str, warning: str = "") -> None:
@@ -333,6 +346,7 @@ class CardArea(QWidget):
     undone = Signal(object)
     backdropRequested = Signal(object)
     backdropKept = Signal(object, bool)
+    framingRequested = Signal(object)
     included = Signal(object, bool)
     filesDropped = Signal(object, object)
 
@@ -345,11 +359,11 @@ class CardArea(QWidget):
         self._list = QVBoxLayout(canvas)
         self._list.setContentsMargins(0, 2, 6, 6)
         self._list.setSpacing(20)
-        self.scroll = scroll_area(canvas)
-        self.scroll.verticalScrollBar().setSingleStep(30)
+        self.view = scroll_area(canvas)
+        self.view.verticalScrollBar().setSingleStep(30)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.scroll)
+        layout.addWidget(self.view)
         look.changed.connect(self._resize_cards)
 
     def clear(self) -> None:
@@ -372,6 +386,7 @@ class CardArea(QWidget):
         card.undone.connect(lambda: self.undone.emit(key))
         card.backdropRequested.connect(lambda: self.backdropRequested.emit(key))
         card.backdropKept.connect(lambda on: self.backdropKept.emit(key, on))
+        card.framingRequested.connect(lambda: self.framingRequested.emit(key))
         card.included.connect(lambda on: self.included.emit(key, on))
         card.filesDropped.connect(lambda paths: self.filesDropped.emit(key, paths))
         card.set_look(self._look.height_wanted, self._look.faces)
@@ -380,11 +395,11 @@ class CardArea(QWidget):
         return card
 
     def _resize_cards(self) -> None:
-        bar = self.scroll.verticalScrollBar()
+        bar = self.view.verticalScrollBar()
         place = bar.value() / max(1, bar.maximum())
         for card in self.cards.values():
             card.set_look(self._look.height_wanted, self._look.faces)
-        self.scroll.widget().layout().activate()
+        self.view.widget().layout().activate()
         bar.setValue(round(place * bar.maximum()))
 
     def show_card(self, key: Hashable) -> None:
@@ -392,11 +407,11 @@ class CardArea(QWidget):
         QTimer.singleShot(0, self, lambda: self._scroll_to(key))
 
     def _scroll_to(self, key: Hashable) -> None:
-        card, canvas = self.cards.get(key), self.scroll.widget()
+        card, canvas = self.cards.get(key), self.view.widget()
         if card is None:
             return
         canvas.layout().activate()
-        if card.height() + 100 > self.scroll.viewport().height():  # petite fenêtre : on montre le haut de la carte
-            self.scroll.verticalScrollBar().setValue(card.mapTo(canvas, QPoint(0, 0)).y() - 6)
+        if card.height() + 100 > self.view.viewport().height():  # petite fenêtre : on montre le haut de la carte
+            self.view.verticalScrollBar().setValue(card.mapTo(canvas, QPoint(0, 0)).y() - 6)
         else:
-            self.scroll.ensureWidgetVisible(card, 0, 50)
+            self.view.ensureWidgetVisible(card, 0, 50)

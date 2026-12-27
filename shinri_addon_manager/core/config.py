@@ -49,6 +49,9 @@ class Settings:
     sprite_height: int = 0  # taille des images dans « Sprites de procès »
     sprite_faces: bool = False  # y montrer les visages plutôt que les personnages entiers
     remove_background: bool = True  # supprimer le fond des images importées
+    author_name: str = ""  # pseudo proposé pour les packs
+    community_url: str = ""  # Workshop communautaire : adresse d'essai, à la place de l'adresse officielle
+    community_known: str = ""  # dernière adresse officielle connue
 
     def to_dict(self) -> dict:
         return {f.name: getattr(self, f.name) for f in fields(self)}

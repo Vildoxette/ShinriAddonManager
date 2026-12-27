@@ -1,0 +1,699 @@
+"""« Workshop communautaire » : chercher, consulter, installer et publier des packs."""
+
+from __future__ import annotations
+
+import logging
+
+from PySide6.QtCore import QRect, Qt, QTimer, Signal
+from PySide6.QtGui import QGuiApplication, QImage, QMouseEvent, QShowEvent
+from PySide6.QtWidgets import (
+    QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
+)
+
+from ..core.community import CATEGORIES, REASONS, Card, Collection, Page, Sheet, author_key, save_key
+from ..core.errors import SamError
+from ..core.resources import Kind
+from .addons_tab import format_date
+from .community_api import (
+    CommunityApi, Download, OpenedSheet, Place, Search, count_job, covers_job, download_job, mine_job, place_job, publish_job, remembered,
+    report_job, search_job, sheet_job, withdraw_job,
+)
+from .context import AppContext
+from .game import GameWatcher
+from .links import open_workshop_pages
+from .navigation import page_header
+from .pack_dialogs import CollectionDialog, ExportDialog, Heading
+from .pack_jobs import Parcel, Received, cover, encoded, installed_packs
+from .packs import PackActions
+from .replace_widgets import JobBar
+from .resource_list import icon_of
+from .theme import COLORS, picture_icon, set_property
+from .widgets import Banner, FlowLayout, Segments, Thumb, clear_layout, hint_label, make_button, scroll_area, section_label, text_label
+from .workers import LatestTask, start_background
+
+log = logging.getLogger("sam.gui")
+
+COVER = (272, 153)
+
+
+def megabytes(size: int) -> str:
+    return f"{max(size / 1e6, 0.1):.1f} Mo".replace(".", ",")
+
+
+def times(count: int) -> str:
+    return "nouveau" if not count else f"{count} installation{'s' if count > 1 else ''}"
+
+
+def _icon_of(card: Card) -> str:
+    kind = card.kinds[0] if card.kinds else ""
+    known = {"modele": "personnages", "sprites": "proces", "interruption": "proces"} | {k.value: icon_of(k) for k in Kind}
+    return "tout" if card.collection else known.get(kind, "autres")
+
+
+def _lines(label: QLabel, count: int) -> QLabel:
+    """Réserve la place de ``count`` lignes, et coupe le texte au-delà : les cartes gardent toutes la même hauteur."""
+    label.ensurePolished()
+    metrics, width = label.fontMetrics(), COVER[0]
+    text = label.text()
+    area, flags = QRect(0, 0, width, 10_000), Qt.TextFlag.TextWordWrap
+    whole, room = text, (count + 0.5) * metrics.lineSpacing()
+    while metrics.boundingRect(area, flags, text).height() > room and len(whole) > 4:
+        whole = whole[:-4].rstrip(" ,·")
+        text = whole + "…"
+    label.setText(text)
+    label.setFixedHeight(count * metrics.lineSpacing() + 4)
+    label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+    return label
+
+
+class PackCard(QFrame):
+    clicked = Signal(str)
+
+    def __init__(self, card: Card, installed: int, parent: QWidget | None = None) -> None:
+        """``installed`` : version en place sur ce PC, 0 si le pack n'y est pas."""
+        super().__init__(parent)
+        self.card = card
+        self.setProperty("role", "card")
+        self.setFixedWidth(COVER[0] + 24)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setAccessibleName(f"{card.title}, par {card.author}")
+        column = QVBoxLayout(self)
+        column.setContentsMargins(11, 11, 11, 12)
+        column.setSpacing(4)
+        self.cover = Thumb(*COVER)
+        if not card.previews:  # un pack de sons, par exemple : l'icône de sa catégorie
+            self.cover.setPixmap(picture_icon(_icon_of(card), COLORS["dim"], 52))
+        column.addWidget(self.cover)
+        column.addSpacing(3)
+        column.addWidget(_lines(text_label(card.title, "headline"), 2))
+        column.addWidget(hint_label(f"Par {card.author} · {times(card.downloads)}"))
+        column.addWidget(_lines(hint_label(card.contents), 2))
+        states = {"masque": "Masqué après des signalements", "attente": "En attente de validation"}
+        text = states.get(card.state, "") or ("" if not installed else "● Mise à jour disponible" if installed < card.version else "● Installé")
+        self.badge = text_label(text, "badge")
+        set_property(self.badge, "tone", "on" if text == "● Installé" else "wait")
+        self.badge.setVisible(bool(text))
+        column.addWidget(self.badge)
+        column.addStretch(1)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.clicked.emit(self.card.id)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802, ANN001
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Space):
+            self.clicked.emit(self.card.id)
+        else:
+            super().keyPressEvent(event)
+
+
+class SheetDialog(QDialog):
+    """Fiche d'un pack. ``choice`` : ce que le joueur a demandé (« installer », « signaler », « modifier », « retirer »)."""
+
+    def __init__(self, opened: OpenedSheet, installed: int, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.choice = ""
+        self.wanted = ""  # pack de la collection dont il veut voir la fiche
+        sheet, card = opened.sheet, opened.sheet.card
+        self.setWindowTitle(card.title)
+        self.resize(880, 700)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        body = QWidget()
+        column = QVBoxLayout(body)
+        column.setContentsMargins(26, 22, 26, 12)
+        column.setSpacing(10)
+        self.cover = Thumb(820, 300, "Pas d'aperçu")
+        self._images = opened.images
+        if opened.images:
+            self.cover.show_image(opened.images[0])
+            column.addWidget(self.cover, 0, Qt.AlignmentFlag.AlignHCenter)
+        if len(opened.images) > 1:
+            strip = QHBoxLayout()
+            strip.setSpacing(8)
+            for number, image in enumerate(opened.images):
+                small = make_button("", "flat", tooltip=f"Aperçu {number + 1}")
+                thumb = Thumb(96, 60)
+                thumb.show_image(image)
+                small.setIcon(thumb.pixmap())
+                small.setIconSize(thumb.size())
+                small.clicked.connect(lambda _on=False, image=image: self.cover.show_image(image))
+                strip.addWidget(small)
+            strip.addStretch(1)
+            column.addLayout(strip)
+        column.addWidget(text_label(card.title, "page"))
+        facts = (
+            f"Par {card.author}", f"mis à jour le {format_date(card.updated_at)}", f"version {card.version}",
+            "" if card.collection else megabytes(card.size), times(card.downloads),
+        )
+        column.addWidget(hint_label(" · ".join(fact for fact in facts if fact)))
+        if sheet.description:
+            text = text_label(sheet.description)
+            text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            column.addWidget(text)
+        self.members: dict[str, QPushButton] = {}
+        if card.collection:
+            column.addWidget(section_label(f"{len(sheet.members)} packs dans cette collection"))
+            if sheet.lost:
+                column.addWidget(hint_label(f"{sheet.lost} pack(s) de cette collection ont été retirés depuis par leur auteur."))
+            for one in sheet.members:
+                row = QHBoxLayout()
+                row.setSpacing(12)
+                texts = QVBoxLayout()
+                texts.setSpacing(1)
+                texts.addWidget(text_label(one.title, "headline"))
+                texts.addWidget(hint_label(" · ".join(t for t in (f"Par {one.author}", one.contents) if t)))
+                row.addLayout(texts, 1)
+                see = make_button("Voir la fiche", "small")
+                see.clicked.connect(lambda _on=False, wid=one.id: self._see(wid))
+                self.members[one.id] = see
+                row.addWidget(see)
+                column.addLayout(row)
+        if sheet.dependencies:
+            column.addWidget(section_label("Addons du Workshop nécessaires"))
+            for need in sheet.dependencies[:12]:
+                row = QHBoxLayout()
+                row.addWidget(text_label(need.title), 1)
+                page = make_button("Page Workshop", "link")
+                page.clicked.connect(lambda _on=False, wid=need.id: open_workshop_pages([wid]))
+                row.addWidget(page)
+                column.addLayout(row)
+        groups: dict[str, list[str]] = {}
+        for group, title in sheet.items:
+            groups.setdefault(group, []).append(title)
+        if groups:
+            column.addWidget(section_label("Contenu"))
+        for group, titles in groups.items():
+            shown = ", ".join(titles[:12]) + (f" et {len(titles) - 12} autre(s)" if len(titles) > 12 else "")
+            column.addWidget(text_label(group, "headline"))
+            column.addWidget(hint_label(shown))
+        column.addStretch(1)
+        root.addWidget(scroll_area(body), 1)
+        foot = QHBoxLayout()
+        foot.setContentsMargins(26, 10, 26, 18)
+        foot.setSpacing(10)
+        self.buttons = {}
+        actions = [("ajouter", "Ajouter à une collection", None)] if not card.collection else []
+        if sheet.mine:
+            actions += [("modifier", "Modifier la collection" if card.collection else "Mettre à jour ma publication", None), ("retirer", "Retirer du Workshop", "danger")]
+        else:
+            actions += [("signaler", "Signaler", "flat")]
+        for name, label, variant in actions:
+            self.buttons[name] = make_button(label, variant)
+            foot.addWidget(self.buttons[name])
+        foot.addStretch(1)
+        close = make_button("Fermer")
+        close.clicked.connect(self.reject)
+        foot.addWidget(close)
+        label = "Tout installer" if card.collection else "Installer" if not installed else "Installer la mise à jour" if installed < card.version else "Réinstaller"
+        self.buttons["installer"] = make_button(label, "primary")
+        foot.addWidget(self.buttons["installer"])
+        for name, button in self.buttons.items():
+            button.clicked.connect(lambda _on=False, name=name: self._choose(name))
+        root.addLayout(foot)
+
+    def _choose(self, name: str) -> None:
+        self.choice = name
+        self.accept()
+
+    def _see(self, pack_id: str) -> None:
+        self.choice, self.wanted = "voir", pack_id
+        self.accept()
+
+
+class ReportDialog(QDialog):
+    def __init__(self, title: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Signaler un pack")
+        self.setFixedWidth(460)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 20, 22, 18)
+        root.setSpacing(10)
+        root.addWidget(text_label(f"Signaler « {title} »", "title"))
+        self.reason = QComboBox()
+        for key, label in REASONS.items():
+            self.reason.addItem(label, key)
+        root.addWidget(self.reason)
+        self.note = QPlainTextEdit()
+        self.note.setPlaceholderText("Précisez si vous le souhaitez.")
+        self.note.setFixedHeight(90)
+        root.addWidget(self.note)
+        root.addWidget(hint_label("L'administrateur du Workshop communautaire recevra votre signalement. L'auteur ne saura pas qu'il vient de vous."))
+        row = QHBoxLayout()
+        row.addStretch(1)
+        cancel, send = make_button("Annuler"), make_button("Envoyer", "primary")
+        cancel.clicked.connect(self.reject)
+        send.clicked.connect(self.accept)
+        row.addWidget(cancel)
+        row.addWidget(send)
+        root.addLayout(row)
+
+
+class KeyDialog(QDialog):
+    """Clé d'auteur : la copier pour la mettre à l'abri, ou reprendre celle d'un autre PC."""
+
+    def __init__(self, ctx: AppContext, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._ctx = ctx
+        self.setWindowTitle("Ma clé d'auteur")
+        self.setFixedWidth(520)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 20, 22, 18)
+        root.setSpacing(10)
+        root.addWidget(text_label("Ma clé d'auteur", "title"))
+        root.addWidget(text_label(
+            "Cette clé secrète prouve que vos publications sont à vous. Sans elle, vous ne pourrez plus les mettre à jour ni les retirer : "
+            "gardez-en une copie, et ne la donnez à personne."
+        ))
+        self.edit = QLineEdit(author_key(ctx.data_dir))
+        self.edit.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
+        self.edit.setPlaceholderText("Elle sera créée à votre première publication.")
+        root.addWidget(self.edit)
+        self.banner = Banner()
+        root.addWidget(self.banner)
+        row = QHBoxLayout()
+        copy, keep, close = make_button("Copier"), make_button("Utiliser cette clé"), make_button("Fermer", "primary")
+        copy.setEnabled(bool(self.edit.text()))
+        copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(self.edit.text()))
+        keep.clicked.connect(self._save)
+        close.clicked.connect(self.accept)
+        row.addWidget(copy)
+        row.addWidget(keep)
+        row.addStretch(1)
+        row.addWidget(close)
+        root.addLayout(row)
+
+    def _save(self) -> None:
+        try:
+            save_key(self._ctx.data_dir, self.edit.text())
+        except (SamError, OSError) as exc:
+            self.banner.show_message("err", str(exc))
+            return
+        self.banner.show_message("ok", "Clé enregistrée sur ce PC.")
+
+
+class CommunityTab(QWidget):
+    opened = Signal(bool)  # réponse à « le Workshop communautaire est-il ouvert ? »
+
+    def __init__(self, ctx: AppContext, game: GameWatcher, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.ctx, self._game = ctx, game
+        self.place: Place | None = None
+        self.cards: dict[str, PackCard] = {}
+        self._page = Page()
+        self._number = 0
+        self._places = LatestTask(ctx, self)
+        self._places.done.connect(self._on_place)
+        self._searcher = LatestTask(ctx, self, delay=0)
+        self._searcher.item.connect(self._on_item)
+        self._searcher.failed.connect(self._on_search_failed)
+        self._build()
+        game.loaded.connect(lambda _catalog: self._fill_people())
+        ctx.settingsChanged.connect(self._forget_place)
+
+    def _build(self) -> None:
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 16, 22, 14)
+        root.setSpacing(12)
+        top = QHBoxLayout()
+        header, _note = page_header("Workshop communautaire", "Les packs et les collections partagés par les joueurs de Shinri Trial.")
+        top.addLayout(header, 1)
+        self.btn_key = make_button("Ma clé d'auteur", "flat")
+        self.btn_collect = make_button("Créer une collection")
+        self.btn_publish = make_button("Publier", "accent")
+        for button in (self.btn_key, self.btn_collect, self.btn_publish):
+            top.addWidget(button, 0, Qt.AlignmentFlag.AlignBottom)
+        root.addLayout(top)
+        self.banner = Banner()
+        root.addWidget(self.banner)
+        self.bar = JobBar(self.ctx)
+        root.addWidget(self.bar)
+        self.views = QStackedWidget()
+        closed = QWidget()
+        column = QVBoxLayout(closed)
+        column.addStretch(1)
+        self.closed_text = text_label("", "title")
+        self.closed_text.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        column.addWidget(self.closed_text)
+        hint = hint_label("En attendant, vous pouvez échanger des packs entre amis depuis « Mes modifications ».")
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        column.addWidget(hint)
+        self.retry = make_button("Réessayer")
+        column.addWidget(self.retry, 0, Qt.AlignmentFlag.AlignHCenter)
+        column.addStretch(2)
+        self.views.addWidget(closed)
+        browse = QWidget()
+        body = QVBoxLayout(browse)
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(10)
+        line = QHBoxLayout()
+        line.setSpacing(8)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Chercher un pack, un auteur, un personnage…")
+        self.search.setClearButtonEnabled(True)
+        self.search.addAction(picture_icon("chercher", COLORS["dim"], 16), QLineEdit.ActionPosition.LeadingPosition)
+        self.kind = QComboBox()
+        self.kind.addItem("Toutes catégories", "")
+        self.kind.addItem("Collections seulement", "collection")
+        self.kind.insertSeparator(2)
+        for key, label in CATEGORIES.items():
+            self.kind.addItem(label, key)
+        self.person = QComboBox()
+        self.person.addItem("Tous personnages", "")
+        self.person.setMaxVisibleItems(18)
+        for box in (self.kind, self.person):  # la recherche garde assez de place, même sur une petite fenêtre
+            box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            box.setFixedWidth(172)
+        self.person.view().setMinimumWidth(230)
+        self.kind.view().setMinimumWidth(230)
+        self.order = Segments(["Récents", "Populaires", "Mes publications"])
+        line.addWidget(self.search, 1)
+        line.addWidget(self.kind)
+        line.addWidget(self.person)
+        line.addWidget(self.order)
+        body.addLayout(line)
+        self._canvas = QWidget()
+        self._flow = FlowLayout(self._canvas, 14)
+        self.empty = hint_label("")
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty.setMinimumHeight(90)
+        body.addWidget(self.empty)
+        body.addWidget(scroll_area(self._canvas), 1)
+        pages = QHBoxLayout()
+        self.previous, self.next = make_button("Page précédente", "small"), make_button("Page suivante", "small")
+        pages.addStretch(1)
+        pages.addWidget(self.previous)
+        pages.addWidget(self.next)
+        pages.addStretch(1)
+        body.addLayout(pages)
+        self.views.addWidget(browse)
+        root.addWidget(self.views, 1)
+        self.packs = PackActions(self.ctx, self._game, self, self.bar)
+        self.packs.said.connect(self.banner.show_message)
+        self.packs.changed.connect(self._on_installed)
+        self.packs.publishWanted.connect(self.send)
+        self.basket: dict[str, tuple[str, str]] = {}  # packs mis de côté pour une collection : numéro → (titre, auteur)
+
+        self._typing = QTimer(self)
+        self._typing.setSingleShot(True)
+        self._typing.setInterval(350)
+        self._typing.timeout.connect(self.refresh)
+        self.search.textChanged.connect(lambda _t: self._typing.start())
+        for combo in (self.kind, self.person):
+            combo.currentIndexChanged.connect(lambda _i: self.refresh())
+        self.order.changed.connect(lambda _i: self.refresh())
+        self.previous.clicked.connect(lambda: self._turn(-1))
+        self.next.clicked.connect(lambda: self._turn(1))
+        self.retry.clicked.connect(self._find_place)
+        self.btn_publish.clicked.connect(lambda: self.packs.share(publishing=True))
+        self.btn_collect.clicked.connect(lambda: self.collect())
+        self.btn_key.clicked.connect(lambda: self._run_dialog(KeyDialog(self.ctx, self)))
+        self.ctx.busyChanged.connect(lambda _busy: self._show_place())
+        self._show_place()
+
+    def _fill_people(self) -> None:
+        catalog = self._game.catalog
+        if catalog is None or self.person.count() > 1:
+            return
+        self.person.blockSignals(True)
+        for name in sorted({c.name for c in catalog.characters}, key=str.casefold):
+            self.person.addItem(name, name)
+        self.person.blockSignals(False)
+
+    # ------------------------------------------------------------------ serveur
+
+    @property
+    def api(self) -> CommunityApi | None:
+        if self.place is None or not self.place.address:
+            return None
+        return CommunityApi(self.place.address, author_key(self.ctx.data_dir))
+
+    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._fill_people()
+        self._game.refresh()
+        if self.api is None:
+            self._find_place()
+        elif not self._page.cards:
+            self.refresh()
+
+    def _forget_place(self) -> None:
+        self.place = None
+        if self.isVisible():
+            self._find_place()
+
+    def _find_place(self) -> None:
+        self.place = None
+        self._show_place()
+        settings = self.ctx.settings
+        self._places.request(place_job(settings.community_url, settings.community_known))
+
+    def _on_place(self, place: Place) -> None:
+        self.place = place
+        if place.address and not self.ctx.settings.community_url:
+            self.ctx.remember(community_known=place.address)
+        self._show_place()
+        if place.address:
+            self.refresh()
+        self.opened.emit(self.api is not None)
+
+    def look_up(self) -> None:
+        """Cherche si le Workshop communautaire est ouvert, à moins qu'on le sache déjà. Réponse : ``opened``."""
+        if self.place is None and not self._places.running:
+            self._find_place()
+
+    def _show_place(self) -> None:
+        ready = self.api is not None
+        self.views.setCurrentIndex(1 if ready else 0)
+        self.closed_text.setText("Connexion…" if self.place is None else self.place.message)
+        self.retry.setVisible(self.place is not None)
+        for button in (self.btn_publish, self.btn_collect):
+            button.setEnabled(ready and not self.ctx.busy)
+
+    # ------------------------------------------------------------------ liste
+
+    def refresh(self) -> None:
+        self._number = 0
+        self._request()
+
+    def _turn(self, step: int) -> None:
+        self._number = max(0, self._number + step)
+        self._request()
+
+    def _request(self) -> None:
+        api = self.api
+        if api is None:
+            return
+        self._typing.stop()
+        order, kind = self.order.current, self.kind.currentData() or ""
+        collections = kind == "collection"
+        self._searcher.request(search_job(api, Search(
+            self.search.text().strip(), "" if collections else kind, self.person.currentData() or "", order == 1, self._number, order == 2,
+            "collection" if collections else "",
+        )))
+        if not self.cards:
+            self._say("Recherche des packs…")
+
+    def _say(self, text: str) -> None:
+        self.empty.setText(text)
+        self.empty.setVisible(bool(text))
+
+    def _on_item(self, key: str, kind: str, info: dict) -> None:
+        if kind == "page":
+            self._show_page(info["page"])
+        elif kind == "cover" and key in self.cards:
+            image: QImage = info["image"]
+            self.cards[key].cover.show_image(image if not image.isNull() else None)
+
+    def _show_page(self, page: Page) -> None:
+        self._page = page
+        clear_layout(self._flow)
+        self.cards = {}
+        here = self._here()
+        for card in page.cards:
+            widget = PackCard(card, here.get(card.id, 0))
+            widget.clicked.connect(self.open)
+            self.cards[card.id] = widget
+            self._flow.addWidget(widget)
+        mine = self.order.current == 2
+        filtered = bool(self.search.text().strip() or self.kind.currentData() or self.person.currentData())
+        self._say("" if page.cards else (
+            "Vous n'avez encore rien publié." if mine else "Aucun pack ne correspond à cette recherche." if filtered
+            else "Aucun pack pour le moment. Publiez le premier !"
+        ))
+        self.previous.setVisible(self._number > 0)
+        self.next.setVisible(page.more)
+
+    def _on_search_failed(self, message: str) -> None:
+        clear_layout(self._flow)
+        self.cards = {}
+        self._page = Page()
+        self._say(message)
+
+    # ------------------------------------------------------------------ fiche
+
+    def _run_dialog(self, dialog: QDialog) -> bool:
+        """Remplacée dans les tests."""
+        return dialog.exec() == QDialog.DialogCode.Accepted
+
+    def _on_failed(self, message: str, cancelled: bool) -> None:
+        self.banner.show_message("info" if cancelled else "err", message)
+
+    def open(self, pack_id: str) -> None:
+        api = self.api
+        if api is not None and not self.ctx.busy:
+            self.banner.hide()
+            self.bar.run(sheet_job(api, pack_id), self._show_sheet, self._on_failed)
+
+    def _here(self) -> dict[str, int]:
+        """Packs publiés en place sur ce PC : {numéro de fiche: version}."""
+        return {p.published: p.version for p in installed_packs(self.ctx.data_dir) if p.published}
+
+    def _show_sheet(self, opened: OpenedSheet) -> None:
+        card = opened.sheet.card
+        dialog = SheetDialog(opened, self._here().get(card.id, 0), self)
+        accepted, choice, wanted = self._run_dialog(dialog), dialog.choice, dialog.wanted
+        dialog.deleteLater()
+        if accepted:
+            {
+                "installer": self._install, "signaler": self._report, "retirer": self._withdraw, "ajouter": self._put_aside,
+                "modifier": self.collect if card.collection else self._update, "voir": lambda _sheet: self.open(wanted),
+            }[choice](opened.sheet if choice != "installer" else opened)
+
+    def _install(self, opened: OpenedSheet) -> None:
+        """Un pack, ou tous ceux d'une collection."""
+        api, sheet = self.api, opened.sheet
+        if api is None:
+            return
+
+        def finish(found: list[Download]) -> None:
+            received = [Received(d.path, d.sheet.card.title, d.sheet.card.id, d.sheet.card.version, d.error) for d in found]
+            if not sheet.card.collection:
+                self.packs.open_all(received)
+                return
+            image = opened.images[0] if opened.images else None
+            heading = Heading(sheet.card.title, sheet.card.author, sheet.description, image)
+            self.packs.open_all(received, heading, (sheet.card.id, sheet.card.title))
+
+        self.bar.run(download_job(api, sheet, self.ctx.data_dir / "packs_travail" / "telecharges"), finish, self._on_failed)
+
+    def _on_installed(self, published: list[str]) -> None:
+        api = self.api
+        if api is not None and published:
+            whole = {p.collection for p in installed_packs(self.ctx.data_dir) if p.published in published} - {""}
+            start_background(self.ctx, count_job(api, [*published, *whole]), self, lambda _r: None)
+        self._request()
+
+    def _report(self, sheet: Sheet) -> None:
+        api = self.api
+        dialog = ReportDialog(sheet.card.title, self)
+        if self._run_dialog(dialog) and api is not None:
+            job = report_job(api, sheet.card.id, dialog.reason.currentData(), dialog.note.toPlainText().strip())
+            self.bar.run(job, lambda _r: self.banner.show_message("ok", "Merci : votre signalement a été envoyé."), self._on_failed)
+        dialog.deleteLater()
+
+    # ------------------------------------------------------------------ publier
+
+    def _update(self, sheet: Sheet) -> None:
+        """Nouvelle version d'un pack déjà publié : même fiche."""
+        if self.api is not None and not self.ctx.busy:
+            self.packs.share(publishing=True, pack=remembered(self.ctx.data_dir, sheet))
+
+    def send(self, dialog: ExportDialog) -> None:
+        """Publie ce que la fenêtre de partage a préparé."""
+        parcels, collection, covers = dialog.parcels, dialog.collection, dialog.covers
+        self._publish(parcels, collection, covers, collection.title if collection is not None else parcels[0].pack.title)
+
+    def _publish(self, parcels: list[Parcel], collection: Collection | None, covers: list[bytes], title: str) -> None:
+        api = self.api
+        if api is None:
+            return
+
+        def clean() -> None:
+            for parcel in parcels:
+                parcel.file.unlink(missing_ok=True)
+
+        def finish(result: dict) -> None:
+            clean()
+            if collection is not None:
+                self.basket.clear()
+            waiting = result.get("state") == "attente"
+            what = f"La collection « {title} »" if collection is not None else f"« {title} »"
+            self.banner.show_message("ok", f"{what} est en ligne. " + (
+                "Elle apparaîtra une fois validée par l'administrateur." if waiting and collection is not None
+                else "Il apparaîtra une fois validé par l'administrateur." if waiting else "Tout le monde peut l'installer."
+            ))
+            self.order.select(2)
+            self.refresh()
+
+        def failed(message: str, cancelled: bool) -> None:
+            clean()
+            self._on_failed(message, cancelled)
+            self.refresh()
+
+        self.bar.run(publish_job(api.address, self.ctx.data_dir, parcels, collection, covers), finish, failed)
+
+    def _put_aside(self, sheet: Sheet) -> None:
+        """« Ajouter à une collection » : le pack attend la prochaine collection que le joueur créera ou modifiera."""
+        self.basket[sheet.card.id] = sheet.card.title, sheet.card.author
+        count = len(self.basket)
+        self.banner.show_message(
+            "ok", f"« {sheet.card.title} » est mis de côté ({count} pack{'s' if count > 1 else ''}). Quand vous avez tout, créez la collection, "
+            "ou ouvrez l'une des vôtres pour la modifier.", "Créer une collection", lambda: self.collect(),
+        )
+
+    def collect(self, sheet: Sheet | None = None) -> None:
+        """Crée une collection, ou modifie celle-ci."""
+        api = self.api
+        if api is not None and not self.ctx.busy:
+            self.bar.run(mine_job(api), lambda cards: self._compose(cards, sheet), self._on_failed)
+
+    def _compose(self, mine: list[Card], sheet: Sheet | None) -> None:
+        aside = [(pack_id, *names) for pack_id, names in self.basket.items()]
+        groups = {
+            "Mis de côté": aside,
+            "Dans la collection": [(c.id, c.title, c.author) for c in sheet.members] if sheet is not None else [],
+            "Mes publications": [(c.id, c.title, c.author) for c in mine if not c.collection],
+            "Packs installés": [(p.published, p.title, p.author) for p in installed_packs(self.ctx.data_dir) if p.published],
+        }
+        members = ([c.id for c in sheet.members] if sheet is not None else []) + [pack_id for pack_id, *_names in aside]
+        base = Collection(
+            sheet.card.title if sheet else "", sheet.card.author if sheet else "", sheet.description if sheet else "", members, sheet.card.id if sheet else "",
+        )
+        if sum(map(len, groups.values())) < 2:
+            self.banner.show_message("info", "Il faut au moins deux packs publiés pour faire une collection. Publiez les vôtres, ou ajoutez ceux d'autres joueurs depuis leur fiche.")
+            return
+        dialog = CollectionDialog(self.ctx, groups, base, self)
+        accepted, made = self._run_dialog(dialog), dialog.collection
+        dialog.deleteLater()
+        api = self.api
+        if accepted and made is not None and api is not None:
+            self.bar.run(covers_job(api, made.members), lambda images: self._send_collection(made, images), self._on_failed)
+
+    def _send_collection(self, collection: Collection, images: list[QImage]) -> None:
+        picture = cover(images)
+        self._publish([], collection, [encoded(picture)] if picture is not None else [], collection.title)
+
+    def _confirm_withdrawal(self, title: str) -> bool:
+        """Boîte de dialogue (remplacée dans les tests)."""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("Retirer du Workshop communautaire")
+        box.setText(f"Retirer « {title} » ?")
+        box.setInformativeText("La fiche et ses fichiers seront effacés du serveur. Ceux qui ont déjà installé le pack le gardent.")
+        yes = box.addButton("Retirer", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Annuler", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        return box.clickedButton() is yes
+
+    def _withdraw(self, sheet: Sheet) -> None:
+        api = self.api
+        if api is None or not self._confirm_withdrawal(sheet.card.title):
+            return
+
+        def finish(_result: object) -> None:
+            self.banner.show_message("ok", f"« {sheet.card.title} » a été retiré du Workshop communautaire.")
+            self.refresh()
+
+        self.bar.run(withdraw_job(api, sheet.card.id), finish, self._on_failed)

@@ -78,9 +78,11 @@ class ImportPage(QWidget):
         self.none_button = make_button("Ne rien inclure", "link")
         self.fill_button = make_button("", "link")
         self.models_button = make_button("", "link")
+        self.decor_button = make_button("Garder le décor de certaines images…", "link")
+        self.decor_button.clicked.connect(panel.choose_kept)
         self.remove_box = QCheckBox("Supprimer automatiquement le fond des images")
         self.remove_box.setChecked(panel.ctx.settings.remove_background)
-        for widget in (self.remove_box, self.all_button, self.none_button, self.fill_button, self.models_button):
+        for widget in (self.remove_box, self.decor_button, self.all_button, self.none_button, self.fill_button, self.models_button):
             tools.addWidget(widget)
         tools.addStretch(1)
         root.addWidget(self.tools)
@@ -119,7 +121,8 @@ class ImportPage(QWidget):
         self.area.picked.connect(lambda key: self.pick(key) if isinstance(key, Slot) else self.pick_for(key))
         self.area.included.connect(self.include)
         self.area.backdropKept.connect(lambda key, on: panel.keep_backdrop(self._draft(key).photo, on))
-        self.area.backdropRequested.connect(lambda key: panel.review_backdrop(self._draft(key).photo))
+        self.area.backdropRequested.connect(self._retouch)
+        self.area.framingRequested.connect(self.adjust)
         panel.ctx.busyChanged.connect(lambda _busy: self._refresh_footer())
 
     def _draft(self, key: Slot | Draft) -> Draft:
@@ -256,7 +259,7 @@ class ImportPage(QWidget):
     # ------------------------------------------------------------------ cartes
 
     def rebuild(self) -> None:
-        bar = self.area.scroll.verticalScrollBar()
+        bar = self.area.view.verticalScrollBar()
         place = bar.value()
         self.area.clear()
         target, loose, missing = self._panel.sheet.target, self._loose(), self._missing()
@@ -279,7 +282,7 @@ class ImportPage(QWidget):
         ready = bool(target.images)  # sinon : aucun personnage choisi, ou sprites introuvables
         self.empty.setText(START if ready else self._panel.empty.text())
         self._stack.setCurrentIndex(1 if self.pool and ready else 0)
-        self.area.scroll.widget().layout().activate()
+        self.area.view.widget().layout().activate()
         bar.setValue(place)
         for key in self.area.cards:
             self._refresh_card(key)
@@ -312,7 +315,8 @@ class ImportPage(QWidget):
         if isinstance(key, Draft):
             found = self._panel.renderer.get(None, key.source)
             card.show_loose(found.shown if found else None, key.name)
-            card.show_photo(key.photo)
+            card.show_photo(key.photo, found.seen.transparent if found is not None and found.seen is not None else None)
+            card.show_framing(False)
             return
         draft = self.pairs.get(key)
         found = self._panel.renderer.get(key, draft.source) if draft is not None else None
@@ -328,7 +332,9 @@ class ImportPage(QWidget):
             sheet.look.originals.get(key), found.shown if found else None, draft.name if draft else "",
             included=key in self.included, usable=draft is not None and not (found and found.error), note=note,
         )
-        card.show_photo(draft.photo if draft else None)
+        seen = found.seen if found is not None else None
+        card.show_photo(draft.photo if draft else None, seen.transparent if seen is not None else None)
+        card.show_framing(found is not None and not found.error)
 
     def _refresh_footer(self) -> None:
         count = len(self.included)
@@ -337,6 +343,7 @@ class ImportPage(QWidget):
         loose = len(self._loose()) if self._from_pc else 0
         self.tools.setVisible(bool(self.pool))
         self.remove_box.setVisible(self._from_pc)
+        self.decor_button.setVisible(self._from_pc and sum(bool(d.photo and d.photo.cut) for d in self.pool) > 1)
         self.all_button.setVisible(len(self.included) < len(self.pairs))
         self.none_button.setVisible(bool(self.included))
         first, missing = self._filler(), [s for s in self._missing() if s.is_expression]
@@ -379,7 +386,7 @@ class ImportPage(QWidget):
             self.included &= set(self.pairs)
             self.rebuild()
             return
-        draft.source = photo.source()
+        self._panel.refresh_source(photo)
         for key in [draft, *(slot for slot, d in self.pairs.items() if d is draft)]:
             self._refresh_card(key)
         self.request_previews()
@@ -414,6 +421,18 @@ class ImportPage(QWidget):
             self.pairs |= {slot: draft for slot in slots}
             self.included |= slots
             self.rebuild()
+
+    def _retouch(self, key: Slot | Draft) -> None:
+        if self._panel.retouch_draft(key if isinstance(key, Slot) else None, self._draft(key)):
+            self._refresh_card(key)
+            self.request_previews()
+
+    def adjust(self, slot: Slot) -> None:
+        """Taille et place de cette image, avant même de la préparer."""
+        if slot in self.pairs:
+            others = {s: d for s, d in self.pairs.items() if s != slot and s in self.included}
+            if self._panel.edit_framing(slot, self.pairs[slot], others):
+                self.request_previews()
 
     def include(self, slot: Slot, on: bool) -> None:
         if slot in self.pairs:
@@ -471,7 +490,7 @@ class ImportPage(QWidget):
         found = self._panel.renderer.get(slot, draft.source)
         return Pair(
             sheet.target.title(slot), sheet.look.originals.get(slot), found.shown if found else None, draft.name,
-            has_original=slot in sheet.target.images, included=slot in self.included,
+            has_original=slot in sheet.target.images, included=slot in self.included, adjustable=True,
         )
 
     def full_job(self, slot: Slot) -> Job | None:

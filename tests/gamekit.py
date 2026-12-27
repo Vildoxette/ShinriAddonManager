@@ -113,15 +113,30 @@ def model_files(stem: str, spec: ModelSpec | None = None, *, phy: bool = True, m
     return files
 
 
+def person(across: float, down: float) -> bool:
+    """Silhouette d'un personnage debout, dans un rectangle dont les côtés vont de 0 à 1 : tête, cou, buste, deux jambes."""
+    side = abs(across - 0.5)
+    if down < 0.2:
+        return (side / 0.22) ** 2 + ((down - 0.1) / 0.1) ** 2 <= 1.05
+    if down < 0.24:
+        return side <= 0.1
+    if down < 0.62:
+        return side <= 0.48 - 0.3 * abs(down - 0.36)
+    return 0.07 <= side <= (0.3 if down < 0.97 else 0.26)
+
+
 def make_vtf(width: int, height: int, colour: tuple[int, int, int, int], *, margin: int = 0) -> bytes:
-    """Texture BGRA8888 sans réductions : un rectangle de couleur, entouré d'un bord transparent."""
+    """Texture BGRA8888 sans réductions : un rectangle de couleur ou, avec une marge, un personnage sur fond transparent."""
     blue, green, red, alpha = colour[2], colour[1], colour[0], colour[3]
-    rows = []
-    for y in range(height):
-        inside = margin <= y < height - margin
-        rows.append(b"".join(
-            bytes((blue, green, red, alpha)) if inside and margin <= x < width - margin else bytes(4) for x in range(width)
-        ))
+    ink, across, down = bytes((blue, green, red, alpha)), width - 2 * margin, height - 2 * margin
+
+    def seen(x: int, y: int) -> bool:
+        if not margin:
+            return True
+        inside = 0 <= x - margin < across and 0 <= y - margin < down
+        return inside and person((x - margin + 0.5) / across, (y - margin + 0.5) / down)
+
+    rows = [b"".join(ink if seen(x, y) else bytes(4) for x in range(width)) for y in range(height)]
     head = bytearray(80)
     head[:4] = b"VTF\0"
     struct.pack_into("<iiiHHIHH", head, 4, 7, 2, 80, width, height, 0x2300, 1, 0)
@@ -218,16 +233,22 @@ def cached_script(folder: Path, name: str, text: str) -> None:
 # --------------------------------------------------------------------------- images du joueur
 
 
-def png(width: int, height: int, colour: tuple[int, int, int], *, transparent: bool = True, suffix: str = "PNG") -> bytes:
-    """Dessin du joueur : un rectangle de couleur sur fond transparent (ou blanc)."""
+def png(
+    width: int, height: int, colour: tuple[int, int, int], *, transparent: bool = True, suffix: str = "PNG",
+    margins: tuple[int, int, int, int] = (0, 0, 0, 0),
+) -> bytes:
+    """Dessin du joueur : un personnage de couleur, sur fond transparent ou blanc, plus d'éventuelles marges vides."""
     from PySide6.QtCore import QBuffer, QByteArray, QIODevice
-    from PySide6.QtGui import QColor, QImage, QPainter
+    from PySide6.QtGui import QColor, QImage
 
-    image = QImage(width, height, QImage.Format.Format_ARGB32)
+    left, top, right, bottom = margins
+    image = QImage(width + left + right, height + top + bottom, QImage.Format.Format_ARGB32)
     image.fill(QColor(0, 0, 0, 0) if transparent else QColor("white"))
-    painter = QPainter(image)
-    painter.fillRect(width // 4, height // 8, width // 2, height - height // 8, QColor(*colour))
-    painter.end()
+    ink, across, down = QColor(*colour), width / 2, height - height // 8
+    for y in range(height // 8, height):
+        for x in range(width // 4, width - width // 4):
+            if person((x - width // 4 + 0.5) / across, (y - height // 8 + 0.5) / down):
+                image.setPixelColor(x + left, y + top, ink)
     data = QByteArray()
     buffer = QBuffer(data)
     buffer.open(QIODevice.OpenModeFlag.WriteOnly)
@@ -238,3 +259,68 @@ def png(width: int, height: int, colour: tuple[int, int, int], *, transparent: b
 def snapshot(folder: Path) -> dict[str, bytes]:
     """Contenu exact d'un dossier, pour vérifier qu'il n'a pas changé."""
     return {p.relative_to(folder).as_posix(): p.read_bytes() for p in sorted(folder.rglob("*")) if p.is_file()}
+
+
+# --------------------------------------------------------------------------- autres ressources du jeu
+
+SOUNDS_PACKAGE = "2560008589"
+UI_PACKAGE = "2552662220"
+VOICE = "sound/dro/voice/autogames/dro_monokuma_broadcast_breaktime_1.mp3"
+VOICE_EN = "sound/dro/voice/en/autogames/st_monokuma_broadcast_breaktime_1.mp3"
+MUSIC = "sound/dro/bgm/dr_1/class_trial_crossdebate/rebuttal_kaguya.mp3"
+STEP = "sound/actions/search/search1.wav"
+CLICK = "sound/lobby/button_click.ogg"
+HUD = "materials/dro/sprites/hud2/stats/apple_icon.png"
+HUD_UHD = "materials/dro/sprites/hud2_uhd/stats/apple_icon.png"
+PANEL = "materials/dro/sprites/class_trial_vote/bg.png"
+ITEM = "materials/dro/icons/semi_real/weapon_bow.vtf"
+ITEM_PNG = "materials/dro/icons/semi_real/weapon_bow.png"
+
+
+def sound(
+    seconds: float = 0.5, *, rate: int = 44100, channels: int = 2, kind: str = "MP3", level: float = 0.3, pitch: float = 440.0
+) -> bytes:
+    """Note tenue."""
+    import io
+
+    import numpy as np
+    import soundfile
+
+    time = np.arange(round(seconds * rate)) / rate
+    wave = (level * np.sin(2 * np.pi * pitch * time)).astype(np.float32)
+    buffer = io.BytesIO()
+    subtype = {"MP3": "MPEG_LAYER_III", "OGG": "VORBIS"}.get(kind, "PCM_16")
+    soundfile.write(buffer, np.stack([wave] * channels, axis=1), rate, format=kind, subtype=subtype)
+    return buffer.getvalue()
+
+
+def plate(width: int, height: int, colour: str, box: tuple[int, int, int, int] | None = None, suffix: str = "PNG") -> bytes:
+    """Rectangle de couleur : toute l'image, ou seulement ``box`` (gauche, haut, droite, bas) sur fond transparent."""
+    from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+    from PySide6.QtGui import QColor, QImage, QPainter
+
+    image = QImage(width, height, QImage.Format.Format_ARGB32)
+    image.fill(QColor(colour) if box is None else QColor(0, 0, 0, 0))
+    if box is not None:
+        painter = QPainter(image)
+        painter.fillRect(box[0], box[1], box[2] - box[0], box[3] - box[1], QColor(colour))
+        painter.end()
+    data = QByteArray()
+    buffer = QBuffer(data)
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    image.save(buffer, suffix)
+    return bytes(data.data())
+
+
+def install_resources(steam: FakeSteam) -> None:
+    """Ajoute des musiques, des sons et des images d'interface au contenu officiel de ce faux jeu."""
+    steam.add_gma(SOUNDS_PACKAGE, {
+        VOICE: sound(0.4), VOICE_EN: sound(0.5), MUSIC: sound(1.0), STEP: sound(0.2, channels=1, kind="WAV", rate=22050),
+        CLICK: sound(0.2, kind="OGG", level=0.1),
+    }, title="Sounds @ ST")
+    steam.add_gma(UI_PACKAGE, {
+        HUD: plate(40, 40, "#30c030", (10, 5, 30, 35)), HUD_UHD: plate(160, 160, "#30c030", (40, 20, 120, 140)),
+        PANEL: plate(120, 60, "#202040"), ITEM: make_vtf(64, 64, (200, 30, 30, 255), margin=8),
+        ITEM_PNG: plate(64, 64, "#c81e1e", (8, 8, 56, 56)),
+        "materials/dro/sprites/hud2/frame_n.vtf": make_vtf(8, 8, (128, 128, 255, 255)),
+    }, title="UI @ ST")

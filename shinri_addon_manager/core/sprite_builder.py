@@ -3,22 +3,27 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
-from typing import Collection, Iterable, Union
+from dataclasses import dataclass, replace
+from pathlib import PurePath
+from typing import Collection, Iterable, Mapping, Union
 
 from PySide6.QtGui import QImage
 
 from .characters import Character, Outfit
 from .content import Content
 from .errors import InstallError, SamError
+from .figure import EYES, Figure, find_figure
 from .folder_swap import Payload
 from .game_files import GameFiles
 from .images import (
-    Box, cover_image, fit_image, fit_zoom, from_rgba, has_transparency, head_icon, opaque_box, read_image, shrink, to_png,
-    to_rgba,
+    Box, from_rgba, has_transparency, head_box, head_icon, opaque_box, read_image, shrink, to_png, to_rgba, without_dust,
 )
 from .models import Issue
-from .replacements import Origin, SpriteChange
+from .placement import (
+    Framing, Measure, Placement, Tweak, Usual, around, as_drawn, automatic, contained, covering, fitted, measure, paint,
+    untouched,
+)
+from .replacements import Origin, SpriteChange, describe_slots
 from .reporter import CancelToken, Reporter
 from .sprites import TALL, Slot, SpriteFolder, complete_debate, roles
 from .store import now_iso
@@ -28,8 +33,18 @@ log = logging.getLogger("sam.sprites")
 
 DEFAULT_SIZE = (1024, 1024)
 BLURRY_ZOOM = 2.2
-_SAMPLE = 512  # taille de la réduction examinée pour connaître la silhouette d'origine
+_SAMPLE = 512  # taille de la réduction examinée pour connaître la place du personnage d'origine
+_SAMPLES = 7  # expressions examinées pour connaître sa place habituelle
 _CUT_OUT = {"ct_sprite", "scrum_sprite", "vote_sprite"}  # sprites qui doivent être détourés
+_BUSTS = {"ct_argue", "ct_objection"}  # visage et buste, dans un cadre carré
+_FACES = {"ct_spriteico", "vote_ico", "ct_hudico", "hud_ico"}  # petites icônes : le visage seul
+_CROPPED = 0.012  # part du cadre qui peut dépasser sans que cela se remarque
+_BAND_BOTTOM = 0.87  # bas de la bande que le jeu montre pendant une interruption
+
+
+def family_of(origin: Origin) -> str:
+    """Images du même pack ou du même dossier : en général, un seul et même personnage."""
+    return origin.workshop_id or str(PurePath(origin.detail.replace("\\", "/")).parent).casefold()
 
 
 @dataclass(frozen=True)
@@ -40,6 +55,7 @@ class SpriteSource:
     origin: Origin
     kind: str = ""  # rôle d'origine de l'image dans son addon (« ct_sprite »…), si on le connaît
     relief: tuple[Content, str] | None = None  # carte de relief fournie avec elle
+    composed: bool = False  # sprite de procès déjà cadré par l'auteur du pack : on garde sa composition
 
     def read(self) -> bytes:
         return self.data if isinstance(self.data, bytes) else self.data[0].read(self.data[1])
@@ -47,6 +63,10 @@ class SpriteSource:
     def fits(self, slot: Slot, path: str) -> bool:
         """Déjà préparée pour ce rôle par l'auteur de l'addon : le jeu peut l'utiliser telle quelle."""
         return isinstance(self.data, tuple) and self.data[1].endswith(".vtf") and path.endswith(".vtf") and self.kind == slot.kind
+
+    @property
+    def family(self) -> str:
+        return family_of(self.origin)
 
 
 @dataclass(frozen=True)
@@ -64,7 +84,38 @@ class Reference:
 
     info: VtfInfo | None
     size: tuple[int, int]
-    silhouette: Box | None
+    figure: Figure | None  # None : inconnue, ou image avec décor
+
+
+@dataclass(frozen=True)
+class Proof:
+    """Épreuve : l'image telle que le jeu l'affichera."""
+
+    image: QImage
+    seen: Preview
+    framing: Framing | None = None  # None : fichier de l'addon, utilisé tel quel
+
+    @property
+    def blurry(self) -> bool:
+        return self.framing is not None and self.framing.placement.zoom > BLURRY_ZOOM
+
+    @property
+    def cropped(self) -> tuple[bool, bool]:
+        """(coupée sur les côtés, coupée en haut) par le cadre."""
+        if self.framing is None or self.seen.box is None or not self.seen.transparent:
+            return False, False
+        placement = self.framing.placement
+        left, top, right, _bottom = placement.beyond(self.seen.box)
+        return max(left, right) > _CROPPED * placement.size[1], top > _CROPPED * placement.size[1]
+
+
+@dataclass
+class _Opened:
+    """Image du joueur, lue et mesurée."""
+
+    image: QImage
+    seen: Preview
+    figure: Figure | None
 
 
 def load_preview(content: Content, path: str, side: int) -> QImage:
@@ -107,7 +158,7 @@ def icon_of(slot: Slot) -> Slot | None:
 
 
 class SpriteBuilder:
-    """Convertit des images pour une tenue précise, aux dimensions de ses sprites d'origine."""
+    """Convertit des images pour une tenue précise, dans le cadre exact de ses sprites d'origine."""
 
     def __init__(
         self,
@@ -116,26 +167,35 @@ class SpriteBuilder:
         outfit: Outfit,
         reporter: Reporter | None = None,
         cancel: CancelToken | None = None,
+        company: Mapping[str, Iterable[Measure]] | None = None,
     ) -> None:
+        """``company`` : images déjà placées du même personnage, par famille (voir ``SpriteSource.family``)."""
         self._game = game
         self._characters = list(characters)
         self._reporter = reporter or Reporter()
         self._cancel = cancel or CancelToken()
+        self._company = {family: list(measures) for family, measures in (company or {}).items()}
+        self._opened: dict[tuple[int, int], _Opened] = {}
+        self._usual: Usual | None = None
         self.target: SpriteFolder = roles(outfit.sprites, game.under(outfit.sprites)) if outfit.sprites else SpriteFolder("")
-        self._references: dict[Slot, Reference] = {}
 
     # ------------------------------------------------------------------ image d'origine
 
     def _reference(self, slot: Slot) -> Reference:
-        if slot not in self._references:
-            self._references[slot] = self._measure(slot)
-        return self._references[slot]
-
-    def _measure(self, slot: Slot) -> Reference:
         """Réglages à reprendre : ceux de l'image remplacée, sinon ceux de la même image chez un autre personnage."""
         path = self.target.images.get(slot) or self._elsewhere(slot)
         if path is None:
             return Reference(None, DEFAULT_SIZE, None)
+        known = self._game.measures.get(path)
+        if not isinstance(known, Reference):
+            known = self._game.measures[path] = self._measure(path)
+        return known
+
+    def frame_size(self, slot: Slot) -> tuple[int, int]:
+        """Dimensions du cadre du jeu à cet emplacement."""
+        return self._reference(slot).size
+
+    def _measure(self, path: str) -> Reference:
         source = self._game.source(path)
         assert source is not None
         try:
@@ -145,7 +205,8 @@ class SpriteBuilder:
             log.warning("Image d'origine illisible : %s (%s)", path, exc.message)
             return Reference(None, DEFAULT_SIZE, None)
         size = (info.width, info.height) if info else (image.width(), image.height())
-        return Reference(info, size, _scaled(opaque_box(image), image, size))
+        figure = find_figure(image) if has_transparency(image) else None
+        return Reference(info, size, figure.scaled(size) if figure is not None else None)
 
     def _elsewhere(self, slot: Slot) -> str | None:
         for character in self._characters:
@@ -155,28 +216,132 @@ class SpriteBuilder:
                 return images[slot]
         return None
 
-    def render(self, slot: Slot, source: SpriteSource, side: int) -> tuple[QImage, Preview]:
-        """(image telle que le jeu l'affichera, caractéristiques de celle du joueur). ``side`` : plus grand côté voulu."""
-        image, seen = open_picture(source, side)
-        if source.fits(slot, self.target.file_for(slot)):
-            return shrink(image, side), seen
-        if seen.box is None:
-            raise InstallError(f"« {source.origin.label} » est entièrement transparente : choisissez une autre image.")
-        reference = self._reference(slot)
-        scale = min(1.0, side / max(reference.size))
-        return self._place(slot, image, seen.transparent, reference, scale), seen
+    def _usual_place(self, slot: Slot, reference: Reference) -> Usual:
+        """Place habituelle du personnage. Pour une expression, on en regarde plusieurs : la pose de l'une d'elles peut
+        être particulière."""
+        if slot.is_expression:
+            if self._usual is None:
+                slots = self.target.expressions
+                step = max(1, len(slots) // _SAMPLES)
+                figures = [self._reference(s).figure for s in slots[::step][:_SAMPLES]]
+                known = [f for f in figures if f is not None and f.size == reference.size]
+                self._usual = Usual.of(known) if known else Usual.standing(reference.size)
+            if self._usual.size == reference.size:
+                return self._usual
+        return Usual.of([reference.figure]) if reference.figure is not None else Usual.standing(reference.size)
+
+    # ------------------------------------------------------------------ image du joueur
+
+    def _open(self, source: SpriteSource, side: int) -> _Opened:
+        """Lève SamError si l'image est illisible ou vide."""
+        key = id(source), side
+        if key not in self._opened:
+            image, seen = open_picture(source, side)
+            if seen.box is None:
+                raise InstallError(f"« {source.origin.label} » est entièrement transparente : choisissez une autre image.")
+            image = shrink(image, side)
+            figure = None
+            if seen.transparent:
+                image = without_dust(image)
+                figure = find_figure(image)
+            self._opened[key] = _Opened(image, seen, figure.scaled(seen.size) if figure is not None else None)
+        return self._opened[key]
+
+    def study(self, choices: Iterable[tuple[Slot, SpriteSource]], side: int = 1 << 16) -> None:
+        """Mesure ces images avant de les placer : celles d'un même personnage auront toutes la même taille en jeu."""
+        found: dict[str, list[Measure]] = {}
+        seen: set[int] = set()
+        for slot, source in choices:
+            if self._cancel.cancelled:
+                return
+            if slot.kind not in TALL or id(source) in seen or source.fits(slot, self.target.file_for(slot)):
+                continue
+            seen.add(id(source))
+            try:
+                opened = self._open(source, side)
+            except (SamError, OSError):
+                continue  # l'erreur sera expliquée quand on voudra la placer
+            if opened.figure is not None:
+                found.setdefault(source.family, []).append(measure(opened.figure))
+        for family, measures in found.items():
+            self._company.setdefault(family, []).extend(measures)
+
+    def frame(self, slot: Slot, source: SpriteSource, tweak: Tweak | None = None, side: int = 1 << 16) -> Framing:
+        """Cadrage automatique de cette image à cet emplacement."""
+        opened, reference = self._open(source, side), self._reference(slot)
+        known = measure(opened.figure) if slot.kind in TALL and opened.figure is not None else None
+        if slot.kind in TALL:
+            auto = self._in_full(slot, source, opened, reference, known)
+        elif source.kind == slot.kind:
+            auto = untouched(opened.seen.size, reference.size)  # dessinée pour cet emplacement par l'auteur du pack
+        elif opened.figure is None:
+            auto = covering(opened.seen.size, reference.size)  # image avec décor : elle occupe tout le cadre
+        elif slot.kind in _BUSTS:
+            auto = self._as_bust(slot, opened.figure, reference)
+        elif slot.kind in _FACES:
+            auto = around(self._scaled_head(opened), reference.size)
+        else:
+            box = reference.figure.box if reference.figure is not None else (0, 0, *reference.size)
+            auto = fitted(opened.figure.box, box, reference.size)
+        if tweak is None and source.composed and slot.kind in TALL:
+            tweak = as_drawn(opened.seen.size, reference.size).tweak_from(auto)
+        return Framing(auto, tweak or Tweak(), known)
+
+    def _in_full(
+        self, slot: Slot, source: SpriteSource, opened: _Opened, reference: Reference, known: Measure | None
+    ) -> Placement:
+        """Sprite de procès : personnage en pied."""
+        usual = self._usual_place(slot, reference)
+        if opened.figure is None:  # image avec décor : elle reste entière
+            return contained(opened.seen.size, reference.size, max(0.0, usual.eyes - EYES * usual.head), usual.floor)
+        company = self._company.get(source.family) or [known or measure(opened.figure)]
+        return automatic(opened.figure, reference.figure, usual, company)
 
     @staticmethod
-    def _place(slot: Slot, image: QImage, transparent: bool, reference: Reference, scale: float = 1.0) -> QImage:
-        """Cadre l'image comme celle qu'elle remplace : même taille à l'écran, même point d'appui."""
-        size = max(1, round(reference.size[0] * scale)), max(1, round(reference.size[1] * scale))
-        if not transparent and slot.kind not in TALL:
-            return cover_image(image, size)  # image avec décor : elle occupe tout le cadre
-        box = reference.silhouette
-        silhouette = None if box is None else tuple(round(v * scale) for v in box)
-        if silhouette is not None and (silhouette[2] <= silhouette[0] or silhouette[3] <= silhouette[1]):
-            silhouette = None
-        return fit_image(image, size, silhouette).image  # type: ignore[arg-type]
+    def _as_bust(slot: Slot, figure: Figure, reference: Reference) -> Placement:
+        """Interruption, objection : le visage prend la place de celui de l'image d'origine."""
+        width, height = reference.size
+        original = reference.figure
+        if original is not None and not 0.14 * height <= original.head.size <= 0.6 * height:
+            original = None  # composition dont on ne sait pas lire le visage
+        usual = Usual.of([original]) if original is not None else Usual(
+            reference.size, 0.36 * height, float(height), 0.34 * height, width / 2 + 0.15 * height, True
+        )
+        bottom = _BAND_BOTTOM * height if slot.kind == "ct_argue" else float(height)
+        return automatic(figure, original, replace(usual, cut=True), (), bottom)
+
+    @staticmethod
+    def _scaled_head(opened: _Opened) -> Box:
+        found = _scaled(head_box(opened.image), opened.image, opened.seen.size)
+        assert found is not None
+        return found
+
+    def render(
+        self, slot: Slot, source: SpriteSource, side: int, tweak: Tweak | None = None, framing: Framing | None = None
+    ) -> Proof:
+        """Ce que le jeu affichera. ``side`` : plus grand côté voulu. ``framing`` : cadrage déjà connu."""
+        if tweak is None and framing is None and source.fits(slot, self.target.file_for(slot)):
+            image, seen = open_picture(source, side)
+            return Proof(shrink(image, side), seen)
+        opened = self._open(source, side)
+        framing = framing or self.frame(slot, source, tweak, side)
+        placement = framing.placement
+        reduced = placement.scaled(min(1.0, side / max(placement.size)))
+        shown = reduced.of_source(opened.image.width() / opened.seen.size[0])
+        return Proof(paint(opened.image, shown, crisp=slot.kind in TALL), opened.seen, framing)
+
+    def stage(
+        self, slot: Slot, source: SpriteSource, side: int, framing: Framing | None = None
+    ) -> tuple[Figure | None, QImage, Preview, Framing, Placement | None]:
+        """De quoi régler le cadrage à la main : (repères de l'original, image du joueur, ses caractéristiques, cadrage,
+        cadrage voulu par l'auteur du pack). Le cadrage part du placement automatique, même pour une image prête à l'emploi."""
+        opened, reference = self._open(source, side), self._reference(slot)
+        size = opened.seen.size
+        drawn = as_drawn(size, reference.size) if slot.kind in TALL else untouched(size, reference.size)
+        ours = framing or self.frame(slot, source, None, side)
+        if framing is None and source.fits(slot, self.target.file_for(slot)):
+            ours = Framing(ours.auto, drawn.tweak_from(ours.auto), ours.measure)
+        return reference.figure, opened.image, opened.seen, ours, drawn if source.kind == slot.kind else None
 
     # ------------------------------------------------------------------ ce qui va changer
 
@@ -199,62 +364,71 @@ class SpriteBuilder:
                 changes.append(SpriteChange(icon, self.target.images[icon], origin, now_iso(), follows=slot.key))
         return changes
 
-    def check(self, choices: dict[Slot, SpriteSource], previews: dict[int, Preview]) -> list[Issue]:
-        """Ce qui risque de décevoir en jeu. ``previews`` : miniature de chaque source, par ``id(source)``."""
+    def check(self, choices: dict[Slot, SpriteSource], proofs: Mapping[Slot, Proof]) -> list[Issue]:
+        """Ce qui risque de décevoir en jeu."""
         issues: list[Issue] = []
-        for slot, source in sorted(choices.items(), key=lambda item: item[0].order):
-            seen = previews.get(id(source))
-            if seen is None:
-                continue
-            if seen.box is None:
-                issues.append(Issue("warn", f"« {source.origin.label} » est entièrement transparente : elle sera invisible."))
-                continue
-            if not seen.transparent and slot.kind in _CUT_OUT:
-                issues.append(Issue(
-                    "warn",
-                    f"« {source.origin.label} » a gardé son fond : un rectangle apparaîtra derrière le personnage.",
-                ))
-            if not source.fits(slot, self.target.file_for(slot)):
-                reference = self._reference(slot)
-                if fit_zoom(seen.box, reference.size, reference.silhouette) > BLURRY_ZOOM:
-                    issues.append(Issue(
-                        "info", f"« {source.origin.label} » est petite ({seen.size[0]} × {seen.size[1]}) : elle paraîtra floue."
-                    ))
+        known = {slot: proofs[slot] for slot in sorted(choices, key=lambda s: s.order) if slot in proofs}
+        for slot, proof in known.items():
+            label = choices[slot].origin.label
+            if proof.seen.box is None:
+                issues.append(Issue("warn", f"« {label} » est entièrement transparente : elle sera invisible."))
+            elif not proof.seen.transparent and slot.kind in _CUT_OUT:
+                issues.append(Issue("warn", f"« {label} » a gardé son fond : un rectangle apparaîtra derrière le personnage."))
+            elif proof.blurry:
+                size = proof.seen.size
+                issues.append(Issue("info", f"« {label} » est petite ({size[0]} × {size[1]}) : elle paraîtra floue."))
+        sides = [slot for slot, proof in known.items() if proof.cropped[0]]
+        wide = [slot for slot in sides if known[slot].framing.tweak.wide]
+        for slots, advice in (([s for s in sides if s not in wide], ", sauf si vous élargissez leur cadre"), (wide, "")):
+            if slots:
+                which = "Plus large que le cadre du jeu, même élargi" if slots is wide else "Plus large que le cadre du jeu"
+                issues.append(Issue("info", f"{which} : {describe_slots(slots, self.target)}. Ce qui dépasse sera coupé{advice}."))
+        above = [slot for slot, proof in known.items() if proof.cropped[1]]
+        if above:
+            issues.append(Issue("info", f"Coupé en haut par le cadre du jeu : {describe_slots(above, self.target)}."))
         return list(dict.fromkeys(issues))
 
     # ------------------------------------------------------------------ conversion
 
     def build(
         self, choices: dict[Slot, SpriteSource], *, icons: dict[Slot, SpriteSource] | None = None,
-        locked: Collection[Slot] = (),
+        locked: Collection[Slot] = (), framings: Mapping[Slot, Framing] | None = None,
     ) -> tuple[list[SpriteChange], dict[str, Payload]]:
-        """(changements, fichiers à écrire)."""
-        sources = (icons or {}) | complete_debate(choices, self.target)
+        """(changements, fichiers à écrire). ``framings`` : cadrages déjà montrés au joueur, repris à l'identique."""
+        framings = dict(framings or {})
+        whole = complete_debate(choices, self.target)
+        sources = (icons or {}) | whole
         changes: list[SpriteChange] = []
         files: dict[str, Payload] = {}
         converted: dict[str, QImage] = {}
+        self.study([(slot, source) for slot, source in whole.items() if slot not in framings])
         outline = self.outline(choices, icons=icons, locked=locked)
         for index, change in enumerate(outline):
             self._cancel.raise_if_cancelled()
             self._reporter.progress(index / len(outline), f"Conversion : {change.slot.label}")
+            framing = None
             if change.slot not in sources:  # petite icône à découper dans la nouvelle expression
                 main = Slot.parse(change.follows)
                 assert main is not None
                 picture = converted.get(change.follows) or read_image(sources[main].read())
                 written = self._write(change.slot, head_icon(picture, self._reference(change.slot).size))
             else:
-                written, image = self._convert(change.slot, sources[change.slot])
+                source = sources[change.slot]
+                written, image, framing = self._convert(change.slot, source, framings.get(change.slot))
                 if image is not None:
                     converted[change.slot.key] = image
+                self._opened.pop((id(source), 1 << 16), None)  # une image en pleine définition pèse lourd
             files |= written
             extra = tuple(path for path in written if path != change.path)
-            changes.append(SpriteChange(change.slot, change.path, change.origin, now_iso(), change.follows, extra))
+            changes.append(replace(change, applied_at=now_iso(), extra=extra, framing=framing))
         return changes, files
 
-    def _convert(self, slot: Slot, source: SpriteSource) -> tuple[dict[str, Payload], QImage | None]:
-        """(fichiers à écrire, image convertie si elle a dû l'être)."""
+    def _convert(
+        self, slot: Slot, source: SpriteSource, framing: Framing | None
+    ) -> tuple[dict[str, Payload], QImage | None, Framing | None]:
+        """(fichiers à écrire, image convertie si elle a dû l'être, son cadrage)."""
         path = self.target.file_for(slot)
-        if source.fits(slot, path):
+        if framing is None and source.fits(slot, path):
             assert isinstance(source.data, tuple)
             read_info(source.data[0].head(source.data[1], HEAD_SIZE))  # refuse une image abîmée
             files: dict[str, Payload] = {path: source.data}
@@ -263,12 +437,9 @@ class SpriteBuilder:
                 files[relief or f"{path.removesuffix('.vtf')}_n.vtf"] = source.relief
             elif relief is not None:
                 files[relief] = flat_normal_map()
-            return files, None
-        image = read_image(source.read())
-        if opaque_box(image) is None:
-            raise InstallError(f"« {source.origin.label} » est entièrement transparente : choisissez une autre image.")
-        fitted = self._place(slot, image, has_transparency(image), self._reference(slot))
-        return self._write(slot, fitted), fitted
+            return files, None, None
+        proof = self.render(slot, source, 1 << 16, framing=framing)
+        return self._write(slot, proof.image), proof.image, proof.framing
 
     def _write(self, slot: Slot, image: QImage) -> dict[str, Payload]:
         """Fichiers à écrire pour que le jeu affiche cette image à cet emplacement."""

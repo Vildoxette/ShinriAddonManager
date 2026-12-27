@@ -18,6 +18,7 @@ from ..core.updates import AFTER_UPDATE, UPDATE_FAILED
 from ..resources import resource_path
 from .context import AppContext
 from .main_window import MainWindow
+from .single import PackInbox, asked_pack, hand_over
 from .theme import apply_theme
 
 
@@ -44,7 +45,7 @@ def install_excepthook() -> None:
                 None,
                 APP_NAME,
                 f"Une erreur inattendue est survenue :\n{exc}\n\nLes détails ont été enregistrés dans le journal "
-                "(onglet Paramètres → « Ouvrir le journal »).",
+                "(Paramètres → « Ouvrir le journal »).",
             )
         except Exception:  # noqa: BLE001
             pass
@@ -90,16 +91,23 @@ def main(argv: list[str] | None = None) -> int:
     updated_from = argv[argv.index(AFTER_UPDATE) + 1] if AFTER_UPDATE in argv[:-1] else ""
     data_dir.mkdir(parents=True, exist_ok=True)
     lock = QLockFile(str(data_dir / "app.lock"))
+    pack = asked_pack(argv)
     if not lock.tryLock(20000 if updated_from or UPDATE_FAILED in argv else 200):
-        QMessageBox.information(None, APP_NAME, f"{APP_NAME} est déjà ouvert dans une autre fenêtre.")
+        if not hand_over(data_dir, pack):
+            QMessageBox.information(None, APP_NAME, f"{APP_NAME} est déjà ouvert dans une autre fenêtre.")
         return 0
 
     window = MainWindow(build_context())
+    inbox = PackInbox(data_dir, window)
+    inbox.received.connect(window.on_other_launch)
+    if pack is not None:
+        window.open_when_ready(pack)
     if updated_from:
         window.announce_update(updated_from)
     elif UPDATE_FAILED in argv:
         window.announce_failed_update()
     window.show()
     code = app.exec()
+    inbox.close()
     lock.unlock()
     return code

@@ -336,6 +336,6 @@ class StageTracker(QLabel):
             elif position < self._index or key == "done":
                 parts.append(f'<span style="color:{COLORS["ok"]}">✓ {label}</span>')
             else:
-                parts.append(f'<span style="color:{COLORS["amber"]};font-weight:600">● {label}</span>')
+                parts.append(f'<span style="color:{COLORS["accent_text"]};font-weight:600">● {label}</span>')
         separator = f'<span style="color:{COLORS["dim_off"]}">&nbsp;&nbsp;›&nbsp;&nbsp;</span>'
         self.setText(separator.join(parts))

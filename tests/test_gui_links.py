@@ -45,6 +45,7 @@ def open_window(qapp, settings, data_dir) -> MainWindow:
     store = SettingsStore(data_dir / "settings.json")
     store.save(settings)
     window = MainWindow(AppContext(store, InstallStore(data_dir)))
+    window.tabs.setCurrentWidget(window.install_tab)
     window.show()
     assert pump(qapp, lambda: not window.ctx.busy)
     return window
