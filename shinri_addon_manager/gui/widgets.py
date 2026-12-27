@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Callable
 
 from PySide6.QtCore import QRect, QSize, Qt, Signal
@@ -66,6 +67,13 @@ _BREAKABLE = re.compile(r"(?<=«) | (?=[»:;!?])")
 
 def hint_label(text: str = "", *, wrap: bool = True) -> QLabel:
     return text_label(text, "hint", wrap=wrap)
+
+
+def format_date(iso_text: str) -> str:
+    try:
+        return datetime.fromisoformat(iso_text).strftime(tr("%d/%m/%Y %H:%M"))
+    except ValueError:
+        return iso_text or "—"
 
 
 def rule() -> QFrame:

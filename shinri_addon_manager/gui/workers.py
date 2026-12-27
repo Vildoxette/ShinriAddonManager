@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from PySide6.QtCore import QObject, QThread, QTimer, Signal
+from shiboken6 import isValid
 
 from ..core.config import Settings
 from ..core.errors import ConfigError, OperationCancelled, SamError
@@ -25,7 +26,9 @@ from ..core.pipeline import (
     clean_stale_work_dirs,
     recover_interrupted_installs,
 )
+from ..core.pack_store import PackStore
 from ..core.priority import ConflictReport
+from ..core.repair import Repairs, repair_all
 from ..core.reporter import CancelToken, Reporter
 from ..core.safefs import describe_oserror
 from ..core.steam_locator import detect_all
@@ -75,8 +78,8 @@ class JobWorker(QThread):
     sig_done = Signal(object)
     sig_failed = Signal(str)
 
-    def __init__(self, job: Job, parent: QObject | None = None) -> None:
-        super().__init__(parent)
+    def __init__(self, job: Job) -> None:
+        super().__init__()  # sans parent : effacer un thread en marche avec la fenêtre qui l'a lancé arrêterait tout le logiciel
         self._job = job
         self.cancel_token = CancelToken()
         self._reporter = _BridgeReporter(self)
@@ -102,6 +105,31 @@ class JobWorker(QThread):
         self.sig_done.emit(result)
 
 
+def launch(ctx: AppContext, worker: JobWorker, owner: QObject) -> None:
+    """Démarre ce thread et le garde jusqu'à sa fin. Si ``owner`` (la fenêtre qui attend le résultat) disparaît, il s'arrête."""
+
+    def cleanup() -> None:
+        ctx.background.discard(worker)
+        worker.wait()
+        ctx.workers.discard(worker)
+        worker.deleteLater()
+
+    ctx.workers.add(worker)
+    owner.destroyed.connect(worker.request_cancel)
+    worker.finished.connect(cleanup)
+    worker.start()
+
+
+def if_open(owner: QObject, callback: Callable[..., None]) -> Callable[..., None]:
+    """Le résultat n'intéresse plus personne si la fenêtre qui l'attendait a été effacée entre-temps."""
+
+    def call(*args: Any) -> None:
+        if isValid(owner):
+            callback(*args)
+
+    return call
+
+
 def start_job(
     ctx: AppContext,
     job: Job,
@@ -117,35 +145,30 @@ def start_job(
     if not ctx.begin_job():
         return None
     stop_background(ctx)
-    worker = JobWorker(job, parent)
+    worker = JobWorker(job)
     ctx.active_worker = worker
     worker.sig_log.connect(ctx.log)
     if on_item:
-        worker.sig_item.connect(on_item)
+        worker.sig_item.connect(if_open(parent, on_item))
     if on_progress:
-        worker.sig_progress.connect(on_progress)
+        worker.sig_progress.connect(if_open(parent, on_progress))
     if on_stage:
-        worker.sig_stage.connect(on_stage)
+        worker.sig_stage.connect(if_open(parent, on_stage))
 
     def finish_ok(result: Any) -> None:
         ctx.end_job()
-        if on_done:
+        if on_done and isValid(parent):
             on_done(result)
 
     def finish_failed(message: str) -> None:
         ctx.end_job()
         ctx.log("error", message)
-        if on_failed:
+        if on_failed and isValid(parent):
             on_failed(message)
-
-    def cleanup() -> None:
-        worker.wait()
-        worker.deleteLater()
 
     worker.sig_done.connect(finish_ok)
     worker.sig_failed.connect(finish_failed)
-    worker.finished.connect(cleanup)
-    worker.start()
+    launch(ctx, worker, parent)
     return worker
 
 
@@ -166,21 +189,14 @@ def start_background(
     on_item: Callable[[str, str, str, dict], None] | None = None,
 ) -> JobWorker:
     """Lance une lecture en arrière-plan qui ne bloque pas les autres opérations (conflits, pages Steam)."""
-    worker = JobWorker(job, parent)
+    worker = JobWorker(job)
     ctx.background.add(worker)
     if on_failed is not None:
-        worker.sig_failed.connect(on_failed)
+        worker.sig_failed.connect(if_open(parent, on_failed))
     if on_item is not None:
-        worker.sig_item.connect(on_item)
-
-    def cleanup() -> None:
-        ctx.background.discard(worker)
-        worker.wait()
-        worker.deleteLater()
-
-    worker.sig_done.connect(on_done)
-    worker.finished.connect(cleanup)
-    worker.start()
+        worker.sig_item.connect(if_open(parent, on_item))
+    worker.sig_done.connect(if_open(parent, on_done))
+    launch(ctx, worker, parent)
     return worker
 
 
@@ -420,19 +436,30 @@ def detect_job() -> Job:
     return job
 
 
-def startup_job(settings: Settings, store: InstallStore) -> Job:
-    """Au démarrage : restaure ou nettoie les restes d'une installation interrompue, ou d'une mise à jour terminée."""
+@dataclass
+class Recovery:
+    """Ce que le démarrage a remis en état."""
 
-    def job(reporter: Reporter, cancel: CancelToken) -> list[str]:
+    messages: list[str] = field(default_factory=list)
+    repairs: Repairs = field(default_factory=Repairs)  # modèles que le jeu refusait
+
+
+def startup_job(settings: Settings, store: InstallStore) -> Job:
+    """Au démarrage : restaure ou nettoie les restes d'une installation interrompue, ou d'une mise à jour terminée, et répare
+    les modèles que le jeu refuse."""
+
+    def job(reporter: Reporter, cancel: CancelToken) -> Recovery:
         clean_leftovers(store.data_dir / "maj")
         addons = normalize_addons_dir(settings.shinri_addons_dir)
         if addons is None or not addons.is_dir():
-            return []
+            return Recovery()
         clean_stale_work_dirs(addons)
         clean_previews(store.data_dir / "apercus")
         messages = recover_interrupted_installs(addons, store.data_dir / "recovered")
         for message in messages:
             reporter.warning(message)
-        return messages
+        for before in PackStore(store.data_dir).folders():  # ils reviendront en jeu quand un pack sera retiré
+            repair_all(before, cancel)
+        return Recovery(messages, repair_all(addons, cancel))
 
     return job

@@ -16,7 +16,7 @@ from ..i18n import tr
 from .context import AppContext
 from .net import download
 from .widgets import hint_label, make_button, text_label
-from .workers import Job, JobWorker
+from .workers import Job, JobWorker, if_open, launch
 
 log = logging.getLogger("sam.gui")
 
@@ -80,7 +80,7 @@ class PreciseDialog(QDialog):
         super().__init__(parent)
         from ..core.segmenter import PRECISE
 
-        self._job = job or fetch_job(ctx.data_dir)
+        self._ctx, self._job = ctx, job or fetch_job(ctx.data_dir)
         self._worker: JobWorker | None = None
         self.setWindowTitle(tr("Détourage précis"))
         self.setMinimumWidth(520)
@@ -122,12 +122,12 @@ class PreciseDialog(QDialog):
         self.cancel.setText(tr("Arrêter"))
         self.bar.show()
         self.bar.setValue(0)
-        self.state.setText("Connexion...")
-        worker = self._worker = JobWorker(self._job, self)
+        self.state.setText(tr("Connexion…"))
+        worker = self._worker = JobWorker(self._job)
         worker.sig_progress.connect(self._on_progress)
-        worker.sig_done.connect(lambda _result: self.accept())
+        worker.sig_done.connect(if_open(self, lambda _result: self.accept()))
         worker.sig_failed.connect(self._on_failed)
-        worker.start()
+        launch(self._ctx, worker, self)
 
     def _on_progress(self, done: float, text: str) -> None:
         self.bar.setValue(round(done * 1000))

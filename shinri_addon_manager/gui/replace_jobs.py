@@ -26,6 +26,7 @@ from ..core.pack_engine import shown_file
 from ..core.pack_store import PackStore
 from ..core.pipeline import AddonPipeline
 from ..core.placement import Framing, Measure, Placement, Tweak
+from ..core.repair import repair
 from ..core.replacements import (
     ModelPlan, Replacement, ReplacementEngine, SpriteChange, SpritePlan, active_replacements,
 )
@@ -418,6 +419,20 @@ def dress_job(shop: Workshop, same: list[Replacement], choices: Choices | None, 
         plan = engine.plan_model(addon, info, character, outfits, choices)
         plan.origin = first.origin
         return engine.apply_model(plan, first.pack)
+
+    return job
+
+
+def repair_job(shop: Workshop, same: list[Replacement], work_root: Path) -> Job:
+    """Modèle que le jeu refuse : remis en ordre sur place, sinon préparé à nouveau depuis son addon."""
+
+    def job(reporter: Reporter, cancel: CancelToken) -> list[Replacement]:
+        found = repair(shop.pipeline(reporter, cancel).addons_dir(), same, cancel)
+        if found.problem:
+            raise InstallError(found.problem)
+        if not found.left:
+            return found.done
+        return dress_job(shop, same, same[0].choices if same[0].accessories else None, work_root)(reporter, cancel)
 
     return job
 

@@ -125,9 +125,9 @@ def test_precise_work(screen):  # noqa: F811
 
     def act(dialog: SoundEditor) -> bool:
         line = dialog.timeline
-        assert dialog.scroll.maximum() == 0
+        assert dialog.body.maximum() == 0
         wheel(line, 30.0, 8)
-        assert line.span < 11 and abs(line._time(line._x(30.0)) - 30) < 0.01 and dialog.scroll.maximum() > 0
+        assert line.span < 11 and abs(line._time(line._x(30.0)) - 30) < 0.01 and dialog.body.maximum() > 0
         wheel(line, 30.0, -2, shift=True)
         assert line.start > 25
         dialog.add.click()  # aussi long que l'original (1 s), au début de ce qu'on voit
@@ -139,7 +139,7 @@ def test_precise_work(screen):  # noqa: F811
         row.start.setValue(59.9)  # au-delà de la fin : ramené juste avant
         assert line.cuts[0].start < line.cuts[0].end
         dialog.everything.click()
-        assert line.span == pytest.approx(60) and dialog.scroll.maximum() == 0
+        assert line.span == pytest.approx(60) and dialog.body.maximum() == 0
         line.current = 0
         QTest.keyClick(line, Qt.Key.Key_Delete)
         assert not line.cuts and not dialog._rows

@@ -15,15 +15,19 @@ from PySide6.QtWidgets import QLabel, QPushButton  # noqa: E402
 from shinri_addon_manager.constants import REPLACEMENT_PREFIX  # noqa: E402
 from shinri_addon_manager.core import folder_swap  # noqa: E402
 from shinri_addon_manager.core.accessories import Choice  # noqa: E402
+from shinri_addon_manager.core.repair import refused  # noqa: E402
 from shinri_addon_manager.core.replacements import RECORD_FILE, active_replacements  # noqa: E402
 from shinri_addon_manager.core.sprites import Slot  # noqa: E402
 from shinri_addon_manager.gui import replace_widgets, replacements_tab  # noqa: E402
 from shinri_addon_manager.gui.accessories_dialog import AccessoriesDialog  # noqa: E402
+from shinri_addon_manager.gui.context import AppContext  # noqa: E402
+from shinri_addon_manager.gui.main_window import MainWindow  # noqa: E402
 from shinri_addon_manager.gui.replace_tab import MODEL, SPRITES  # noqa: E402
 from shinri_addon_manager.gui.replacements_tab import ReplacementsTab  # noqa: E402
 from shinri_addon_manager.gui.workers import LatestTask  # noqa: E402
 
-from .gamekit import KOTOKO, KOTOKO_SPRITES, install_game, player_addon, png, snapshot, yuma_addon  # noqa: E402
+from .gamekit import KOTOKO, KOTOKO_SPRITES, NAGISA, install_game, player_addon, png, snapshot, yuma_addon  # noqa: E402
+from .test_engine_check import version_1_7_0  # noqa: E402
 from .test_gui import dialogs, pump, qapp, ready_window  # noqa: E402,F401
 
 pytestmark = pytest.mark.gui
@@ -218,6 +222,96 @@ def test_model_from_an_older_version_is_fixed_in_one_click(player, web):
     player.done._dress(active_replacements(player.steam.addons))
     player.settle()
     assert "n'est plus sur votre PC" in player.done.banner.label.text() and snapshot(player.steam.addons) == before
+
+
+def placed_by_1_7_0(player, web, monkeypatch) -> None:
+    """Un modèle que le jeu refuse : la 1.7.0 laissait les expressions du visage avant les morceaux."""
+    player.steam.add_gma(YUMA, yuma_addon(), title="Rain Code")
+    web.add(YUMA, "Rain Code")
+    player.choose(KOTOKO)
+    with version_1_7_0(monkeypatch):
+        player.analyze(player.model, PAGE + YUMA)
+        player.apply(player.model)
+
+
+def test_model_refused_by_the_game_is_repaired_in_one_click(player, web, monkeypatch):
+    placed_by_1_7_0(player, web, monkeypatch)
+    shutil.rmtree(player.steam.workshop / YUMA)  # l'addon n'est pas nécessaire
+    player.show_replacements()
+    assert any("« ERROR »" in label.text() for label in player.done.cards[KOTOKO].findChildren(QLabel))
+    player.button(f"repair:{KOTOKO}").click()
+    player.settle()
+    assert "« Yuma » est réparé" in player.done.banner.label.text()
+    assert not player.done.cards[KOTOKO].findChildren(QPushButton, f"repair:{KOTOKO}")
+    assert not refused(player.steam.addons, active_replacements(player.steam.addons)[0])
+
+
+def test_damaged_model_is_prepared_again_from_its_addon(player, web, monkeypatch):
+    placed_by_1_7_0(player, web, monkeypatch)
+    record = active_replacements(player.steam.addons)[0]
+    path = player.steam.addons.joinpath(record.folder, *record.target.split("/"))
+    path.write_bytes(path.read_bytes()[:900])
+    player.show_replacements()
+    player.button(f"repair:{KOTOKO}").click()
+    player.settle()
+    assert "est réparé" in player.done.banner.label.text()
+    assert not refused(player.steam.addons, active_replacements(player.steam.addons)[0])
+
+
+def test_models_are_repaired_when_the_software_starts(player, web, monkeypatch):
+    placed_by_1_7_0(player, web, monkeypatch)
+    window = player.window
+    window._after_detection()
+    player.settle()
+    assert window.repairs.isVisible() and "« Yuma (Kotoko Utsugi) »" in window.repairs.label.text()
+    assert not refused(player.steam.addons, active_replacements(player.steam.addons)[0])
+    window.repairs.action.click()
+    window._after_detection()
+    player.settle()
+    assert not window.repairs.isVisible()  # une seule fois
+
+    # Le jeu est ouvert : rien ne change, et le bouton reste proposé
+    player.model.link.edit.setText("")
+    shutil.rmtree(player.steam.addons / active_replacements(player.steam.addons)[0].folder)
+    placed_by_1_7_0(player, web, monkeypatch)
+    with monkeypatch.context() as now:
+        now.setattr(folder_swap, "rename_with_retry", lambda *_args: (_ for _ in ()).throw(PermissionError(13, "Accès refusé")))
+        window._after_detection()
+        player.settle()
+    assert window.repairs.isVisible() and "Fermez Shinri Trial" in window.repairs.label.text()
+    window.repairs.action.click()
+    player.settle()
+    assert window.tabs.currentWidget() is player.done
+    assert pump(player.app, lambda: player.button(f"repair:{KOTOKO}").isVisible())
+
+
+def test_the_model_in_place_stays_on_its_page(player, web):
+    """Après un redémarrage, la page vide laissait croire que le modèle avait été supprimé."""
+    card = player.model.current
+    player.choose(KOTOKO)
+    assert not card.isVisible()
+    player.analyze(player.model, PAGE + PACK)
+    player.pick_model("Teto")
+    player.apply(player.model)
+    assert card.isVisible() and [r.model for r in card.models] == ["Teto"] * len(card.models)
+
+    again = MainWindow(AppContext(player.ctx.settings_store, player.ctx.store))
+    again.show()
+    new = Player(player.app, again, player.steam)
+    new.open_tab()
+    new.choose(KOTOKO)
+    card = new.model.current
+    texts = " ".join(label.text() for label in card.findChildren(QLabel))
+    assert card.isVisible() and "Teto" in texts and "« Pack Vocaloid » (Workshop)" in texts
+    assert "« Teto » est en place" in new.model.recap.details.text()
+    new.choose(NAGISA)
+    assert not card.isVisible() and "Commencez par le lien" in new.model.recap.details.text()
+    # Rouvrir l'addon : le modèle en place y est déjà choisi
+    new.choose(KOTOKO)
+    card.findChildren(QPushButton, "reopen")[0].click()
+    new.settle()
+    assert new.model.model.name == "Teto" and "Remplacer" in new.model.recap.headline.text().replace("remplacer", "Remplacer")
+    again.close()
 
 
 def test_missing_addon_is_picked_up_when_steam_is_done(player, web, monkeypatch):

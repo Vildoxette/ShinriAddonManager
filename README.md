@@ -8,7 +8,7 @@ Puis partagez vos créations avec les autres joueurs.
 **[Télécharger la dernière version](https://github.com/Vildoxette/ShinriAddonManager/releases/latest)** (Windows 10 et 11, 64 bits)
 &nbsp; ![Dernière version](https://img.shields.io/github/v/release/Vildoxette/ShinriAddonManager?label=derni%C3%A8re%20version&color=d91f36)
 
-Cette page décrit la version 1.7.0. Le logiciel existe en français, en anglais et en russe : *Available in English and Russian ·
+Cette page décrit la version 1.7.2. Le logiciel existe en français, en anglais et en russe : *Available in English and Russian ·
 Доступно на русском и английском*.
 
 ![Accueil](docs/apercu-accueil.png)
@@ -83,6 +83,9 @@ qui se retire dans l'inventaire du jeu. Le jeu ne transmet qu'un nombre limité 
 ce cas, plusieurs accessoires se retirent ensemble. Un modèle posé avant la version 1.7.0 se corrige depuis **Mes modifications** →
 **Corriger les accessoires**.
 
+**« ERROR » en rouge à la place du personnage ?** La version 1.7.0 préparait mal les modèles qui ont à la fois des accessoires et des
+expressions du visage, et le jeu les refusait. Mettez le logiciel à jour : il les répare tout seul au démarrage.
+
 **Sprites de procès.** Chaque image du personnage a sa carte : l'original à gauche, son remplacement à droite, à la même échelle.
 Choisissez une image de votre PC, glissez-en plusieurs d'un coup, ou prenez un pack du Workshop avec **Importer un pack**.
 
@@ -124,8 +127,8 @@ La page **Ressources** liste ce que Shinri Trial charge vraiment sur votre PC, r
 
 ## Partager et installer des packs
 
-Dans **Mes modifications**, chaque personnage et chaque ressource a son bouton **Partager** ; celui du haut partage ce que vous
-cochez. Un pack peut être partagé de trois façons :
+Chaque personnage et chaque ressource a son bouton **Partager**, sur sa page une fois le remplacement appliqué, et dans **Mes
+modifications**. Dans celle-ci, le bouton du haut partage tout ce que vous cochez : modèles, sprites, musiques et images ensemble. Un pack peut être partagé de trois façons :
 
 - **un code** : un texte à coller dans Discord ou ailleurs, sans rien envoyer ni héberger. Votre ami clique sur **J'ai un code**. Un
   code ne contient que des références à des addons Steam : il ne peut pas transporter les images ou les sons de votre PC ;

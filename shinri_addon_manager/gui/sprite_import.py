@@ -126,7 +126,7 @@ class ImportPage(QWidget):
         self.area.backdropKept.connect(lambda key, on: panel.keep_backdrop(self._draft(key).photo, on))
         self.area.backdropRequested.connect(self._retouch)
         self.area.framingRequested.connect(self.adjust)
-        panel.ctx.busyChanged.connect(lambda _busy: self._refresh_footer())
+        panel.ctx.busyChanged.connect(self._refresh_footer)
 
     def _draft(self, key: Slot | Draft) -> Draft:
         return self.pairs[key] if isinstance(key, Slot) else key

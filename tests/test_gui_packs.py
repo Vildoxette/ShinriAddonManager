@@ -287,3 +287,72 @@ def test_make_a_collection_without_publishing(screen, pack, tmp_path, monkeypatc
     screen.settle()
     assert "Collection « Mes packs »" in page.banner.label.text() and set(screen.active) == {kit.MUSIC, kit.PANEL}
     assert {p.collection_title for p in page.installed} == {"Mes packs"} and len(page.installed) == 2
+
+
+# --------------------------------------------------------------------------- partager depuis la page où l'on vient de remplacer
+
+
+def test_share_from_the_page_of_the_resource(screen, tmp_path, monkeypatch):
+    window, details = screen.window, screen.tab.details
+    screen.tab.open(kit.PANEL)
+    screen.settle()
+    assert details.share.isHidden()  # rien n'est encore remplacé
+    screen.replace(kit.PANEL, "vote.png", kit.plate(120, 60, "#ff0000"))
+    assert details.share.isHidden()  # en attente : il faut d'abord l'appliquer
+    screen.apply()
+    screen.replace(kit.MUSIC, "theme.wav", kit.sound(1.1, kind="WAV"))
+    screen.apply()
+    recap = screen.tab.recap
+    assert recap.extra.isVisible() and recap.extra.text() == "Partager" and details.share.isVisible()
+    seen = []
+
+    def give_up(dialog: ExportDialog) -> bool:
+        seen.append([e.item.path if hasattr(e, "item") else e.key[-1] for e in dialog.tree.chosen])
+        assert dialog.waiting.isHidden()
+        return False
+
+    screen.answers = [give_up, give_up]
+    recap.extra.click()  # ce qui vient d'être mis en place
+    screen.tab.open(kit.PANEL)
+    screen.settle()
+    details.share.click()  # la ressource affichée
+    assert seen == [[kit.MUSIC], [kit.PANEL]] and window.tabs.currentWidget() is screen.tab  # il a renoncé : on reste ici
+
+    monkeypatch.setattr(ExportDialog, "_ask_path", lambda _self: str(tmp_path / "vote"))
+    screen.replace(kit.HUD, "a.png", kit.plate(9, 9, "#ffffff"))  # pas encore appliquée, avec sa version UHD
+
+    def save(dialog: ExportDialog) -> bool:
+        assert dialog.waiting.text() == "2 modifications en attente ne sont pas dans cette liste : appliquez-les d'abord."
+        assert dialog.waiting.isVisible()
+        dialog.title.setText("Vote rouge")
+        dialog.ok.click()
+        screen.settle()
+        return dialog.saved is not None
+
+    screen.tab.open(kit.PANEL)
+    screen.settle()
+    screen.answers = [save]
+    details.share.click()
+    page = window.replacements_tab
+    assert window.tabs.currentWidget() is page and "Fichier enregistré" in page.banner.label.text()
+    assert [i.path for i in open_pack(tmp_path / "vote.shinripack").pack.items] == [kit.PANEL]
+
+
+def test_share_from_the_page_of_the_character(screen):
+    window, tab = screen.window, screen.window.replace_tab
+    screen.steam.add_gma("3800000104", kit.yuma_addon(), title="Rain Code")
+    window.tabs.setCurrentWidget(tab)
+    screen.settle()
+    tab.characters.select(kit.KOTOKO)
+    screen.settle()
+    assert tab.btn_share.isHidden()
+    tab.model_panel.link.edit.setText("3800000104")
+    tab.model_panel.link.button.click()
+    screen.settle()
+    tab.model_panel.recap.button.click()
+    screen.settle()
+    seen = []
+    screen.answers = [lambda dialog: seen.append([e.group for e in dialog.tree.chosen])]
+    assert tab.btn_share.isVisible()
+    tab.btn_share.click()
+    assert seen == [["Kotoko Utsugi"]] and window.tabs.currentWidget() is tab

@@ -2,15 +2,19 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import threading
 import time
+from pathlib import Path
 
 import pytest
 
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QTimer  # noqa: E402
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QTimer  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
+from shiboken6 import isValid  # noqa: E402
 
 import shinri_addon_manager.gui.workers as workers  # noqa: E402
 from shinri_addon_manager.core.config import SettingsStore  # noqa: E402
@@ -35,14 +39,20 @@ def qapp():
     return app
 
 
+def work(app) -> None:
+    """Laisse Qt travailler, et effacer pour de bon les fenêtres fermées : ce qui s'en sert encore se voit aussitôt."""
+    app.processEvents()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+
+
 def pump(app, condition, timeout: float = 25.0) -> bool:
     end = time.monotonic() + timeout
     while time.monotonic() < end:
-        app.processEvents()
+        work(app)
         if condition():
             return True
         time.sleep(0.005)
-    app.processEvents()
+    work(app)
     return bool(condition())
 
 
@@ -120,6 +130,43 @@ def log_text(window) -> str:
 
 
 # --------------------------------------------------------------------------- démarrage
+
+
+def test_no_listener_outlives_its_window():
+    """Une lambda branchée sur un objet qui reste (contexte, jeu, lecteur) survit à la fenêtre qui l'a créée, et se sert ensuite de
+    boutons effacés. Une méthode, elle, est débranchée par Qt."""
+    lasting = re.compile(r"(ctx|game|player|updater)\.\w+\.connect\(lambda")
+    files = sorted(Path(workers.__file__).parent.glob("*.py"))
+    assert len(files) > 30
+    assert not [f"{f.name} : {line.strip()}" for f in files for line in f.read_text(encoding="utf-8").splitlines() if lasting.search(line)]
+
+
+def test_a_window_can_close_while_it_works(qapp, ready_window):
+    """Fermer une fenêtre pendant une lecture effaçait un thread en marche : tout le logiciel s'arrêtait net."""
+    ctx = ready_window.ctx
+    assert pump(qapp, lambda: not ctx.workers and not ctx.busy)
+    for start in ("lecture", "tâche"):
+        owner, gate, seen = QObject(), threading.Event(), []
+
+        def job(reporter, cancel, gate=gate):  # noqa: ANN001, ANN202
+            reporter.item("a", "b", "", {})
+            gate.wait(20)
+            return cancel.cancelled
+
+        if start == "lecture":
+            task = workers.LatestTask(ctx, owner)
+            task.done.connect(lambda result, seen=seen: seen.append(result))
+            task.request(job)
+        else:
+            workers.start_job(ctx, job, owner, on_done=lambda result, seen=seen: seen.append(result), on_item=lambda *_a, seen=seen: seen.append(_a))
+        assert pump(qapp, lambda: any(w.isRunning() for w in ctx.workers))
+        (worker,) = ctx.workers
+        owner.deleteLater()
+        work(qapp)
+        seen.clear()
+        assert not isValid(owner) and worker.isRunning() and worker.cancel_token.cancelled
+        gate.set()
+        assert pump(qapp, lambda: not ctx.workers) and not seen and not ctx.busy and not ctx.background
 
 
 def test_window_structure_and_ready_environment(ready_window):

@@ -124,10 +124,11 @@ class ExportDialog(QDialog):
 
     def __init__(
         self, ctx: AppContext, packs: PackShop, *, publishing: bool = False, can_publish: bool = False, pack: Pack | None = None,
-        only: Collection_[tuple] | None = None, collecting: bool = False, parent: QWidget | None = None,
+        only: Collection_[tuple] | None = None, collecting: bool = False, waiting: int = 0, parent: QWidget | None = None,
     ) -> None:
         """``publishing`` : seulement publier. ``can_publish`` : au choix, un fichier, un code ou le Workshop communautaire.
-        ``pack`` : publication à mettre à jour. ``only`` : éléments cochés au départ. ``collecting`` : partir d'une collection."""
+        ``pack`` : publication à mettre à jour. ``only`` : éléments cochés au départ. ``collecting`` : partir d'une collection.
+        ``waiting`` : modifications en attente, que l'on ne peut pas partager avant de les appliquer."""
         super().__init__(parent)
         self._ctx, self._packs = ctx, packs
         self._publishing, self._can_publish = publishing, publishing or can_publish
@@ -180,6 +181,14 @@ class ExportDialog(QDialog):
         left.addWidget(section_label(tr("Que voulez-vous partager ?")))
         self.tree = CheckTree()
         left.addWidget(self.tree, 1)
+        self.waiting = text_label(
+            counted(
+                waiting, "1 modification en attente n'est pas dans cette liste : appliquez-la d'abord.",
+                "{0} modifications en attente ne sont pas dans cette liste : appliquez-les d'abord.",
+            ), "warning",
+        )
+        self.waiting.setVisible(bool(waiting))
+        left.addWidget(self.waiting)
         links = QHBoxLayout()
         every, none = make_button(tr("Tout cocher"), "link"), make_button(tr("Tout décocher"), "link")
         every.clicked.connect(lambda: self.tree.check(lambda _v: True))

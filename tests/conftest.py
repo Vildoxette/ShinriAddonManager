@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sys
+import traceback
 from pathlib import Path
 
 import pytest
@@ -30,6 +31,15 @@ def fake_gmad_command(monkeypatch):
         return [sys.executable, str(GMAD_SCRIPT), "extract", "-file", str(gma_file), "-out", str(out_dir)]
 
     monkeypatch.setattr(gmad_module, "build_extract_command", build)
+
+
+@pytest.fixture(autouse=True)
+def no_hidden_error(monkeypatch):
+    """Une erreur pendant un clic n'arrête pas Qt : le test continuerait sans rien dire, alors que le joueur voit un message."""
+    seen: list[str] = []
+    monkeypatch.setattr(sys, "excepthook", lambda *found: seen.append("".join(traceback.format_exception(*found))))
+    yield seen
+    assert not seen, "\n".join(seen)
 
 
 @pytest.fixture(autouse=True)

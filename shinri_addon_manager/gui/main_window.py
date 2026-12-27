@@ -12,6 +12,8 @@ from ..constants import APP_NAME, APP_VERSION
 from ..core.environment import check_environment
 from ..core.errors import SamError
 from ..core.packs import SUFFIX as PACK_SUFFIX
+from ..core.priority import join_names
+from ..core.replacements import Replacement
 from ..core.steam_locator import DetectionReport
 from ..core.updates import relaunch
 from ..i18n import counted, language, system_language, tr
@@ -34,9 +36,14 @@ from .settings_tab import SettingsTab
 from .theme import COLORS, dot_icon
 from .updates import UpdateBadge, UpdateDialog, Updater
 from .widgets import Banner, make_button
-from .workers import detect_job, start_job, startup_job, stop_background
+from .workers import Recovery, detect_job, start_job, startup_job, stop_background
 
 PILLS = [("workshop", tr("Workshop")), ("gmad", "gmad.exe"), ("shinri", tr("Shinri Trial"))]
+
+
+def _names(models: list[Replacement]) -> str:
+    """« « Yuma » (Chihiro Fujisaki) » ; un même modèle sert souvent à plusieurs tenues."""
+    return join_names(list(dict.fromkeys(f"{r.model} ({r.character})" for r in models)), limit=3)
 
 
 class MainWindow(QMainWindow):
@@ -77,6 +84,8 @@ class MainWindow(QMainWindow):
         self._build_foot()
         self.news = Banner()
         self.tabs.top.addWidget(self.news)
+        self.repairs = Banner()
+        self.tabs.top.addWidget(self.repairs)
         self.setCentralWidget(self.tabs)
         self.setAcceptDrops(True)
 
@@ -85,7 +94,8 @@ class MainWindow(QMainWindow):
             source.pendingChanged.connect(self._show_pending)
         self.resources_tab.requestSettings.connect(lambda: self.tabs.setCurrentWidget(self.settings_tab))
         self.replacements_tab.resourceRequested.connect(self._on_edit_resource)
-        self.replacements_tab.shareRequested.connect(self.share)
+        for page in (self.replacements_tab, self.resources_tab, self.replace_tab):
+            page.shareRequested.connect(self.share)
         self.replacements_tab.collectionWanted.connect(lambda: self.share(None, collecting=True))
         self.replacements_tab.reframeRequested.connect(self._on_reframe)
         self.replacements_tab.packs.publishWanted.connect(self._on_publish)
@@ -181,9 +191,24 @@ class MainWindow(QMainWindow):
         self.links.refresh()  # se lance dès que le démarrage est terminé
         self.updater.check_if_due()
 
-    def _on_recovery(self, messages: list[str]) -> None:
-        if messages:
+    def _on_recovery(self, found: Recovery) -> None:
+        if found.messages:
             self.addons_tab.refresh()
+        if found.repairs.done:
+            self.ctx.replacementsChanged.emit()
+            self.repairs.show_message(
+                "ok", tr("Réparé : {0}. Le jeu affichait « ERROR » à la place. Si Shinri Trial est ouvert, relancez-le.", _names(found.repairs.done)),
+                tr("Fermer"), self.repairs.hide,
+            )
+        elif found.repairs.left:
+            self.repairs.show_message(
+                "warn", tr("Le jeu affiche « ERROR » à la place de {0}. Fermez Shinri Trial s'il est ouvert, puis cliquez sur « Réparer ».", _names(found.repairs.left)),
+                tr("Voir"), self._see_repairs, tr("Fermer"), self.repairs.hide,
+            )
+
+    def _see_repairs(self) -> None:
+        self.repairs.hide()
+        self.tabs.setCurrentWidget(self.replacements_tab)
 
     # ------------------------------------------------------------------ navigation
 
@@ -219,10 +244,14 @@ class MainWindow(QMainWindow):
         self.home_tab.set_pending(self.pending_count())
 
     def share(self, only: set[tuple] | None, *, collecting: bool = False) -> None:
-        """Depuis « Mes modifications » : un élément, ou tout. La publication est proposée dès qu'on sait le Workshop ouvert."""
+        """Un élément, ou tout. La publication est proposée dès qu'on sait le Workshop ouvert."""
         community = self.community_tab
         community.look_up()
-        self.replacements_tab.packs.share(only, can_publish=community.api is not None, collecting=collecting, opened=community.opened)
+        shared = self.replacements_tab.packs.share(
+            only, can_publish=community.api is not None, collecting=collecting, opened=community.opened, waiting=self.pending_count(),
+        )
+        if shared and self.tabs.currentWidget() in (self.resources_tab, self.replace_tab):
+            self.tabs.setCurrentWidget(self.replacements_tab)  # le message de confirmation y est affiché
 
     def _on_publish(self, dialog: ExportDialog) -> None:
         self.tabs.setCurrentWidget(self.community_tab)

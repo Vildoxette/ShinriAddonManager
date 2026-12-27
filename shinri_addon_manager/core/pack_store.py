@@ -124,6 +124,10 @@ class PackStore:
     def get(self, pack_id: str) -> InstalledPack | None:
         return next((p for p in self.installed() if p.id == pack_id), None)
 
+    def folders(self) -> list[Path]:
+        """Copies de l'état d'avant, rangées comme le dossier « addons »."""
+        return [path for path in sorted(self.folder.glob(f"*/{BEFORE}")) if path.is_dir()] if self.folder.is_dir() else []
+
     def before(self, pack_id: str) -> Snapshot:
         return Snapshot.of(self.folder / pack_id / BEFORE)
 

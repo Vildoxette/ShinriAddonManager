@@ -2,7 +2,8 @@
 
 Écrit d'après ``public/studio.h`` et ``public/optimize.h`` (source-sdk-2013), sans rien emprunter au code testé :
 ``Studio_SetRootLOD`` recalcule la place des sommets, ``Studio_LoadVertexes`` les range, et un nombre envoyé par le serveur
-choisit la variante de chaque groupe.
+choisit la variante de chaque groupe. Garry's Mod ajoute avant tout le reste un contrôle à lui (``engine_check.py``). La 1.7.0
+l'ignorait : le jeu affichait « ERROR » à la place des personnages.
 """
 
 from __future__ import annotations
@@ -10,6 +11,8 @@ from __future__ import annotations
 import hashlib
 import struct
 from dataclasses import dataclass
+
+from shinri_addon_manager.core.engine_check import refusal
 
 
 @dataclass(frozen=True)
@@ -55,6 +58,7 @@ class Engine:
     def __init__(self, mdl: bytes, vvd: bytes, vtx: bytes, root: int = 0) -> None:
         self.mdl, self.vtx = mdl, vtx
         assert mdl[:4] == b"IDST" and struct.unpack_from("<i", mdl, 76)[0] == len(mdl)
+        assert refusal(mdl) == "", "le jeu refuserait ce modèle (« ERROR »)"
         assert mdl[8:12] == vvd[8:12] == vtx[16:20], "fichiers dépareillés : le jeu refuserait le modèle"
         self.levels = struct.unpack_from("<i", vtx, 20)[0]
         self.root = min(root, self.levels - 1)

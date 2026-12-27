@@ -159,11 +159,14 @@ class ImportDialog(QDialog):
         self.every.clicked.connect(lambda: self._check(True))
         self.none.clicked.connect(lambda: self._check(False))
         self.play.clicked.connect(self._on_play)
-        self._player.changed.connect(lambda: self.play.setText(tr("■  Arrêter") if self._player.key else tr("▶  Écouter")))
+        self._player.changed.connect(self._show_playing)
         self._sound: Sound | None = None
         cancel.clicked.connect(self.reject)
         self.ok.clicked.connect(self._on_ok)
         self.finished.connect(lambda _r: self._player.stop())
+
+    def _show_playing(self) -> None:
+        self.play.setText(tr("■  Arrêter") if self._player.key else tr("▶  Écouter"))
 
     # ------------------------------------------------------------------ source
 

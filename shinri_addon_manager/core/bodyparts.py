@@ -14,9 +14,10 @@ from __future__ import annotations
 import struct
 from bisect import bisect_right
 from dataclasses import dataclass, field
-from typing import Iterable, Sequence
+from typing import Callable, Iterable, Sequence
 
 from ..i18n import tr
+from .engine_check import refusal
 from .mdl import InvalidModelError, parse_model
 
 Piece = tuple[int, int]  # (groupe, variante) du modèle de départ
@@ -24,6 +25,7 @@ Piece = tuple[int, int]  # (groupe, variante) du modèle de départ
 _PART, _MODEL, _MESH = 16, 148, 116  # .mdl
 _PART_HEAD, _MODEL_HEAD, _LOD_HEAD, _MESH_HEAD = 8, 8, 12, 9  # .vtx
 _HEADER, _VERTEX, _TANGENT, _FIXUP = 64, 48, 16, 12  # .vvd
+_FLEX, _MOVE, _WRINKLE, _EYE = 60, 16, 18, 172  # expressions du visage et yeux
 _LEVELS = 8  # niveaux de détail au maximum
 MAX_PARTS = 32
 MAX_VERTICES = 65536  # par variante
@@ -214,7 +216,64 @@ def _write_model(mdl: bytes, parts: Sequence[Part], chosen: list[list[list[_Vari
     out += b"\0" * (-len(out) % 4)
     struct.pack_into("<ii", out, 232, len(parts), parts_at)
     struct.pack_into("<i", out, 76, len(out))
+    return in_order(bytes(out))
+
+
+def in_order(mdl: bytes) -> bytes:
+    """Recopie à la fin du fichier ce que des morceaux vont chercher *avant* eux : expressions du visage, yeux.
+
+    Le moteur saurait lire une position négative, mais le jeu refuse alors le modèle entier (voir ``engine_check.py``). Un
+    modèle déjà dans l'ordre est rendu tel quel : sert aussi à réparer ceux qu'une version précédente a posés.
+    """
+    out = bytearray(mdl)
+    copies: dict[tuple[int, int, int], int] = {}
+
+    def fetch(owner: int, count_at: int, copy: Callable[[bytearray, int, int], int]) -> None:
+        count, index = struct.unpack_from("<ii", out, owner + count_at)
+        if count > 0 and index < 0:
+            key = (count_at, owner + index, count)
+            if key not in copies:
+                copies[key] = copy(out, owner + index, count)
+            struct.pack_into("<i", out, owner + count_at + 4, copies[key] - owner)
+
+    for variant in (v for group in _read_model(mdl) for v in group):
+        fetch(variant.at, 100, _copy_eyes)
+        for mesh in variant.meshes:
+            fetch(mesh.at, 16, _copy_flexes)
+    if copies:
+        struct.pack_into("<i", out, 76, len(out))
     return bytes(out)
+
+
+def _take(data: bytes | bytearray, start: int, size: int) -> bytes:
+    if start < 0 or size < 0 or start + size > len(data):
+        raise InvalidModelError(tr("Modèle 3D tronqué."))
+    return bytes(data[start : start + size])
+
+
+def _copy_flexes(out: bytearray, start: int, count: int) -> int:
+    """Expressions d'un morceau, puis les déplacements de sommets de chacune."""
+    at = len(out)
+    out += _take(out, start, _FLEX * count)
+    for number in range(count):
+        old, new = start + _FLEX * number, at + _FLEX * number
+        moves, index = struct.unpack_from("<ii", out, old + 20)
+        struct.pack_into("<i", out, new + 24, len(out) - new)
+        out += _take(out, old + index, moves * (_WRINKLE if out[old + 32] else _MOVE))
+        out += b"\0" * (-len(out) % 4)
+    return at
+
+
+def _copy_eyes(out: bytearray, start: int, count: int) -> int:
+    at = len(out)
+    out += _take(out, start, _EYE * count)
+    for number in range(count):
+        old, new = start + _EYE * number, at + _EYE * number
+        name = old + struct.unpack_from("<i", out, old)[0]
+        text = _take(out, name, max(1, out.find(b"\0", max(0, name)) + 1 - name))
+        struct.pack_into("<i", out, new, len(out) - new)
+        out += text + b"\0" * (-(len(out) + len(text)) % 4)
+    return at
 
 
 def _write_vertices(vvd: bytes, levels: int, meshes: list[_Mesh]) -> bytes:
@@ -324,6 +383,9 @@ def _write_triangles(data: bytes, parts: Sequence[Part], groups: list[list[_Vari
 
 def check(files: ModelFiles) -> None:
     """Relit les trois fichiers comme le ferait le moteur. Lève InvalidModelError s'ils ne se correspondent pas."""
+    problem = refusal(files.mdl)
+    if problem:
+        raise InvalidModelError(tr("Le jeu refuserait ce modèle."), detail=problem)
     groups = _read_model(files.mdl)
     levels, runs = _read_runs(files.vvd)
     _share_out(groups, levels, runs)

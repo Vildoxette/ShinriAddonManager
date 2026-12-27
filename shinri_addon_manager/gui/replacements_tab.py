@@ -13,21 +13,20 @@ from ..core.accessories import Choice
 from ..core.environment import normalize_addons_dir
 from ..core.overrides import ResourceChange, resource_changes
 from ..core.pack_store import InstalledPack
-from ..core.packs import MODEL as MODEL_ITEM, RESOURCE, SPRITE
+from ..core.repair import refused
 from ..core.replacements import Layer, Origin, Replacement, SpriteChange, active_replacements, outfit_lines, stuck_accessories
 from ..core.resources import Kind, Resource, ResourceIndex, kind_of, natural
 from ..core.sprites import Slot, SpriteFolder
 from ..i18n import counted, tr
 from .accessories_dialog import AccessoriesDialog
-from .addons_tab import format_date
 from .context import AppContext
 from .game import GameWatcher
 from .links import open_workshop_pages
 from .navigation import page_header
 from .pack_jobs import installed_packs
-from .packs import PackActions
+from .packs import PackActions, character_keys, resource_key
 from .pictures import PictureView, Shown
-from .replace_jobs import Workshop, applied_previews_job, dress_job, restore_job, sprite_folder
+from .replace_jobs import Workshop, applied_previews_job, dress_job, repair_job, restore_job, sprite_folder
 from .replace_tab import MODEL, SPRITES, summary
 from .replace_widgets import JobBar
 from .resource_jobs import restore_resources_job, thumbs_job
@@ -37,6 +36,7 @@ from .widgets import (
     FlowLayout,
     Thumb,
     clear_layout,
+    format_date,
     hint_label,
     make_button,
     rule,
@@ -101,7 +101,7 @@ class ReplacementsTab(QWidget):
         ctx.replacementsChanged.connect(self.refresh)
         ctx.settingsChanged.connect(self.refresh)
         ctx.busyChanged.connect(self._on_busy)
-        game.loaded.connect(lambda _catalog: self.refresh() if self.isVisible() else None)
+        game.loaded.connect(self._on_game)
         game.portraitsReady.connect(self._show_portraits)
 
     def _build(self) -> None:
@@ -171,6 +171,10 @@ class ReplacementsTab(QWidget):
         self.refresh()
         self._game.refresh()
 
+    def _on_game(self) -> None:
+        if self.isVisible():
+            self.refresh()
+
     def refresh(self) -> None:
         addons_dir = normalize_addons_dir(self.ctx.settings.shinri_addons_dir)
         self._active = active_replacements(addons_dir)
@@ -230,7 +234,7 @@ class ReplacementsTab(QWidget):
         names.addWidget(hint_label(tr("Remplacé : {0}", summary(found))))
         share = make_button(tr("Partager"), "small", tooltip=tr("Partager seulement ce personnage"))
         share.setObjectName(f"share:{character_id}")
-        share.clicked.connect(lambda: self.shareRequested.emit(self._keys(found)))
+        share.clicked.connect(lambda: self.shareRequested.emit(character_keys(found)))
         everything = make_button(tr("Tout restaurer"), "danger", tooltip=tr("Retrouver toute l'apparence d'origine de ce personnage"))
         everything.setObjectName("restoreAll")
         everything.clicked.connect(lambda: self.restore_all(character_id))
@@ -290,19 +294,6 @@ class ReplacementsTab(QWidget):
         row.addWidget(remove)
         return row
 
-    @staticmethod
-    def _keys(found: list[Replacement]) -> set[tuple]:
-        """Éléments de ce personnage, tels que la fenêtre de partage les désigne."""
-        keys: set[tuple] = set()
-        models: dict[Origin, list[Replacement]] = {}
-        for replacement in found:
-            if replacement.layer is Layer.MODEL:
-                models.setdefault(replacement.origin, []).append(replacement)
-            keys |= {(SPRITE, replacement.character_id, replacement.outfit_id, c.slot.key, c.path) for c in replacement.sprites if not c.follows}
-        for same in models.values():
-            keys.add((MODEL_ITEM, same[0].character_id, *(r.outfit_id for r in same), "", ""))
-        return keys
-
     def _on_said(self, tone: str, text: str) -> None:
         if tone != "info":
             self.refresh()
@@ -345,7 +336,7 @@ class ReplacementsTab(QWidget):
             restore.clicked.connect(lambda _on=False, path=change.path: self._restore(restore_resources_job(Workshop.of(self.ctx), [path])))
             share = make_button(tr("Partager"), "small", tooltip=tr("Partager seulement cette ressource"))
             share.setObjectName(f"share:{change.path}")
-            share.clicked.connect(lambda _on=False, path=change.path: self.shareRequested.emit({(RESOURCE, "", "", path)}))
+            share.clicked.connect(lambda _on=False, path=change.path: self.shareRequested.emit({resource_key(path)}))
             edit.setObjectName(f"edit:{change.path}")
             row.addWidget(share)
             row.addWidget(edit)
@@ -385,7 +376,11 @@ class ReplacementsTab(QWidget):
         texts.addWidget(hint_label(tr("Provenance : {0}\n{1} · {2} · depuis le {3}", first.origin.describe(), names, arms, format_date(first.applied_at))))
         for note in first.notes[:3]:
             texts.addWidget(text_label(f"⚠  {note}", "warning"))
-        stuck = any(stuck_accessories(normalize_addons_dir(self.ctx.settings.shinri_addons_dir), r) for r in same)
+        addons_dir = normalize_addons_dir(self.ctx.settings.shinri_addons_dir)
+        broken = any(refused(addons_dir, r) for r in same)
+        if broken:
+            texts.addWidget(text_label(tr("⚠  Le jeu refuse ce modèle : il affiche « ERROR » en rouge à sa place."), "warning"))
+        stuck = not broken and any(stuck_accessories(addons_dir, r) for r in same)
         if stuck:
             texts.addWidget(text_label(
                 tr(
@@ -394,6 +389,12 @@ class ReplacementsTab(QWidget):
                 ), "warning",
             ))
         row.addLayout(texts, 1)
+        if broken:
+            fix = make_button(tr("Réparer"), "small", tooltip=tr("Prépare à nouveau ce modèle pour que le jeu l'accepte"))
+            fix.setObjectName(f"repair:{first.character_id}")
+            set_property(fix, "highlight", "yes")
+            fix.clicked.connect(lambda: self._repair(same))
+            row.addWidget(fix, 0, Qt.AlignmentFlag.AlignTop)
         if stuck or any(r.accessories for r in same):
             dress = make_button(tr("Corriger les accessoires") if stuck else tr("Accessoires…"), "small")
             dress.setToolTip(
@@ -428,6 +429,15 @@ class ReplacementsTab(QWidget):
         if not self.ctx.busy:
             self.banner.hide()
             self.bar.run(dress_job(Workshop.of(self.ctx), same, choices, self.ctx.previews_dir), self._on_dressed, self._on_failed)
+
+    def _repair(self, same: list[Replacement]) -> None:
+        if not self.ctx.busy:
+            self.banner.hide()
+            self.bar.run(repair_job(Workshop.of(self.ctx), same, self.ctx.previews_dir), self._on_repaired, self._on_failed)
+
+    def _on_repaired(self, done: list[Replacement]) -> None:
+        self.ctx.replacementsChanged.emit()
+        self.banner.show_message("ok", tr("« {0} » est réparé. Si Shinri Trial est ouvert, relancez-le.", done[0].model))
 
     def _on_dressed(self, done: list[Replacement]) -> None:
         first = max(done, key=lambda r: len(r.switches))

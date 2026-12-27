@@ -74,14 +74,17 @@ def make_mdl(spec: ModelSpec, name: str = "test.mdl") -> bytes:
     at = table(212, [bytes(4)] * len(spec.folders))
     texts += [(at + 4 * i, 0, folder) for i, folder in enumerate(spec.folders)]
     references = [struct.pack(f"<{len(family)}h", *family) for family in spec.skins]
-    struct.pack_into("<iii", head, 220, len(spec.skins[0]), len(spec.skins), HEADER + len(body))
+    struct.pack_into("<iii", head, 220, len(spec.skins[0]) if spec.textures else 0, len(spec.skins), HEADER + len(body))
     body.extend(b"".join(references))
     body.extend(b"\0" * (-len(body) % 4))
     rows, base = [], 1
-    for _name, options in spec.bodygroups:
-        rows.append(struct.pack("<iiii", 0, options, base, 0))
+    models_at = HEADER + len(body) + 16 * len(spec.bodygroups)  # variantes vides : le jeu relit quand même leur description
+    for index, (_name, options) in enumerate(spec.bodygroups):
+        rows.append(struct.pack("<iiii", 0, options, base, models_at - (HEADER + len(body) + 16 * index)))
+        models_at += 148 * options
         base *= options
     at = table(232, rows)
+    body.extend(bytes(148 * sum(options for _name, options in spec.bodygroups)))
     texts += [(at + 16 * i, at + 16 * i, group) for i, (group, _options) in enumerate(spec.bodygroups)]
     at = table(336, [bytes(8)] * len(spec.includes))
     texts += [(at + 8 * i + 4, at + 8 * i, include) for i, include in enumerate(spec.includes)]

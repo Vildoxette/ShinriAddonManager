@@ -6,6 +6,7 @@ scripts. Les scripts sont seulement lus comme du texte, jamais exécutés.
 
 from __future__ import annotations
 
+import logging
 import re
 import struct
 from collections import Counter
@@ -15,8 +16,11 @@ from typing import Callable
 
 from ..i18n import tr
 from .content import Content, normalize
+from .engine_check import refusal
 from .errors import VerificationError
 from .mdl import MAX_BONES, InvalidModelError, Model, parse_model
+
+log = logging.getLogger("sam.models")
 
 MAX_SCRIPT = 1024 * 1024
 # Fichiers qui accompagnent un .mdl et portent le même nom
@@ -141,6 +145,10 @@ def _check_files(content: Content, path: str, model: Model) -> str:
         return tr("Les fichiers de ce modèle sont incomplets.")
     if geometry[2] != model.checksum or mesh_sum != model.checksum:
         return tr("Les fichiers de ce modèle ne vont pas ensemble : le jeu refuserait de l'afficher.")
+    reason = refusal(model.data)
+    if reason:
+        log.info("Modèle refusé par le jeu : %s (%s)", path, reason)
+        return tr("Ce modèle est abîmé : le jeu refuserait de l'afficher.")
     return ""
 
 

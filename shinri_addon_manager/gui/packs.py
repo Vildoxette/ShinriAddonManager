@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Collection
+from typing import Collection, Iterable
 
 from PySide6.QtCore import QObject, Signal, SignalInstance
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox, QWidget
 
-from ..core.packs import SUFFIX, Pack
+from ..core.packs import MODEL, RESOURCE, SPRITE, SUFFIX, Pack
+from ..core.replacements import Layer, Origin, Replacement
 from ..i18n import tr
 from .code_dialogs import CodeDialog, CodeEntry
 from .context import AppContext
@@ -18,6 +19,24 @@ from .pack_dialogs import ExportDialog, Heading, ReviewDialog
 from .pack_jobs import Arrival, PackShop, Received, apply_job, arrival_job, remove_pack_job, review_job
 from .replace_jobs import Workshop
 from .replace_widgets import SEE_IN_GAME, JobBar
+
+
+def resource_key(path: str) -> tuple:
+    """Cette ressource, telle que la fenêtre de partage la désigne."""
+    return RESOURCE, "", "", path
+
+
+def character_keys(found: Iterable[Replacement]) -> set[tuple]:
+    """Tout ce qui est remplacé pour ce personnage, tel que la fenêtre de partage le désigne."""
+    keys: set[tuple] = set()
+    models: dict[Origin, list[Replacement]] = {}
+    for replacement in found:
+        if replacement.layer is Layer.MODEL:
+            models.setdefault(replacement.origin, []).append(replacement)
+        keys |= {(SPRITE, replacement.character_id, replacement.outfit_id, c.slot.key, c.path) for c in replacement.sprites if not c.follows}
+    for same in models.values():
+        keys.add((MODEL, same[0].character_id, *(r.outfit_id for r in same), "", ""))
+    return keys
 
 
 class PackActions(QObject):
@@ -41,12 +60,14 @@ class PackActions(QObject):
 
     def share(
         self, only: Collection[tuple] | None = None, *, can_publish: bool = False, publishing: bool = False, pack: Pack | None = None,
-        collecting: bool = False, opened: SignalInstance | None = None,
-    ) -> None:
+        collecting: bool = False, opened: SignalInstance | None = None, waiting: int = 0,
+    ) -> bool:
         """Dans un fichier, par un code, ou dans le Workshop communautaire. ``only`` : éléments cochés au départ (tous par défaut).
-        ``pack`` : publication à mettre à jour. ``opened`` : prévient si l'on apprend entre-temps que le Workshop est ouvert."""
+        ``pack`` : publication à mettre à jour. ``opened`` : prévient si l'on apprend entre-temps que le Workshop est ouvert.
+        ``waiting`` : modifications pas encore appliquées, que l'on ne peut donc pas partager. Faux si le joueur a renoncé."""
         dialog = ExportDialog(
-            self._ctx, self.shop, publishing=publishing, can_publish=can_publish, pack=pack, only=only, collecting=collecting, parent=self._host,
+            self._ctx, self.shop, publishing=publishing, can_publish=can_publish, pack=pack, only=only, collecting=collecting,
+            waiting=waiting, parent=self._host,
         )
         if opened is not None:
             opened.connect(dialog.offer_publishing)
@@ -64,6 +85,7 @@ class PackActions(QObject):
                     "ok", tr("Fichier enregistré : {0}. Envoyez-le à vos amis, ils l'ouvriront avec Shinri Addon Manager.", dialog.saved),
                 )
         dialog.deleteLater()
+        return accepted
 
     # ------------------------------------------------------------------ ouvrir
 

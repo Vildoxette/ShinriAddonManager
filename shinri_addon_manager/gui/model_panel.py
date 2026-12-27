@@ -9,6 +9,8 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
+    QFrame,
+    QHBoxLayout,
     QHeaderView,
     QStackedLayout,
     QTableWidget,
@@ -28,8 +30,8 @@ from .context import AppContext
 from .game import GameWatcher
 from .replace_jobs import PlanResult, Workshop, apply_model_job, plan_model_job
 from .replace_widgets import SEE_IN_GAME, AddonLink, JobBar, Recap
-from .theme import COLORS
-from .widgets import Banner, FlowLayout, clear_layout, hint_label, make_button, section_label
+from .theme import COLORS, set_property
+from .widgets import Banner, FlowLayout, clear_layout, format_date, hint_label, make_button, section_label, text_label
 from .workers import LatestTask
 
 START = (
@@ -47,6 +49,50 @@ _COUNTED = {
 }
 
 
+class CurrentModel(QFrame):
+    """Le modèle déjà en place pour ce personnage : il ne disparaît pas de la page quand on ferme le logiciel."""
+
+    reopen = Signal(object)  # Replacement : revoir les modèles de son addon
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setProperty("role", "card")
+        set_property(self, "tone", "on")
+        self._rows = QVBoxLayout(self)
+        self._rows.setContentsMargins(16, 12, 16, 12)
+        self._rows.setSpacing(10)
+        self.models: list[Replacement] = []
+        self.hide()
+
+    def show_models(self, models: list[Replacement]) -> None:
+        self.models = models
+        clear_layout(self._rows)
+        self.setVisible(bool(models))
+        same: dict[tuple[str, object], list[Replacement]] = {}
+        for replacement in models:
+            same.setdefault((replacement.model, replacement.origin), []).append(replacement)
+        for group in same.values():
+            self._rows.addLayout(self._row(group))
+
+    def _row(self, group: list[Replacement]) -> QHBoxLayout:
+        first = group[0]
+        row, texts = QHBoxLayout(), QVBoxLayout()
+        row.setSpacing(12)
+        texts.setSpacing(2)
+        badge = text_label(tr("●  Modèle en place"), "badge")
+        badge.setProperty("tone", "on")
+        texts.addWidget(badge)
+        texts.addWidget(text_label(first.model, "headline"))
+        texts.addWidget(hint_label(tr("{0} · {1} · depuis le {2}", first.origin.describe(), ", ".join(r.outfit for r in group), format_date(first.applied_at))))
+        row.addLayout(texts, 1)
+        if first.origin.workshop_id:
+            again = make_button(tr("Voir les modèles de cet addon"), "small", tooltip=tr("Pour choisir un autre modèle ou d'autres tenues, sans recoller le lien"))
+            again.setObjectName("reopen")
+            again.clicked.connect(lambda: self.reopen.emit(first))
+            row.addWidget(again, 0, Qt.AlignmentFlag.AlignVCenter)
+        return row
+
+
 class ModelPanel(QWidget):
     applied = Signal(object)  # Character
     spritesOffered = Signal(object)  # OpenedAddon : ses sprites peuvent servir dans l'autre vue
@@ -59,10 +105,11 @@ class ModelPanel(QWidget):
         self._plan: ModelPlan | None = None
         self._choices: dict[int, Choice] | None = None  # accessoires réglés par le joueur ; None : choix automatiques
         self._done = False  # le choix affiché vient d'être appliqué
+        self._wanted = ""  # modèle à sélectionner dès que son addon sera ouvert
         self._planner = LatestTask(ctx, self, delay=60)
         self._planner.done.connect(self._on_planned)
         self._build(game)
-        ctx.busyChanged.connect(lambda _busy: self._refresh_button())
+        ctx.busyChanged.connect(self._refresh_button)
         ctx.replacementsChanged.connect(self._update_plan)
         self._update_plan()
 
@@ -70,6 +117,9 @@ class ModelPanel(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(10)
+        self.current = CurrentModel()
+        self.current.reopen.connect(self._reopen)
+        root.addWidget(self.current)
         self.link = AddonLink(self.ctx, game, self._bar, tr("Lien Workshop du playermodel"))
         self.link.started.connect(self._forget_addon)
         self.link.opened.connect(self.use_addon)
@@ -139,6 +189,19 @@ class ModelPanel(QWidget):
         self._outfits_host.setVisible(len(outfits) > 1)
         self._on_choice()
 
+    def set_current(self, models: list[Replacement]) -> None:
+        """Modèles en place pour ce personnage, lus dans le dossier du jeu."""
+        if models != self.current.models:
+            self.current.show_models(models)
+            if self._addon is None and not self._done:
+                self._update_plan()
+
+    def _reopen(self, replacement: Replacement) -> None:
+        if not self.ctx.busy:
+            self.link.edit.setText(replacement.origin.workshop_id)
+            self.link.analyze()
+            self._wanted = replacement.origin.detail
+
     def _forget_addon(self) -> None:
         """Un autre lien est en cours d'analyse : on ne montre plus les modèles du précédent."""
         self._addon = None
@@ -176,8 +239,10 @@ class ModelPanel(QWidget):
             self.link.banner.show_message("warn", _nothing_usable(others))
         else:
             self.link.banner.hide()
-        if len(usable) == 1:
-            self.table.selectRow(0)
+        wanted = [m.path for m in usable].index(self._wanted) if self._wanted in {m.path for m in usable} else None
+        self._wanted = ""
+        if wanted is not None or len(usable) == 1:
+            self.table.selectRow(wanted or 0)
         self._on_choice()
 
     def _add_row(self, info: ModelInfo) -> None:
@@ -229,7 +294,11 @@ class ModelPanel(QWidget):
         if self._done:
             return  # le bilan reste affiché jusqu'au prochain choix
         if self._addon is None:
-            self.recap.show_hint(tr("Commencez par le lien du playermodel que vous voulez voir en jeu."))
+            names = list(dict.fromkeys(r.model for r in self.current.models))
+            self.recap.show_hint(
+                tr("« {0} » est en place. Pour en changer, collez le lien d'un autre playermodel.", names[0]) if names
+                else tr("Commencez par le lien du playermodel que vous voulez voir en jeu.")
+            )
         elif info is None:
             usable = bool(self._addon.models.usable)
             self.recap.show_hint(tr("Choisissez le modèle à utiliser dans la liste.") if usable else tr("Essayez avec un autre addon."))

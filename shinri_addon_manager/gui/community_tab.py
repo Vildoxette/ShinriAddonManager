@@ -14,7 +14,6 @@ from ..core.community import CATEGORIES, REASONS, Card, Collection, Page, Sheet,
 from ..core.errors import SamError
 from ..core.resources import Kind
 from ..i18n import decimal, tr
-from .addons_tab import format_date
 from .community_api import (
     CommunityApi, Download, OpenedSheet, Place, Search, count_job, covers_job, download_job, mine_job, place_job, publish_job, remembered,
     report_job, search_job, sheet_job, withdraw_job,
@@ -29,7 +28,7 @@ from .packs import PackActions
 from .replace_widgets import JobBar
 from .resource_list import icon_of
 from .theme import COLORS, picture_icon, set_property
-from .widgets import Banner, FlowLayout, Segments, Thumb, clear_layout, hint_label, make_button, scroll_area, section_label, text_label
+from .widgets import Banner, FlowLayout, Segments, Thumb, clear_layout, format_date, hint_label, make_button, scroll_area, section_label, text_label
 from .workers import LatestTask, start_background
 
 log = logging.getLogger("sam.gui")
@@ -318,7 +317,7 @@ class CommunityTab(QWidget):
         self._searcher.item.connect(self._on_item)
         self._searcher.failed.connect(self._on_search_failed)
         self._build()
-        game.loaded.connect(lambda _catalog: self._fill_people())
+        game.loaded.connect(self._fill_people)
         ctx.settingsChanged.connect(self._forget_place)
 
     def _build(self) -> None:
@@ -418,7 +417,7 @@ class CommunityTab(QWidget):
         self.btn_publish.clicked.connect(lambda: self.packs.share(publishing=True))
         self.btn_collect.clicked.connect(lambda: self.collect())
         self.btn_key.clicked.connect(lambda: self._run_dialog(KeyDialog(self.ctx, self)))
-        self.ctx.busyChanged.connect(lambda _busy: self._show_place())
+        self.ctx.busyChanged.connect(self._show_place)
         self._show_place()
 
     def _fill_people(self) -> None:

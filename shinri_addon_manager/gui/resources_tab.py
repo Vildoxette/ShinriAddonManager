@@ -27,6 +27,7 @@ from .cutout_dialog import CutoutDialog
 from .framing_dialog import FramingDialog
 from .game import GameWatcher
 from .navigation import page_header
+from .packs import resource_key
 from .photos import MAX_FILE, Photo
 from .player import SoundPlayer
 from .replace_jobs import Workshop
@@ -51,6 +52,7 @@ _TILES = {Kind.HUD, Kind.TRIAL, Kind.ITEMS, Kind.MENUS, Kind.EMOTES, Kind.EFFECT
 class ResourcesTab(QWidget):
     requestSettings = Signal()
     pendingChanged = Signal()
+    shareRequested = Signal(object)  # ressources à partager : {clé}
 
     def __init__(self, ctx: AppContext, game: GameWatcher, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -69,10 +71,10 @@ class ResourcesTab(QWidget):
         self._tasks["plan"].done.connect(self._on_planned)
         self._tasks["listen"].done.connect(self._on_listen)
         game.resourcesReady.connect(self._on_index)
-        game.failed.connect(lambda text: self.banner.show_message("err", text, tr("Ouvrir les paramètres"), self.requestSettings.emit))
+        game.failed.connect(self._on_game_failed)
         ctx.replacementsChanged.connect(self.refresh_active)
         ctx.settingsChanged.connect(self.refresh_active)
-        ctx.busyChanged.connect(lambda _busy: self._show_details())
+        ctx.busyChanged.connect(self._show_details)
 
     def _build(self) -> None:
         root = QVBoxLayout(self)
@@ -160,6 +162,7 @@ class ResourcesTab(QWidget):
         details.versionToggled.connect(self._on_version)
         details.undoWanted.connect(self.undo)
         details.restoreWanted.connect(lambda: self.restore([self.details.resource.path] if self.details.resource else []))
+        details.shareWanted.connect(lambda: self._share([self.details.resource.path] if self.details.resource else []))
 
     # ------------------------------------------------------------------ liste
 
@@ -172,6 +175,9 @@ class ResourcesTab(QWidget):
 
     def _addons_dir(self) -> Path | None:
         return normalize_addons_dir(self.ctx.settings.shinri_addons_dir)
+
+    def _on_game_failed(self, message: str) -> None:
+        self.banner.show_message("err", message, tr("Ouvrir les paramètres"), self.requestSettings.emit)
 
     def _on_index(self, index: ResourceIndex) -> None:
         if index is self.index:
@@ -564,6 +570,12 @@ class ResourcesTab(QWidget):
         many = len(done) > 1
         self.recap.show()
         self.recap.show_done(tr("{0} ressource{1} en place", len(done), 's' if many else ''), SEE_IN_GAME)
+        self.recap.offer(tr("Partager"), lambda: self._share(done), tr("Dans un fichier, par un code, ou dans le Workshop communautaire"))
+
+    def _share(self, paths: Iterable[str]) -> None:
+        keys = {resource_key(path) for path in paths if path in self.active}
+        if keys and not self.ctx.busy:
+            self.shareRequested.emit(keys)
 
     def _on_failed(self, message: str, cancelled: bool) -> None:
         self.banner.show_message("info" if cancelled else "err", tr("{0}\nRien n'a été changé.", message))

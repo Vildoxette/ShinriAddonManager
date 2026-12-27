@@ -29,6 +29,7 @@ from .accessories import (
 from .bodyparts import ModelFiles, Part, rebuild
 from .characters import Character, Outfit, shown_names
 from .content import Content, file_exists, normalize
+from .engine_check import refusal
 from .errors import InstallError, SamError
 from .folder_swap import FolderSwap, Payload, payload_size
 from .game_files import Catalog
@@ -543,9 +544,13 @@ class ReplacementEngine(OverlayEngine):
 
     @staticmethod
     def _check_staged(plan: ModelPlan) -> None:
-        """Dernier contrôle : le modèle préparé se relit, et chacun de ses matériaux est bien là où il le cherchera."""
+        """Dernier contrôle : le jeu acceptera ce modèle, et chacun de ses matériaux est bien là où il le cherchera."""
         for outfit in plan.outfits:
             files = plan.files[outfit.id]
+            for path, payload in files.items():
+                reason = refusal(payload) if path.endswith(".mdl") and isinstance(payload, bytes) else ""
+                if reason:
+                    raise InstallError(tr("Le jeu refuserait le modèle préparé (« ERROR ») : rien n'a été changé."), detail=f"{path}: {reason}")
             data = files[outfit.model]
             assert isinstance(data, bytes)
             try:

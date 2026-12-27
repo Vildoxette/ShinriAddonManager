@@ -50,6 +50,7 @@ class ResourceDetails(QFrame):
     versionToggled = Signal(str, bool)
     undoWanted = Signal()
     restoreWanted = Signal()
+    shareWanted = Signal()
     characterWanted = Signal(str)
 
     def __init__(self, player: SoundPlayer, parent: QWidget | None = None) -> None:
@@ -160,8 +161,10 @@ class ResourceDetails(QFrame):
         actions = QHBoxLayout()
         self.undo = make_button(tr("Annuler cette modification"), "small")
         self.restore = make_button(tr("Restaurer l'original"), "small")
+        self.share = make_button(tr("Partager"), "small", tooltip=tr("Partager seulement cette ressource"))
         actions.addWidget(self.undo)
         actions.addWidget(self.restore)
+        actions.addWidget(self.share)
         actions.addStretch(1)
         column.addLayout(actions)
         self._stack.addWidget(scroll_area(body))
@@ -175,6 +178,7 @@ class ResourceDetails(QFrame):
         self.edit.clicked.connect(self.editWanted)
         self.undo.clicked.connect(self.undoWanted)
         self.restore.clicked.connect(self.restoreWanted)
+        self.share.clicked.connect(self.shareWanted)
 
     # ------------------------------------------------------------------ contenu
 
@@ -256,8 +260,9 @@ class ResourceDetails(QFrame):
         for path, box in self.versions.items():
             box.setChecked(path in included)
         self.undo.setVisible(draft is not None)
-        self.restore.setVisible(bool(active) and draft is None)
-        for button in (self.pick, self.from_addon, self.undo, self.restore, self.edit):
+        for button in (self.restore, self.share):
+            button.setVisible(bool(active) and draft is None)
+        for button in (self.pick, self.from_addon, self.undo, self.restore, self.share, self.edit):
             button.setEnabled(not busy)
         self._filling = False
 

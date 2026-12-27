@@ -17,6 +17,7 @@ from .context import AppContext
 from .game import GameWatcher
 from .model_panel import ModelPanel
 from .navigation import page_header
+from .packs import character_keys
 from .replace_widgets import JobBar
 from .sprites_panel import SpritesPanel
 from .widgets import Banner, FlowLayout, Segments, hint_label, make_button, text_label
@@ -35,6 +36,7 @@ def summary(replacements: list[Replacement]) -> str:
 
 class ReplaceTab(QWidget):
     showReplacements = Signal(str)  # ID du personnage
+    shareRequested = Signal(object)  # éléments à partager : {clé}
     requestSettings = Signal()
 
     def __init__(self, ctx: AppContext, game: GameWatcher, parent: QWidget | None = None) -> None:
@@ -45,7 +47,7 @@ class ReplaceTab(QWidget):
         self._build()
         game.loaded.connect(self._on_game)
         game.failed.connect(self._on_game_failed)
-        game.portraitsReady.connect(lambda: self.characters.set_portraits(game.portraits))
+        game.portraitsReady.connect(self._show_portraits)
         ctx.replacementsChanged.connect(self.refresh_state)
         ctx.settingsChanged.connect(self.refresh_state)
 
@@ -85,8 +87,10 @@ class ReplaceTab(QWidget):
         titles.addWidget(self.status)
         header.addLayout(titles, 1)
         self.btn_restore = make_button(tr("Voir ou restaurer"), "small")
-        self.btn_restore.hide()
-        header.addWidget(self.btn_restore)
+        self.btn_share = make_button(tr("Partager"), "small", tooltip=tr("Partager seulement ce personnage"))
+        for button in (self.btn_share, self.btn_restore):
+            button.hide()
+            header.addWidget(button)
         right.addLayout(header)
         self.segments = Segments([tr("Modèle 3D"), tr("Sprites de procès")])
         views = QWidget()
@@ -109,6 +113,7 @@ class ReplaceTab(QWidget):
         self.segments.changed.connect(lambda index: self.sprites_panel.look_bar.setVisible(index == SPRITES))
         self.characters.chosen.connect(self._on_character)
         self.btn_restore.clicked.connect(self._on_restore)
+        self.btn_share.clicked.connect(lambda: self.shareRequested.emit(character_keys(self._mine())))
         self.model_panel.spritesOffered.connect(lambda addon: self._hand_over(SPRITES, addon))
         self.sprites_panel.modelsOffered.connect(lambda addon: self._hand_over(MODEL, addon))
         self.sprites_panel.pendingChanged.connect(self._show_state)
@@ -141,6 +146,9 @@ class ReplaceTab(QWidget):
             self._on_character(None)
         self.refresh_state()
 
+    def _show_portraits(self) -> None:
+        self.characters.set_portraits(self._game.portraits)
+
     def _on_game_failed(self, message: str) -> None:
         self.status.setText("")
         self.banner.show_message("err", message, tr("Ouvrir les paramètres"), self.requestSettings.emit)
@@ -165,8 +173,10 @@ class ReplaceTab(QWidget):
         pending = self.sprites_panel.pending_by_character()
         self.characters.set_marks(self._marks, {cid: tr("{0} modification{1} en attente", n, 's' if n > 1 else '') for cid, n in pending.items()})
         character = self.characters.current
-        mine = [r for r in self._active if character is not None and r.character_id == character.id]
-        self.btn_restore.setVisible(bool(mine))
+        mine = self._mine()
+        self.model_panel.set_current([r for r in mine if r.layer is Layer.MODEL])
+        for button in (self.btn_share, self.btn_restore):
+            button.setVisible(bool(mine))
         if character is None:
             self.title.setText(tr("Aucun personnage choisi"))
             self.status.setText(tr("Cliquez sur un personnage dans la liste : elle suit les noms affichés en jeu."))
@@ -175,6 +185,11 @@ class ReplaceTab(QWidget):
         where = " · ".join(t for t in (character.title, character.series) if t)
         look = tr("Remplacé : {0}", summary(mine)) if mine else tr("Apparence d'origine")
         self.status.setText(f"{where}\n{look}")
+
+    def _mine(self) -> list[Replacement]:
+        """Remplacements en place pour le personnage choisi."""
+        character = self.characters.current
+        return [r for r in self._active if character is not None and r.character_id == character.id]
 
     def _on_restore(self) -> None:
         character = self.characters.current

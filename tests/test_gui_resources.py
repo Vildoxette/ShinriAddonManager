@@ -243,6 +243,20 @@ def test_file_of_an_addon_for_one_resource(screen):
     assert (origin.label, origin.workshop_id, origin.detail) == ("Voix", "777", "sound/autre/voix.mp3")
 
 
+@pytest.mark.parametrize("whole", [True, False])
+def test_the_import_window_leaves_nothing_behind(screen, whole):
+    """Message reçu par un joueur après avoir fermé cette fenêtre : « Internal C++ object already deleted », à chaque opération."""
+    screen.tab.open(kit.VOICE)
+    screen.settle()
+    screen.answers = [lambda _dialog: False]
+    screen.tab.import_from(None if whole else screen.tab.details.resource)
+    screen.settle()
+    screen.window.game.refresh()
+    screen.replace(kit.VOICE, "a.mp3", kit.sound(0.5))
+    screen.apply()  # toute erreur ici fait échouer le test : voir « no_hidden_error »
+    assert kit.VOICE in screen.active
+
+
 def test_unreadable_file_is_explained(screen):
     screen.replace(kit.VOICE, "faux.mp3", b"rien du tout")
     assert "illisible" in screen.tab.details.error.text() and "MP3, OGG, WAV" in screen.tab.details.error.text()

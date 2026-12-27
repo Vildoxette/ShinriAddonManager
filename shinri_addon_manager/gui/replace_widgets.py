@@ -122,7 +122,7 @@ class AddonLink(QWidget):
         self.button.clicked.connect(self.analyze)
         self.edit.returnPressed.connect(self.analyze)
         self.edit.textEdited.connect(lambda _text: self._stop_waiting())
-        ctx.busyChanged.connect(lambda busy: self.button.setEnabled(not busy))
+        ctx.busyChanged.connect(self.button.setDisabled)  # pas de lambda : elle survivrait à la fenêtre qui contient ce champ
         game.loaded.connect(self._on_game_loaded)
         game.failed.connect(self._on_game_failed)
 

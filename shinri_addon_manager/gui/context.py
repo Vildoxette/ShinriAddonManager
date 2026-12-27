@@ -43,6 +43,7 @@ class AppContext(QObject):
         self._busy = False
         self.active_worker = None  # JobWorker en cours (pour la fermeture de la fenêtre)
         self.background: set = set()  # lectures en arrière-plan, sans effet sur « busy »
+        self.workers: set = set()  # tous les threads en marche : un thread oublié avant sa fin arrêterait le logiciel
         self.pages = SteamPages(store.data_dir / "steam_pages.json", fetch or fetch_pages)
         self.catalog: tuple[object, Catalog] | None = None  # personnages et fichiers du jeu, lus par GameWatcher
         self._segmenter: Segmenter | None = None

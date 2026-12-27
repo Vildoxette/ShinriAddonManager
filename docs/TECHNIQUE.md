@@ -27,6 +27,11 @@ remplacement sont réordonnés comme ceux de l'original (`accessories.py`). Le m
 groupes : `bodyparts.py` réécrit donc ensemble le `.mdl`, le `.vvd` et le `.vtx`, puis compare le résultat au modèle de départ,
 triangle par triangle. Si l'original n'a qu'un réglage, tous les accessoires choisis changent avec lui.
 
+Garry's Mod relit ensuite chaque `.mdl` et le refuse en entier (« ERROR » en rouge) dès qu'une position lui paraît impossible. Une
+règle ne figure pas dans les sources publiées par Valve : les expressions du visage doivent se trouver *après* le morceau qui les
+utilise. La 1.7.0 l'ignorait. `engine_check.py` applique depuis les mêmes règles que le jeu avant de poser un modèle, et `repair.py`
+remet en ordre ceux que la 1.7.0 a posés.
+
 ## Taille et place des sprites
 
 En procès, un sprite est un panneau 3D de hauteur fixe, dont la largeur suit les proportions de l'image. Le vide compte donc autant
@@ -130,7 +135,7 @@ py -3.12 -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements-dev.txt
 python main.py              :: lancer l'application   (ou lancer_en_dev.bat)
-python -m pytest            :: 826 tests              (ou lancer_les_tests.bat)
+python -m pytest            :: 856 tests              (ou lancer_les_tests.bat)
 ```
 
 ```
@@ -149,6 +154,7 @@ shinri_addon_manager/
     characters.py + lua_text.py, game_files.py    personnages, tenues, chemins, fichiers officiels
     models.py + mdl.py + materials.py             modèles 3D
     accessories.py + bodyparts.py                 accessoires qui se retirent en jeu
+    engine_check.py, repair.py                    ce que le jeu accepte, réparation des modèles refusés
     sprites.py + vtf.py + images.py               rôle de chaque sprite, formats d'image
     faces.py + figure.py                          visages, repères du personnage
     placement.py + sprite_builder.py              taille et place, écriture
@@ -210,7 +216,11 @@ Windows.
 - **Visuel d'interruption** : le fichier (`ct_argue_1`, `ct_argue_2`… dans le dossier de sprites de la tenue portée) a été identifié en
   lisant le script `argueOverlay` du jeu.
 - **Accessoires** : réécriture essayée sur sept vrais modèles, dont celui de Yuma, avec un programme qui reproduit le calcul du
-  moteur : même image qu'avant, dans tous les états et tous les niveaux de détail. Le résultat **en jeu** reste à confirmer.
+  moteur : même image qu'avant, dans tous les états et tous les niveaux de détail. Le retrait **en jeu** reste à confirmer.
+- **Modèles acceptés par le jeu** : les règles d'`engine_check.py` ont été comparées à celles du vrai `datacache.dll` sur 19 500 fichiers
+  abîmés au hasard et sur les vrais modèles disponibles : même verdict à chaque fois. 37 vrais modèles à accessoires, préparés de trois
+  façons, y sont tous acceptés. Le modèle signalé en « ERROR » par un joueur y est bien refusé, puis accepté une fois réparé, et le
+  vrai `studiorender.dll` construit ses morceaux.
 - **Taille des sprites** : 28 vrais sprites de quatre personnages, avec et sans le même grand chapeau : taille de tête retrouvée à 5 %
   près en moyenne, 21 % au pire, avant que les expressions d'un même personnage ne partagent leur échelle.
 - **Suppression du fond** : mesurée sur de vrais sprites remis sur fond blanc, gris, vert et dégradé. Sur un **fond noir**, un trait noir

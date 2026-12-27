@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl, Signal
@@ -30,7 +29,7 @@ from .context import AppContext
 from .links import LinksBanner, installed_that_need, needs_text, open_workshop_pages, remember_uninstalled
 from .navigation import page_header
 from .theme import COLORS
-from .widgets import Banner, hint_label, make_button
+from .widgets import Banner, format_date, hint_label, make_button
 from .workers import JobWorker, conflicts_job, priority_job, start_background, start_job, uninstall_job
 
 STATUS_STYLES = {
@@ -48,13 +47,6 @@ PRIORITY_TIP = (
         "devant les autres."
     )
 )
-
-
-def format_date(iso_text: str) -> str:
-    try:
-        return datetime.fromisoformat(iso_text).strftime(tr("%d/%m/%Y %H:%M"))
-    except ValueError:
-        return iso_text or "—"
 
 
 class _AddonsTable(QTableWidget):
