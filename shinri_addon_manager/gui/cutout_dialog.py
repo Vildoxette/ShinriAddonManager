@@ -18,7 +18,7 @@ from ..i18n import counted, tr
 from .context import AppContext
 from .photos import LEAST_VISIBLE, Photo
 from .pictures import DARK, LIGHT, NEUTRAL, Shown, SyncView, shown
-from .widgets import Segments, hint_label, make_button, section_label, text_label
+from .widgets import Segments, hint_label, make_button, section_label, set_tip, text_label
 from .workers import LatestTask
 
 if TYPE_CHECKING:
@@ -154,14 +154,16 @@ class RetouchView(SyncView):
 
 
 class CutoutDialog(QDialog):
-    """Le joueur accepte le détourage, le retouche, ou garde le décor. Rien ne change dans ``photo`` avant sa validation."""
+    """Le joueur accepte le détourage, le retouche, ou garde le décor. Rien ne change dans ``photo`` avant sa validation.
+    Lève SamError si l'image est abîmée : il n'y a alors rien à montrer."""
 
     def __init__(self, ctx: AppContext, photo: Photo, parent: QWidget | None = None) -> None:
+        before = read_image(photo.data)
         super().__init__(parent)
         self._ctx, self._photo = ctx, photo
         self._strength, self._flips = photo.strength, list(photo.flips)
         self._strokes = list(photo.strokes)
-        self._before = read_image(photo.data)
+        self._before = before
         self._left = shown(self._before)
         self._step: _Step | None = None
         self._canvas: QImage | None = None
@@ -190,7 +192,7 @@ class CutoutDialog(QDialog):
         offer = QHBoxLayout(self.offer)
         offer.setContentsMargins(0, 0, 0, 0)
         self.offer_text = text_label("", "warning")
-        self.offer_button = make_button(tr("Télécharger le détourage précis"), "small")
+        self.offer_button = make_button(tr("Télécharger le détourage précis"), "small", tooltip=tr("Un outil facultatif, qui reconnaît bien mieux les personnages sur un décor"))
         offer.addWidget(self.offer_text, 1)
         offer.addWidget(self.offer_button)
         root.addWidget(self.offer)
@@ -203,11 +205,11 @@ class CutoutDialog(QDialog):
         root.addWidget(self.view, 1)
         tools = QHBoxLayout()
         tools.setSpacing(10)
-        self.tools = Segments([tr("Automatique"), tr("Effacer"), tr("Restaurer")])
-        self.tools.setToolTip(tr("Pinceau : effacer ce qui reste du fond, ou restaurer une partie du personnage"))
+        self.tools = Segments([tr("Automatique"), tr("Effacer"), tr("Restaurer")], [tr("Laisser le logiciel trouver le personnage"), tr("Pinceau : effacer ce qui reste du fond"), tr("Pinceau : faire réapparaître une partie du personnage")])
         tools.addWidget(self.tools)
         self.size_label = hint_label(tr("Pinceau"), wrap=False)
         self.brush_size = QSlider(Qt.Orientation.Horizontal)
+        set_tip(self.brush_size, tr("Taille du pinceau"))
         self.brush_size.setRange(4, 160)
         self.brush_size.setValue(self.view.brush)
         self.brush_size.setFixedWidth(110)
@@ -216,23 +218,23 @@ class CutoutDialog(QDialog):
         self.slider.setRange(-3, 3)
         self.slider.setValue(self._strength)
         self.slider.setFixedWidth(120)
-        self.slider.setToolTip(tr("Vers la gauche si le personnage est entamé, vers la droite s'il reste du fond"))
+        set_tip(self.slider, tr("Vers la gauche si le personnage est entamé, vers la droite s'il reste du fond"))
         self.strong_label = hint_label(tr("énergique"), wrap=False)
         self.back = make_button(tr("Annuler le dernier coup"), "small", tooltip=tr("Ctrl + Z"))
-        self.reset = make_button(tr("Tout recommencer"), "link")
+        self.reset = make_button(tr("Tout recommencer"), "link", tooltip=tr("Oublier tous vos coups de pinceau"))
         for widget in (self.size_label, self.brush_size, self.strength_label, self.slider, self.strong_label, self.back, self.reset):
             tools.addWidget(widget)
         tools.addStretch(1)
         tools.addWidget(hint_label(tr("Voir sur"), wrap=False))
-        self.backdrops = Segments([tr("Damier"), tr("Clair"), tr("Sombre")])
+        self.backdrops = Segments([tr("Damier"), tr("Clair"), tr("Sombre")], [tr("Les parties transparentes en damier"), tr("Fond clair, pour repérer ce qui dépasse en sombre"), tr("Fond sombre, pour repérer ce qui dépasse en clair")])
         tools.addWidget(self.backdrops)
         root.addLayout(tools)
         self.hint = hint_label("")
         root.addWidget(self.hint)
         buttons = QHBoxLayout()
-        cancel = make_button(tr("Annuler"))
+        cancel = make_button(tr("Annuler"), tooltip=tr("Fermer sans rien changer"))
         self.keep_button = make_button(tr("Garder le décor"), tooltip=tr("Utiliser l'image telle qu'elle est"))
-        self.use_button = make_button(tr("Utiliser l'image sans fond"), "primary")
+        self.use_button = make_button(tr("Utiliser l'image sans fond"), "primary", tooltip=tr("Garder l'image telle qu'elle est affichée, sans son fond"))
         buttons.addWidget(cancel)
         buttons.addStretch(1)
         buttons.addWidget(self.keep_button)

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import re
+import textwrap
+from contextlib import contextmanager
 from datetime import datetime
-from typing import Callable
+from typing import Callable, Iterator
 
-from PySide6.QtCore import QRect, QSize, Qt, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QButtonGroup,
     QFrame,
     QHBoxLayout,
@@ -25,12 +28,17 @@ from ..i18n import tr
 from .theme import COLORS, repolish
 
 
+def set_tip(widget: QWidget, text: str) -> None:
+    """Infobulle. Qt ne coupe pas les phrases longues : elles traverseraient l'écran."""
+    widget.setToolTip("\n".join(part for line in text.split("\n") for part in textwrap.wrap(line, 64, break_long_words=False) or [""]))
+
+
 def make_button(text: str, variant: str | None = None, *, tooltip: str | None = None) -> QPushButton:
     button = QPushButton(text)
     if variant:
         button.setProperty("variant", variant)
     if tooltip:
-        button.setToolTip(tooltip)
+        set_tip(button, tooltip)
     button.setCursor(Qt.CursorShape.PointingHandCursor)
     return button
 
@@ -83,6 +91,31 @@ def rule() -> QFrame:
     return line
 
 
+# Ce que font les boutons des bandeaux
+_BANNER_TIPS = {
+    tr("Fermer"): tr("Masquer ce message"),
+    tr("Ignorer"): tr("Ne plus proposer ces addons"),
+    tr("Voir"): tr("Ouvrir « Mes modifications », où un bouton fait la correction"),
+    tr("Réactiver aussi"): tr("Remettre en jeu les addons dont celui-ci a besoin"),
+    tr("Installer aussi"): tr("Installer ces addons à leur tour, sans recoller de lien"),
+    tr("Ouvrir les paramètres"): tr("Indiquer où se trouvent Steam et Shinri Trial"),
+    tr("Voir mes modifications"): tr("Voir ce qui vient de changer, et l'activer ou le retirer"),
+    tr("Voir mes addons"): tr("Voir tous les addons installés, et leur état"),
+    tr("Créer une collection"): tr("Réunir en une seule publication les packs mis de côté"),
+    tr("Ouvrir la page Workshop"): tr("Ouvrir la page Steam de cet addon, pour vous y abonner"),
+    tr("Ouvrir la page Steam"): tr("Ouvrir la page Steam de cet addon, pour vous y abonner"),
+    tr("Ouvrir les pages Steam"): tr("Ouvrir la page Steam de chaque addon manquant, pour vous y abonner"),
+    tr("Relancer la détection"): tr("Vérifier tout de suite si Steam a terminé le téléchargement"),
+    tr("Rendre prioritaire"): tr("En cas de désaccord entre deux addons, le jeu suivra celui-ci"),
+    tr("Rétablir"): tr("Revenir au choix d'avant"),
+    tr("Revenir en arrière"): tr("Retrouver ce que vous aviez avant ce clic"),
+    tr("Signaler le problème"): tr("Prépare un message à coller sur Discord, avec ce qu'il faut pour vous aider"),
+    tr("Le décocher"): tr("Ne pas le mettre dans le pack"),
+    tr("Les décocher"): tr("Ne pas les mettre dans le pack"),
+    tr("Ouvrir la page de la collection"): tr("Ouvrir la page Steam de la collection, pour vous abonner à ses addons"),
+}
+
+
 class Banner(QFrame):
     """Bandeau d'information (liseré coloré à gauche) avec bouton d'action facultatif."""
 
@@ -127,6 +160,7 @@ class Banner(QFrame):
         for button, label, callback in ((self.action, action_text, action), (self.dismiss, dismiss_text, dismiss)):
             self._callbacks[button] = callback
             button.setText(label or "")
+            set_tip(button, _BANNER_TIPS.get(label or "", ""))
             button.setVisible(bool(label))
         self.show()
 
@@ -168,14 +202,14 @@ class Segments(QWidget):
 
     changed = Signal(int)
 
-    def __init__(self, labels: list[str], parent: QWidget | None = None) -> None:
+    def __init__(self, labels: list[str], tips: list[str] | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         self._group = QButtonGroup(self)
         for index, label in enumerate(labels):
-            button = make_button(label, "segment")
+            button = make_button(label, "segment", tooltip=tips[index] if tips else None)
             button.setCheckable(True)
             button.setProperty("place", "first" if index == 0 else ("last" if index == len(labels) - 1 else "middle"))
             self._group.addButton(button, index)
@@ -205,11 +239,12 @@ class Segments(QWidget):
 
 
 class FlowLayout(QLayout):
-    """Place les éléments en ligne et passe à la ligne quand la place manque. ``even`` : même hauteur sur une ligne."""
+    """Place les éléments en ligne et passe à la ligne quand la place manque. ``even`` : même hauteur sur une ligne. ``level`` :
+    centrés l'un par rapport à l'autre, pour des boutons de tailles différentes."""
 
-    def __init__(self, parent: QWidget | None = None, spacing: int = 10, *, even: bool = False) -> None:
+    def __init__(self, parent: QWidget | None = None, spacing: int = 10, *, even: bool = False, level: bool = False) -> None:
         super().__init__(parent)
-        self._even = even
+        self._even, self._level = even, level
         self._items: list[QLayoutItem] = []
         self.setContentsMargins(0, 0, 0, 0)
         self.setSpacing(spacing)
@@ -268,7 +303,8 @@ class FlowLayout(QLayout):
             x = rect.x()
             for item, size in line:
                 if move:
-                    item.setGeometry(QRect(x, y, size.width(), tallest if self._even else size.height()))
+                    height = tallest if self._even else size.height()
+                    item.setGeometry(QRect(x, y + ((tallest - height) // 2 if self._level else 0), size.width(), height))
                 x += size.width() + self.spacing()
             y += tallest + self.spacing()
         return y - self.spacing() - rect.y()
@@ -293,6 +329,25 @@ def scroll_area(content: QWidget) -> QScrollArea:
     area.setWidget(content)
     area.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     return area
+
+
+@contextmanager
+def same_place(area: QScrollArea | QAbstractItemView) -> Iterator[None]:
+    """Pendant qu'on refait une liste : elle reste ensuite au même endroit, au lieu de revenir tout en haut."""
+    bar = area.verticalScrollBar()
+    place = bar.value()
+    yield
+    if isinstance(area, QAbstractItemView):
+        area.doItemsLayout()
+    else:
+        layout = area.widget().layout()
+        for index in range(layout.count()):
+            widget = layout.itemAt(index).widget()
+            if widget is not None:
+                widget.show()  # Qt attendrait le prochain tour : d'ici là, la liste n'aurait aucune hauteur
+        layout.activate()
+        QCoreApplication.sendPostedEvents(area.viewport(), QEvent.Type.LayoutRequest)
+    bar.setValue(place)
 
 
 class StageTracker(QLabel):

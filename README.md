@@ -2,24 +2,28 @@
 
 # Shinri Addon Manager
 
-Personnalisez **Shinri Trial** (lancé par Shinri Hub) : addons du Workshop de Garry's Mod, personnages, musiques, voix, images.
+**Français** · [English](README.en.md) · [Русский](README.ru.md)
+
+Personnalisez **Shinri Trial** (lancé par Shinri Hub) : addons du Workshop de Garry's Mod, personnages, musiques, voix, images, objets.
 Puis partagez vos créations avec les autres joueurs.
 
 **[Télécharger la dernière version](https://github.com/Vildoxette/ShinriAddonManager/releases/latest)** (Windows 10 et 11, 64 bits)
 &nbsp; ![Dernière version](https://img.shields.io/github/v/release/Vildoxette/ShinriAddonManager?label=derni%C3%A8re%20version&color=d91f36)
 
-Cette page décrit la version 1.7.2. Le logiciel existe en français, en anglais et en russe : *Available in English and Russian ·
-Доступно на русском и английском*.
+Cette page décrit la version 1.8.0. Le logiciel existe en français, en anglais et en russe.
 
 ![Accueil](docs/apercu-accueil.png)
 
 - **Installer** un addon, ou une **collection entière**, en collant un seul lien Steam Workshop ;
-- **remplacer un personnage** : son modèle 3D, ses sprites de procès, son visuel d'interruption, ou une seule expression. Votre
-  image est mise à la taille et à la place du personnage d'origine ;
-- **remplacer une ressource** : musiques, voix de Monokuma, effets sonores, textures, images, interface ;
+- **remplacer un personnage** : son modèle 3D, que vous faites tourner à l'écran avant de l'appliquer, ses sprites de procès, son visuel
+  d'interruption, ou une seule expression. Votre image est mise à la taille et à la place du personnage d'origine ;
+- **remplacer une ressource** : musiques, voix de Monokuma, effets sonores, textures, images, interface, **objets 3D** (décor, armes,
+  véhicules), à la taille de l'original, y compris ceux de l'île Jabberwock ;
 - **partager** : un élément, tout un personnage, ou toute votre configuration, par un **code** à coller dans un message, dans un
   fichier, ou dans le **Workshop communautaire** ;
-- **revenir à l'original** en un clic, élément par élément ;
+- **activer ou désactiver** chaque modification avec un interrupteur : elle reste enregistrée dans le logiciel, prête à revenir ;
+- **revenir à l'original** en un clic, élément par élément, et **se raviser** : ce que vous retirez reste 30 jours dans une corbeille ;
+- **l'habiller à votre goût** : bannière de fond, couleurs, et les musiques du jeu ;
 - **se mettre à jour** depuis l'application, sans retélécharger l'installateur.
 
 *Fait par Vildox. Outil communautaire non officiel, sans lien avec Valve, Facepunch ou Spike Chunsoft. Son développement a été
@@ -43,21 +47,29 @@ détectés au premier démarrage ; sinon, indiquez-les dans **Paramètres**.
 **Langue** : celle de Windows (anglais si Windows n'est ni en français ni en russe). Pour en changer, cliquez sur le globe en bas à
 gauche, ou ouvrez **Paramètres**. Les personnages portent leur nom officiel dans chaque langue du jeu.
 
+**Perdu ?** Laissez la souris sur n'importe quel bouton : une infobulle dit ce qu'il fait. Et chaque page a un bouton **?** qui
+rappelle comment s'en servir, en trois étapes.
+
 | Page | Contenu |
 |---|---|
-| **Accueil** | Les raccourcis, et ce qui est en attente ou actif |
-| **Installer un addon** | Un lien du Workshop, et c'est installé |
-| **Personnages** | Modèle 3D, sprites de procès, visuel d'interruption |
-| **Ressources** | Musiques, voix, sons, textures, images, interface |
+| **Accueil** | Par où commencer, et ce qui est en attente ou en place |
+| *Changer le jeu* | |
+| **Personnages** | Modèle 3D, accessoires, sprites de procès, visuel d'interruption |
+| **Sons, images, objets** | Musiques, voix, sons, textures, images, interface, objets 3D |
+| **Addons du Workshop** | *Installer un addon* : un lien, et c'est installé. *Mes addons* : activer, priorité, réinstaller, désinstaller |
+| *Gérer et partager* | |
+| **Mes modifications** | Tout ce que vous avez changé : activer, désactiver, modifier, restaurer, partager |
+| **Envoyer et recevoir** | Partager par un code, un fichier ou le Workshop, et ouvrir ce qu'un ami vous a envoyé |
 | **Workshop communautaire** | Les packs et les collections des autres joueurs, et les vôtres |
-| **Mes modifications** | Ce qui est remplacé en ce moment : modifier, restaurer, partager |
-| **Mes addons** | Addons installés : conflits, priorité, réinstaller, désinstaller |
-| **Paramètres** | Langue, mises à jour, emplacements, suppression du fond, journal |
+| *Le logiciel* | |
+| **Personnaliser** | Image de fond, couleurs, musique |
+| **Paramètres** | Langue, taille du texte, mises à jour, dossiers, suppression du fond, journal, signaler un problème |
 
 ## Installer un addon ou une collection
 
 1. Abonnez-vous sur le Workshop et laissez Steam finir le téléchargement.
-2. Collez le lien (ou l'ID) dans **Installer un addon**. Pour plusieurs : un par ligne.
+2. Collez le lien (ou l'ID) dans **Installer un addon**. Pour plusieurs : un par ligne. Ou cliquez sur **Déjà téléchargés…** : tous les
+   addons que Steam a sur votre PC, avec une image et ce qu'ils contiennent, sans chercher de lien.
 3. Cliquez sur **Installer dans Shinri Trial**. Si l'addon en nécessite d'autres, ils sont installés avec lui.
 4. Lancez le jeu depuis Shinri Hub. S'il était déjà ouvert, relancez-le.
 
@@ -75,13 +87,20 @@ Si un addon n'est pas sur le disque, le logiciel **ne prétend pas le téléchar
 Partout, le principe est le même : **choisir un fichier prépare le remplacement** (« Modification en attente »), **Appliquer les
 changements** le met dans le jeu (« Actif »), et **Restaurer l'original** l'enlève. Relancez le jeu pour voir le résultat.
 
-**Modèle 3D.** Collez le lien d'un playermodel et cliquez sur **Analyser**. Le récapitulatif dit exactement ce qui va changer, les
-textures ou addons qui manquent, et les autres addons qui touchent au même personnage.
+**Modèle 3D.** Collez le lien d'un playermodel et cliquez sur **Analyser**, ou prenez-le dans **Déjà téléchargés…**. Le personnage
+s'affiche en 3D : faites-le glisser pour le tourner, approchez-vous à la molette, et comparez **Nouveau** avec ce qui est **En jeu**. Le
+récapitulatif dit exactement ce qui va changer, les textures ou addons qui manquent, et les autres addons qui touchent au même personnage.
 
-**Accessoires.** Si le modèle porte un chapeau, un sac ou une cape séparés, **Accessoires…** permet de choisir ce qu'il porte, et ce
-qui se retire dans l'inventaire du jeu. Le jeu ne transmet qu'un nombre limité de réglages par personnage, souvent un seul : dans
-ce cas, plusieurs accessoires se retirent ensemble. Un modèle posé avant la version 1.7.0 se corrige depuis **Mes modifications** →
-**Corriger les accessoires**.
+**Accessoires.** Si le modèle porte un chapeau, un sac ou une cape séparés, **Accessoires…** permet de choisir ce qu'il porte, en le
+voyant changer à l'écran, et ce qui se retire dans l'inventaire du jeu. Le jeu ne transmet qu'un nombre limité de réglages par personnage, souvent un seul : dans
+ce cas, plusieurs accessoires se retirent ensemble. Un accessoire présent dès le départ, des larmes par exemple ? Mettez-le sur
+**Rien (retiré)** et décochez **Se change dans l'inventaire du jeu**. Un modèle posé avant la version 1.7.0 se corrige depuis **Mes
+modifications** → **Corriger les accessoires**.
+
+**Emotes.** En jeu, les emotes (joie, colère, tristesse, yeux fermés…) appellent les mouvements du visage par leur nom, et un modèle du
+Workshop leur en donne d'autres : son visage restait figé. Le logiciel relie maintenant ces noms aux expressions les plus proches du
+nouveau modèle. S'il n'a pas d'expressions du tout, le récapitulatif le dit. Un modèle posé avant la version 1.8.0 a un bouton **Faire
+marcher les emotes**, sur la page du personnage et dans **Mes modifications**.
 
 **« ERROR » en rouge à la place du personnage ?** La version 1.7.0 préparait mal les modèles qui ont à la fois des accessoires et des
 expressions du visage, et le jeu les refusait. Mettez le logiciel à jour : il les répare tout seul au démarrage.
@@ -110,7 +129,7 @@ En jeu, les expressions sont numérotées : elles n'ont pas de nom.
 
 ## Remplacer une ressource
 
-La page **Ressources** liste ce que Shinri Trial charge vraiment sur votre PC, rangé par catégorie, avec une recherche.
+La page **Sons, images, objets** liste ce que Shinri Trial charge vraiment sur votre PC, rangé par catégorie, avec une recherche.
 
 ![Remplacer une voix de Monokuma](docs/apercu-ressources.png)
 
@@ -120,29 +139,55 @@ La page **Ressources** liste ce que Shinri Trial charge vraiment sur votre PC, r
 - **Découper et régler le volume** : gardez un ou plusieurs morceaux de votre fichier, dans l'ordre de votre choix, avec des fondus ;
   comparez le volume à celui de l'original, à l'oreille et en chiffres. Votre fichier n'est jamais modifié, et le découpage se
   reprend plus tard.
+- **Objets 3D** : meubles, armes, objets tenus en main, véhicules. Choisissez le modèle qui prend la place dans un addon du Workshop ou
+  dans un dossier : le logiciel dessine l'original et le nouveau côte à côte. Seule l'apparence change, et seulement pour vous : l'objet
+  garde sa place et ses collisions. S'il est bien plus grand ou plus petit que l'original, il est ramené **à sa taille**, posé, accroché ou
+  appuyé au même endroit ; un pourcentage permet de l'agrandir ou de le réduire à votre goût, même après coup. Le logiciel prévient si des
+  textures manquent, ou s'il n'est pas fait pour être tenu en main.
 - **Autres versions** : si une ressource existe aussi en haute définition ou dans une autre langue, le logiciel propose de les
   remplacer ensemble.
 - **Importer un addon ou un dossier** : tout ce qui correspond à une ressource du jeu est proposé d'un coup.
 - **Mode avancé** : pour viser un fichier précis qui n'est pas dans la liste, par son chemin.
 
+![Remplacer un objet 3D](docs/apercu-objets.png)
+
+**Quand le jeu se met à jour**, la liste suit : au démarrage, le logiciel relit sur Steam la liste des paquets officiels de Shinri Trial,
+et ce qu'une nouvelle carte apporte apparaît sans attendre une nouvelle version du logiciel. Une nouveauté porte d'abord le nom de son
+fichier.
+
+## Activer, désactiver, garder pour plus tard
+
+Dans **Mes modifications**, sur la page d'un personnage ou d'une ressource, et dans **Mes addons**, chaque élément a son interrupteur.
+Le couper le retire du jeu et le range dans le logiciel, sans fichier à gérer ni rien à publier ; le rallumer le remet tel quel.
+Quand un nouveau remplacement prend la place d'un autre, l'ancien est gardé de la même façon : on passe de l'un à l'autre d'un clic.
+**Tout désactiver** rend le jeu d'origine.
+
+**Restaurer l'original** et **Supprimer** mettent la modification à la **corbeille**, où elle reste 30 jours : **Revenir en arrière** annule
+votre dernier clic, et **Corbeille**, dans **Mes modifications**, rend ce qui a été retiré plus tôt.
+
+**Quand l'auteur d'un addon améliore son modèle, ses sprites ou ses sons**, l'accueil et **Mes modifications** vous le disent.
+**Mettre à jour** reprend sa nouvelle version avec vos réglages (accessoires, cadrage, découpe, volume, taille), et **Garder la mienne**
+n'en parle plus jusqu'à la suivante. Rien ne change sans votre clic, et l'ancienne version reste dans la corbeille.
+
 ## Partager et installer des packs
 
 Chaque personnage et chaque ressource a son bouton **Partager**, sur sa page une fois le remplacement appliqué, et dans **Mes
-modifications**. Dans celle-ci, le bouton du haut partage tout ce que vous cochez : modèles, sprites, musiques et images ensemble. Un pack peut être partagé de trois façons :
+modifications**. Dans celle-ci, comme dans **Envoyer et recevoir**, le bouton du haut partage tout ce que vous cochez : modèles, sprites,
+musiques et images ensemble. Un pack peut être partagé de trois façons :
 
-- **un code** : un texte à coller dans Discord ou ailleurs, sans rien envoyer ni héberger. Votre ami clique sur **J'ai un code**. Un
-  code ne contient que des références à des addons Steam : il ne peut pas transporter les images ou les sons de votre PC ;
+- **un code** : un texte à coller dans Discord ou ailleurs, sans rien envoyer ni héberger. Votre ami ouvre **Envoyer et recevoir** et
+  clique sur **J'ai un code**. Un code ne contient que des références à des addons Steam : il ne peut pas transporter les images, les
+  sons ou les objets de votre PC ;
 - **un fichier** `.shinripack` à envoyer à un ami, avec vos images et vos sons ;
 - **le Workshop communautaire**.
 
 **Une collection** réunit plusieurs packs, y compris ceux que vous avez déjà enregistrés, dans un seul fichier ou un seul code.
 
-
 - Vos images et vos sons voyagent dans le pack, avec leur cadrage. Les grandes images y sont allégées, sans différence visible ;
   les vôtres, sur votre PC, ne changent pas. Les fichiers des addons Steam, eux, ne sont pas recopiés : le
-  pack retient leur lien, et votre ami s'y abonne.
-- **Pour l'ouvrir** : double-cliquez dessus, glissez-le dans le logiciel, ou **Ouvrir un pack**. Vous voyez ce qu'il contient, les
-  addons qui manquent et vos réglages qu'il remplacerait, et vous choisissez ce que vous appliquez.
+  pack retient leur lien, et votre ami s'y abonne. Un modèle 3D ou un objet qui vient d'un dossier de votre PC ne se partage pas.
+- **Pour l'ouvrir** : double-cliquez dessus, glissez-le dans le logiciel, ou **Envoyer et recevoir** → **Ouvrir un fichier reçu**. Vous
+  voyez ce qu'il contient, les addons qui manquent et vos réglages qu'il remplacerait, et vous choisissez ce que vous appliquez.
 - **Le retirer** vous rend la configuration d'avant, même si vous en avez installé d'autres depuis.
 
 ### Workshop communautaire
@@ -172,12 +217,28 @@ Certains addons demandent d'être mis « tout en bas de la liste de chargement �
 liste : c'est le nom des dossiers qui décide. Dans **Mes addons**, le logiciel signale un addon **masqué** par un autre, et **Rendre
 prioritaire** le fait passer devant tous les autres. Fermez le jeu avant de changer une priorité.
 
+## Personnaliser le logiciel
+
+- **Image de fond** : le menu de Shinri Trial, n'importe quelle bannière du jeu, une image à vous, ou aucune. Elle s'affiche en grand à
+  l'accueil et discrètement derrière les pages (réglable) ;
+- **couleurs** : huit ensembles tout prêts, ou les vôtres. Les nuances sont ajustées pour que tout reste lisible ;
+- **musique** : une OST du jeu en boucle, « Wonderful Dead 001 » au départ. Choisissez-en une autre, laissez le hasard faire, réglez le
+  volume ou coupez-la, en bas à gauche. Elle se tait pendant une partie et quand vous écoutez un son.
+
+Ces images et ces musiques sont lues dans le jeu installé sur votre PC : le logiciel n'en contient aucune.
+
 ## Mises à jour du logiciel
 
 Une fois par jour au plus, le logiciel demande à GitHub s'il existe une version plus récente (désactivable dans *Paramètres*). Il
 affiche son numéro et ses nouveautés ; **Mettre à jour et redémarrer** fait le reste. Le fichier est vérifié avant d'être installé,
 et la version actuelle est conservée si quoi que ce soit échoue. Réglages, addons, remplacements, packs et sauvegardes ne sont pas
 touchés.
+
+## Vie privée et signature
+
+Le logiciel n'envoie rien sur vous : ni compte, ni publicité, ni statistiques. Il lit des pages publiques de GitHub et de Steam, comme un
+navigateur, et le Workshop communautaire quand vous vous en servez. Le détail, et la façon dont l'installateur est fabriqué, sont dans la
+[Code signing policy](docs/CODE_SIGNING.md) (en anglais).
 
 ## Dépannage
 
@@ -190,16 +251,18 @@ touchés.
   dossier protégé par Windows, lancez le logiciel en administrateur (seul cas où c'est utile).
 - **Une mise à jour échoue** : la version actuelle fonctionne toujours. Réessayez plus tard, ou lancez le nouvel installateur
   par-dessus.
-- **Autre problème** : *Paramètres* → « Ouvrir le journal » (`logs\sam.log`) et joignez-le à votre
-  [signalement](https://github.com/Vildoxette/ShinriAddonManager/issues).
+- **Autre problème** : *Paramètres* → **Signaler un problème**. Le logiciel prépare un message avec ce qu'il faut pour vous aider : il ne
+  reste qu'à le coller sur Discord, ou dans un [signalement](https://github.com/Vildoxette/ShinriAddonManager/issues). Rien n'est envoyé
+  tout seul, et le nom de votre compte Windows n'y figure pas.
 
 ## Ce qui a été vérifié, et ce qui ne l'a pas été
 
-**En jeu, sur un vrai PC** : les sprites de procès remplacés avec la version 1.4.0 s'affichent.
+**En jeu, sur un vrai PC** : les sprites de procès remplacés avec la version 1.4.0 s'affichent ; un modèle 3D à accessoires s'affiche, et
+son chapeau et sa cape se retirent depuis l'inventaire (version 1.7.1).
 
-**Reste à confirmer en jeu** : la taille et la place des sprites de la version 1.6 pendant un procès, le visuel d'interruption, et
-la prise en compte des musiques, sons et images remplacés, et les accessoires retirés depuis l'inventaire. Le placement a été écrit d'après les scripts du jeu (panneau de hauteur
-fixe, seuil de transparence), et les fichiers visés sont ceux que ces scripts chargent.
+**Reste à confirmer en jeu** : la taille et la place des sprites de la version 1.6 pendant un procès, le visuel d'interruption, les
+emotes sur un modèle remplacé, et la prise en compte des musiques, sons, images et objets 3D remplacés. Le placement a été écrit d'après
+les scripts du jeu (panneau de hauteur fixe, seuil de transparence), et les fichiers visés sont ceux que ces scripts chargent.
 
 **Vérifié dans le logiciel** : installation, remplacements, packs, collections et mises à jour, avec les `.exe` dans un
 environnement Windows simulé (Wine), sur de vrais addons et de vrais sprites. Un pack ouvert sur un second PC simulé donne

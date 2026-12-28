@@ -21,15 +21,17 @@ from ..core.pipeline import (
     AddonPipeline,
     Expansion,
     LookupResult,
-    PriorityResult,
+    ChangeResult,
     UninstallResult,
     clean_stale_work_dirs,
     recover_interrupted_installs,
+    settle_parked,
 )
 from ..core.pack_store import PackStore
 from ..core.priority import ConflictReport
 from ..core.repair import Repairs, repair_all
 from ..core.reporter import CancelToken, Reporter
+from ..core.reserve import Reserve, Trash
 from ..core.safefs import describe_oserror
 from ..core.steam_locator import detect_all
 from ..core.environment import normalize_addons_dir
@@ -281,6 +283,7 @@ class SearchOutcome:
 # état d'un addon requis, dans le tableau de recherche : (état de la ligne, explication)
 _REQUIREMENT_ROWS = {
     Availability.INSTALLED: ("installed", tr("Requis par « {} » : déjà installé.")),
+    Availability.DISABLED: ("available", tr("Requis par « {} » : désactivé, sera réactivé en même temps.")),
     Availability.DOWNLOADED: ("available", tr("Requis par « {} » : sera installé en même temps.")),
     Availability.NOT_DOWNLOADED: ("not_found", tr("Requis par « {} », mais pas encore téléchargé par Steam.")),
 }
@@ -409,20 +412,30 @@ def conflicts_job(settings: Settings, store: InstallStore) -> Job:
 
 def priority_job(settings: Settings, store: InstallStore, ids: list[str], first: bool) -> Job:
     """Change la priorité de plusieurs addons ; le premier de la liste finit le plus prioritaire."""
+    return _change_job(settings, store, ids, lambda pipeline, workshop_id: pipeline.set_priority(workshop_id, first))
 
-    def job(reporter: Reporter, cancel: CancelToken) -> list[PriorityResult]:
+
+def enabling_job(settings: Settings, store: InstallStore, ids: list[str], on: bool) -> Job:
+    """Active ou désactive plusieurs addons. Un échec n'arrête pas les autres."""
+    return _change_job(settings, store, ids, lambda pipeline, workshop_id: pipeline.set_enabled(workshop_id, on))
+
+
+def _change_job(
+    settings: Settings, store: InstallStore, ids: list[str], change: Callable[[AddonPipeline, str], ChangeResult],
+) -> Job:
+    def job(reporter: Reporter, cancel: CancelToken) -> list[ChangeResult]:
         pipeline = AddonPipeline(settings, store, reporter, cancel)
-        results: list[PriorityResult] = []
+        results: list[ChangeResult] = []
         for workshop_id in reversed(ids):
             try:
-                results.append(pipeline.set_priority(workshop_id, first))
+                results.append(change(pipeline, workshop_id))
             except SamError as exc:
                 reporter.error(exc.full_message())
-                results.append(PriorityResult(workshop_id, False, exc.full_message()))
+                results.append(ChangeResult(workshop_id, False, exc.full_message()))
             except OSError as exc:
                 message = describe_oserror(exc)
                 reporter.error(message)
-                results.append(PriorityResult(workshop_id, False, message))
+                results.append(ChangeResult(workshop_id, False, message))
         results.reverse()
         return results
 
@@ -454,12 +467,16 @@ def startup_job(settings: Settings, store: InstallStore) -> Job:
         if addons is None or not addons.is_dir():
             return Recovery()
         clean_stale_work_dirs(addons)
+        settle_parked(store)
         clean_previews(store.data_dir / "apercus")
         messages = recover_interrupted_installs(addons, store.data_dir / "recovered")
         for message in messages:
             reporter.warning(message)
-        for before in PackStore(store.data_dir).folders():  # ils reviendront en jeu quand un pack sera retiré
-            repair_all(before, cancel)
+        reserve, trash = Reserve(store.data_dir), Trash(store.data_dir)
+        reserve.tidy(addons)
+        trash.tidy(addons)
+        for later in (*PackStore(store.data_dir).folders(), *reserve.folders(), *trash.folders()):  # ils reviendront peut-être en jeu
+            repair_all(later, cancel)
         return Recovery(messages, repair_all(addons, cancel))
 
     return job

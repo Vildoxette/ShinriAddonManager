@@ -66,11 +66,11 @@ class LinksWatcher(QObject):
 
 
 def installed_that_need(ctx: AppContext, workshop_ids: set[str]) -> list[str]:
-    """Titres des addons installés (hors ``workshop_ids``) qui ont besoin de l'un de ceux-ci, d'après ce qu'on sait déjà."""
+    """Titres des addons actifs (hors ``workshop_ids``) qui ont besoin de l'un de ceux-ci, d'après ce qu'on sait déjà."""
     return [
         record.display_title
         for record in ctx.store.all()
-        if record.workshop_id not in workshop_ids
+        if record.workshop_id not in workshop_ids and not record.disabled
         and (page := ctx.pages.known(record.workshop_id)) is not None
         and any(ref.workshop_id in workshop_ids for ref in page.required)
     ]
@@ -106,6 +106,8 @@ def needs_text(needs: list[Requirement]) -> str:
     """« X » a besoin de « A » et « B », qui ne sont pas installés dans Shinri Trial."""
     owners = list(dict.fromkeys(need.owner.name for need in needs))
     names = join_names([need.addon.name for need in needs], limit=3)
+    if all(need.state is Availability.DISABLED for need in needs):
+        return tr("Vous avez désactivé {0}, dont {1} a besoin : le résultat en jeu peut être incomplet.", names, join_names(owners, limit=3))
     if len(owners) == 1:
         return (
             tr("« {0} » a besoin de {1}, qui ne sont pas installés dans Shinri Trial.", owners[0], names) if len(needs) > 1
@@ -121,6 +123,7 @@ class LinksBanner(Banner):
     """Présente un ``LinkReport`` : le plus important d'abord, avec le bouton qui règle le problème."""
 
     installRequested = Signal(list)  # IDs Workshop à installer
+    enableRequested = Signal(list)  # addons désactivés à remettre en jeu
 
     def __init__(self, ctx: AppContext, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -131,9 +134,13 @@ class LinksBanner(Banner):
         self.action.setEnabled(not busy)
 
     def show_report(self, report: LinkReport) -> None:
+        off = [n for n in report.lacking if n.state is Availability.DISABLED]
         ready = [n for n in report.lacking if n.state is Availability.DOWNLOADED]
         absent = [n for n in report.lacking if n.state is Availability.NOT_DOWNLOADED]
-        if ready:
+        if off:
+            ids = [n.addon.workshop_id for n in off]
+            self.show_message("warn", needs_text(off), tr("Réactiver aussi"), lambda: self.enableRequested.emit(ids))
+        elif ready:
             ids = [n.addon.workshop_id for n in ready]
             consequence = tr("Sans eux") if len(ready) > 1 else tr("Sans lui")
             self.show_message(

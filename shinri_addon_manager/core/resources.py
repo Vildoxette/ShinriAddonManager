@@ -1,9 +1,9 @@
-"""Ressources du jeu que l'on peut remplacer une par une : musiques, voix, sons, textures, images, interface.
+"""Ressources du jeu que l'on peut remplacer une par une : musiques, voix, sons, textures, images, interface, objets 3D.
 
 La liste vient des fichiers réellement présents sur le PC (contenu officiel téléchargé par Steam, et images livrées avec
 Shinri Trial Host). Rien n'est écrit d'avance : une ressource ajoutée par une mise à jour du jeu apparaît toute seule.
 
-Les images des personnages n'y figurent pas : elles se remplacent dans leur fiche, avec le bon cadrage.
+Les images et les modèles des personnages n'y figurent pas : ils se remplacent dans leur fiche.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from ..i18n import phrase, tr
 from .characters import Character
 from .content import Content, normalize
 from .errors import InstallError
-from .game_files import Catalog
+from .game_files import Catalog, GameFiles
 from .resource_names import describe
 from .safefs import long_path
 
@@ -30,8 +30,9 @@ log = logging.getLogger("sam.resources")
 
 SOUND_SUFFIXES = (".mp3", ".ogg", ".wav")
 PICTURE_SUFFIXES = (".png", ".jpg", ".jpeg", ".vtf")
+MODEL_SUFFIX = ".mdl"
 RAW_SUFFIXES = (".vmt", ".pcf", ".ttf", ".otf")  # mode avancé : remplacés par un fichier de même type, sans conversion
-ROOTS = ("sound/", "materials/", "particles/", "resource/")
+ROOTS = ("sound/", "materials/", "models/", "particles/", "resource/")
 _MOST_LOOSE = 30_000
 _SKIPPED = {"spawnicons", "temp", "icon16", "flags16"}  # aperçus créés par le jeu, et petites icônes de Garry's Mod
 
@@ -43,6 +44,7 @@ class Kind(str, Enum):
     HUD = "hud"
     TRIAL = "proces"
     ITEMS = "objets"
+    PROPS = "modeles"
     MENUS = "menus"
     EMOTES = "emotes"
     EFFECTS = "effets"
@@ -61,6 +63,7 @@ _KIND_LABELS = {
     Kind.HUD: phrase("HUD et écran de jeu"),
     Kind.TRIAL: phrase("Procès et événements"),
     Kind.ITEMS: phrase("Objets et inventaire"),
+    Kind.PROPS: phrase("Objets 3D"),
     Kind.MENUS: phrase("Menus et MonoPad"),
     Kind.EMOTES: phrase("Émotes et émojis"),
     Kind.EFFECTS: phrase("Sang, impacts et effets"),
@@ -70,6 +73,7 @@ _KIND_LABELS = {
 
 # Dossier → catégorie. Le premier motif trouvé dans le chemin l'emporte.
 _RULES: tuple[tuple[Kind, re.Pattern[str]], ...] = tuple((kind, re.compile(pattern)) for kind, pattern in (
+    (Kind.PROPS, r"^models/"),
     (Kind.VOICE, r"^sound/(?:(?:.*/)?(?:voice|voices|body_announcement)/|.*monokuma)"),
     (Kind.MUSIC, r"^sound/(?:.*/)?(?:bgm|music|musics|soundtrack|ost|taunts)/"),
     (Kind.SOUND, r"^sound/"),
@@ -83,6 +87,20 @@ _RULES: tuple[tuple[Kind, re.Pattern[str]], ...] = tuple((kind, re.compile(patte
 ))
 _TECHNICAL = re.compile(r"(?:_n|_nm|_norm|_normal|_nrm|_bump|_ssbump|_exp|_exponent|_phong|_lightwarp|_envmask|_ao|_mask)\.vtf$")
 
+# Modèles qui ne sont pas des objets : personnages, bras en vue subjective, animations, caméra d'une arme, et panneaux invisibles
+# du procès, sur lesquels le jeu peint les sprites.
+_LIVING = re.compile(
+    r"^models/(?:dro/player|player|humans|(?:[^/]+/)?dang\w*ronpa\w*|xdreanims)/"
+    r"|(?:^|/)(?:c_arms|char_sprite(?:_flip)?\.mdl$|v_\w+_camera\.mdl$)"
+    r"|_(?:player|(?:view)?arms|anm|xda|ss|postures|gestures|animations)(?:_\w+)?\.mdl$"
+)
+
+# « Glide » sert aux véhicules de l'île, mais apporte aussi des avions, des chars et des voitures que le jeu n'utilise pas.
+_UNUSED = re.compile(
+    r"^(?:sound/glide/(?:aircraft|explosions|fire|helicopters|impulse_response|tanks|train|weapons)/"
+    r"|materials/(?:models/gta5/|entities/(?:gtav|glide)_)|models/(?:gta5|glide)/)"
+)
+
 # Marques d'une version en plus haute définition, dans un nom de fichier ou de dossier.
 _SIZES = re.compile(r"(?:[_\-@ .]|^)(?:uhd|qhd|fhd|hd|[248]k|(?:720|1080|1440|2160|4320)p|@?[234]x|x[234]|large|hires|16|32|64|128|256|512|1024)(?=[_\-. ]|$)")
 
@@ -90,7 +108,10 @@ _SIZES = re.compile(r"(?:[_\-@ .]|^)(?:uhd|qhd|fhd|hd|[248]k|(?:720|1080|1440|21
 def kind_of(path: str) -> Kind:
     folder, _, name = path.rpartition("/")
     plain_path = "/".join(_SIZES.sub("", part) or part for part in folder.split("/")) + f"/{name}"  # « hud2_uhd » : comme « hud2 »
-    return next((kind for kind, pattern in _RULES if pattern.search(plain_path)), Kind.OTHER)
+    known = next((kind for kind, pattern in _RULES if pattern.search(plain_path)), None)
+    if known is not None:
+        return known
+    return Kind.TEXTURES if path.endswith(".vtf") else Kind.OTHER  # décor d'une nouvelle carte, dans un dossier encore inconnu
 
 
 def is_sound(path: str) -> bool:
@@ -101,8 +122,19 @@ def is_picture(path: str) -> bool:
     return path.endswith(PICTURE_SUFFIXES)
 
 
-def _family(path: str) -> str:
+def is_model(path: str) -> bool:
+    return path.endswith(MODEL_SUFFIX)
+
+
+def is_thing(path: str) -> bool:
+    """Un objet 3D, d'après son chemin : ni personnage, ni animations."""
+    return is_model(path) and not _LIVING.search(path)
+
+
+def family(path: str) -> str:
     """Même clé pour les versions d'une même ressource : UHD, autre format de fichier, voix dans une autre langue."""
+    if is_model(path):
+        return path  # « key_02 » n'est pas une autre version de « key_01 »
     folder, _, name = path.rpartition("/")
     if path.startswith("sound/"):
         folder = folder.replace("/voice/en/", "/voice/")
@@ -136,6 +168,16 @@ class Resource:
         return is_picture(self.path)
 
     @property
+    def solid(self) -> bool:
+        """Un objet 3D."""
+        return is_model(self.path)
+
+    @property
+    def drawn(self) -> bool:
+        """On peut la montrer : une image, ou un objet que le logiciel sait dessiner."""
+        return self.picture or self.solid
+
+    @property
     def suffix(self) -> str:
         return self.path[self.path.rfind(".") :]
 
@@ -151,12 +193,13 @@ class ResourceIndex:
     contents: dict[str, Content] = field(default_factory=dict)  # où lire chaque original
     others: set[str] = field(default_factory=set)  # noms des archives de Garry's Mod, sans contenu lisible
     characters: dict[str, Character] = field(default_factory=dict)  # dossier de sprites → personnage
+    game: GameFiles = field(default_factory=GameFiles)  # tout le contenu officiel : un objet 3D est fait de plusieurs fichiers
 
     def __post_init__(self) -> None:
         self._by_path = {r.path: r for r in self.resources}
         families: dict[str, list[Resource]] = defaultdict(list)
         for resource in self.resources:
-            families[_family(resource.path)].append(resource)
+            families[family(resource.path)].append(resource)
         self._families = families
         self._words = {r.path: f" {plain(f'{r.title} {r.place} {r.kind.label} {r.path}')} " for r in self.resources}
 
@@ -169,7 +212,7 @@ class ResourceIndex:
 
     def variants(self, resource: Resource) -> list[Resource]:
         """Les autres versions de cette ressource : UHD, autre format, voix anglaise."""
-        return [r for r in self._families.get(_family(resource.path), ()) if r.path != resource.path]
+        return [r for r in self._families.get(family(resource.path), ()) if r.path != resource.path]
 
     def find(self, text: str = "", kind: Kind | None = None) -> list[Resource]:
         """Tous les mots doivent être présents, dans n'importe quel ordre. Un mot court doit être au début d'un autre :
@@ -188,11 +231,13 @@ class ResourceIndex:
         if character is not None:
             raise InstallError(
                 tr(
-                    "Cette image appartient à {0} : remplacez-la dans « Remplacer un personnage », où elle sera "
+                    "Cette image appartient à {0} : remplacez-la dans « Personnages », où elle sera "
                     "placée à la bonne taille.",
                     character.name,
                 )
             )
+        if is_model(path) and not is_thing(path):
+            raise InstallError(tr("Ce modèle est celui d'un personnage, ou des animations : passez par « Personnages »."))
         known = self._by_path.get(path) or Resource.of(path)
         return known, path in self._by_path or path in self.contents or path in self.others
 
@@ -210,17 +255,15 @@ def clean_path(typed: str) -> str:
             break
     path = path.lstrip("/")
     if not path.startswith(ROOTS) and path:
-        path = ("sound/" if is_sound(path) else "materials/") + path
+        path = ("sound/" if is_sound(path) else "models/" if is_model(path) else "materials/") + path
     parts = path.split("/")
     if not path or any(part in ("", ".", "..") or part != part.strip() or re.search(r'[<>:"|?*\x00-\x1f]', part) for part in parts):
         raise InstallError(tr("Ce chemin n'est pas valable. Exemple : materials/dro/sprites/hud2/notify_gradient.png"))
-    if not path.endswith((*SOUND_SUFFIXES, *PICTURE_SUFFIXES, *RAW_SUFFIXES)):
-        raise InstallError(
-            tr("Ce type de fichier ne peut pas être remplacé ici. Sont acceptés : ")
-            + ", ".join((*SOUND_SUFFIXES, *PICTURE_SUFFIXES, *RAW_SUFFIXES)) + "."
-        )
-    if is_sound(path) != path.startswith("sound/"):
-        raise InstallError(tr("Un son se trouve toujours dans « sound/ », une image dans « materials/ »."))
+    accepted = (*SOUND_SUFFIXES, *PICTURE_SUFFIXES, MODEL_SUFFIX, *RAW_SUFFIXES)
+    if not path.endswith(accepted):
+        raise InstallError(tr("Ce type de fichier ne peut pas être remplacé ici. Sont acceptés : ") + ", ".join(accepted) + ".")
+    if is_sound(path) != path.startswith("sound/") or is_model(path) != path.startswith("models/"):
+        raise InstallError(tr("Un son se trouve toujours dans « sound/ », une image dans « materials/ », un objet 3D dans « models/ »."))
     return path
 
 
@@ -276,8 +319,10 @@ class LooseFiles(Content):
 def build_index(catalog: Catalog, garrysmod: Path | None) -> ResourceIndex:
     game = catalog.game
     folders: dict[str, Character] = {}
+    living: set[str] = set()
     for character in catalog.characters:
         for outfit in character.outfits:
+            living |= {outfit.model, outfit.arms}
             if outfit.sprites:
                 folders.setdefault(outfit.sprites.rstrip("/"), character)
     contents: dict[str, Content] = {}
@@ -286,6 +331,9 @@ def build_index(catalog: Catalog, garrysmod: Path | None) -> ResourceIndex:
             source = game.source(path)
             assert source is not None
             contents[path] = source
+    for path in game.under("models"):
+        if is_thing(path) and path not in living and path.removesuffix(MODEL_SUFFIX) + ".vvd" in game:  # sans sommets : des animations
+            contents[path] = game.source(path)  # type: ignore[assignment]
     if garrysmod is not None:
         loose = LooseFiles(garrysmod)
         for path in loose.names():
@@ -294,13 +342,13 @@ def build_index(catalog: Catalog, garrysmod: Path | None) -> ResourceIndex:
         Resource.of(path) for path in _shown(contents) if path.rpartition("/")[0] not in folders
     ]
     resources.sort(key=lambda r: (list(Kind).index(r.kind), natural(r.place), natural(r.title), r.path))
-    index = ResourceIndex(resources, contents, game.archived, folders)
+    index = ResourceIndex(resources, contents, game.archived, folders, game)
     log.info("Ressources du jeu : %d à remplacer, dans %d fichiers.", len(resources), len(contents))
     return index
 
 
 def _shown(paths: Iterable[str]) -> list[str]:
-    return [p for p in paths if (is_sound(p) or is_picture(p)) and not _TECHNICAL.search(p)]
+    return [p for p in paths if (is_sound(p) or is_picture(p) or is_model(p)) and not _TECHNICAL.search(p) and not _UNUSED.match(p)]
 
 
 def natural(text: str) -> list[tuple[int, str]]:

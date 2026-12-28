@@ -245,6 +245,26 @@ def install_game(steam: FakeSteam, *, expressions: int = 5, relief: bool = False
     steam.add_gma(SPRITES_PACKAGE, sprites, title="Sprites 1 @ ST")
 
 
+def with_face(mdl: bytes, moves: list[str]) -> bytes:
+    """Ce modèle, avec des expressions que le jeu peut appeler par ces noms."""
+    from shinri_addon_manager.core.expressions import Controller, Tables, _write
+
+    return _write(mdl, Tables(moves, [Controller("face", move, 0.0, 1.0) for move in moves], [(n, [(2, n)]) for n in range(len(moves))]))
+
+
+def give_faces(steam: FakeSteam, moves: list[str]) -> None:
+    """Les personnages de ce faux jeu réagissent aux emotes qui se servent de ces mouvements."""
+    from shinri_addon_manager.core.content import GmaContent
+
+    package = GmaContent(next(steam.item_dir(MODELS_PACKAGE).glob("*.gma")))
+    files = {name: package.read(name) for name in package.names()}
+    for name, data in files.items():
+        if name.endswith(".mdl") and "/player/" in name and "arms" not in name and "anm" not in name:
+            files[name] = with_face(data, moves)
+    package.close() if hasattr(package, "close") else None
+    steam.add_gma(MODELS_PACKAGE, files, title="PlayerModels @ ST")
+
+
 def cached_script(folder: Path, name: str, text: str) -> None:
     """Script tel que Garry's Mod le garde dans son cache."""
     folder.mkdir(parents=True, exist_ok=True)

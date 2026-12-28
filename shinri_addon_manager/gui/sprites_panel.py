@@ -21,10 +21,11 @@ from ..core.content import FolderContent
 from ..core.environment import normalize_addons_dir
 from ..core.errors import SamError
 from ..core.game_files import Catalog
-from ..core.images import IMAGE_SUFFIXES
+from ..core.images import IMAGE_SUFFIXES, UnreadableImageError
 from ..core.kept_images import FOLDER as IMAGES, KeptImages
 from ..core.placement import Framing, Measure
 from ..core.replacements import Layer, Origin, Replacement, SpriteChange, SpritePlan, active_replacements, describe_slots
+from ..core.reserve import Reserve, Target
 from ..core.sprite_builder import SpriteSource, family_of, icon_of
 from ..core.sprites import (
     HOST_INTERRUPTION_WINDOW, INTERRUPTION_WINDOW, OPTIONAL, TALL, Group, Slot, SpriteFolder, complete_debate,
@@ -44,10 +45,11 @@ from .replace_jobs import (
     Look, PlanResult, SpriteOrder, Workshop, apply_sprites_job, full_pair_job, look_job, plan_sprites_job, recover_job,
     restore_job, shown_file, sprite_folder, stage_job,
 )
-from .replace_widgets import SEE_IN_GAME, JobBar, Recap
+from .replace_widgets import SEE_IN_GAME, JobBar, Recap, origins_text
 from .sprite_cards import CardArea, Draft, LookBar, PairCard, Section, State, dropped_files, origin_text
 from .sprite_import import ImportPage
-from .widgets import Banner, FlowLayout, hint_label, make_button, section_label
+from .switch import Row, SwitchActions, SwitchCard
+from .widgets import Banner, FlowLayout, hint_label, make_button, section_label, set_tip
 from .workers import Job, LatestTask
 
 FROM_PC, FROM_PACK, FROM_OTHER_PACK = "pc", "pack", tr("autre pack")
@@ -133,6 +135,7 @@ class SpritesPanel(QWidget):
         outfits.setContentsMargins(0, 0, 0, 0)
         outfits.setSpacing(12)
         self.outfit_combo = QComboBox()
+        set_tip(self.outfit_combo, tr("La tenue dont vous changez les images"))
         self.outfit_combo.setMinimumWidth(220)
         outfits.addWidget(section_label(tr("Tenue")))
         outfits.addWidget(self.outfit_combo)
@@ -157,21 +160,23 @@ class SpritesPanel(QWidget):
         layout = QVBoxLayout(board)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
+        self.switches = SwitchActions(self.ctx, self, self.bar)
+        self.sets = SwitchCard(self.switches)
         tools_host = QWidget()
         tools = FlowLayout(tools_host, 12, even=True)
         self.btn_pack = make_button(tr("Importer un pack"), "accent", tooltip=tr("Un addon de sprites du Workshop"))
         self.btn_files = make_button(
             tr("Importer des images de mon PC"), tooltip=tr("PNG, JPG ou WebP, une ou plusieurs à la fois. Vous pouvez aussi les glisser ici.")
         )
-        self.remove_box = QCheckBox(tr("Supprimer automatiquement le fond des images"))
+        self.remove_box = QCheckBox(tr("Supprimer le fond des images"))
         self.remove_box.setChecked(self.ctx.settings.remove_background)
-        self.remove_box.setToolTip(tr("Pour les images de votre PC. Un fond déjà transparent est conservé tel quel."))
+        set_tip(self.remove_box, tr("Automatiquement, pour les images de votre PC. Un fond déjà transparent est conservé tel quel."))
         for widget in (self.btn_pack, self.btn_files, self.remove_box):
             tools.addWidget(widget)
         layout.addWidget(tools_host)
         self.empty = hint_label("")
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.area = CardArea(self.look_bar)
+        self.area = CardArea(self.look_bar, header=self.sets)  # les cartes gardent toute la hauteur
         host = QWidget()
         self._stack = QStackedLayout(host)
         self._stack.setContentsMargins(0, 0, 0, 0)
@@ -313,6 +318,16 @@ class SpritesPanel(QWidget):
         )
         sheet.active = {change.slot: change for change in sheet.current.sprites} if sheet.current else {}
         sheet.look.replaced = {slot: picture for slot, picture in sheet.look.replaced.items() if slot in sheet.active}
+        rows = [self._row_of(sheet.current, Target((sheet.current.folder,)), sheet.current.applied_at)] if sheet.current else []
+        for saved in Reserve(self.ctx.data_dir).all():
+            if saved.sprites is not None and (saved.sprites.character_id, saved.sprites.outfit_id) == sheet.key:
+                rows.append(self._row_of(saved.sprites, saved.id, saved.saved_at))
+        self.sets.show_rows(rows)
+
+    @staticmethod
+    def _row_of(sprites: Replacement, key: Target | str, date: str) -> Row:
+        main = [change for change in sprites.sprites if not change.follows]
+        return Row(counted(len(main), "1 image remplacée", "{0} images remplacées"), [origins_text([c.origin for c in main])], key, date)
 
     @property
     def _addons_dir(self) -> Path | None:
@@ -390,7 +405,8 @@ class SpritesPanel(QWidget):
         if groups[Group.ICONS]:
             self._icons = self.area.add_section(
                 f"{Group.ICONS.label} ({len(groups[Group.ICONS])})",
-                tr("Elles servent à choisir son expression en jeu, et changent toutes seules avec elle."), folded=True,
+                tr("Le jeu contient ces petites images, mais d'après ses scripts il ne les montre nulle part. Elles suivent toutes seules leur expression : vous pouvez les ignorer."),
+                folded=True,
             )
             self._icons.unfolded.connect(self._add_icons)
 
@@ -854,7 +870,11 @@ class SpritesPanel(QWidget):
 
     def _check_backdrop(self, photo: Photo) -> bool:
         """Avant / après, en grand. Faux si le joueur annule."""
-        dialog = CutoutDialog(self.ctx, photo, self._host)
+        try:
+            dialog = CutoutDialog(self.ctx, photo, self._host)
+        except UnreadableImageError as exc:
+            self.banner.show_message("err", tr("Image illisible : {0}. {1}", photo.name, exc.hint))
+            return False
         accepted = self._run_dialog(dialog)
         dialog.deleteLater()
         return accepted
@@ -1054,10 +1074,7 @@ class SpritesPanel(QWidget):
             self.recap.show_hint(tr("Rien à remplacer pour l'instant."))
         else:
             self.recap.show_hint(
-                tr(
-                    "Cliquez sur « Choisir une image » sous l'expression à changer, ou importez un pack. Une seule image suffit : "
-                    "les autres ne changeront pas."
-                )
+                tr("Cliquez sur « Choisir une image » sous une expression, ou importez un pack. Une seule image suffit.")
             )
 
     def _show_plan(self, details: list[str], issues: list) -> None:
@@ -1130,13 +1147,8 @@ class SpritesPanel(QWidget):
         character, outfit = self.sheet.character, self.sheet.outfit
         if character is not None and outfit is not None and not self.ctx.busy:
             self.banner.hide()
-            job = restore_job(Workshop.of(self.ctx), character.id, sprites=(outfit.id, slots))
-            self.bar.run(job, self._on_restored, self._on_failed)
-
-    def _on_restored(self, message: str) -> None:
-        self._done = False
-        self.ctx.replacementsChanged.emit()
-        self.banner.show_message("ok", tr("{0} Si le jeu est ouvert, relancez-le.", message))
+            self._done = False
+            self.switches.restore(restore_job(Workshop.of(self.ctx), character.id, sprites=(outfit.id, slots)))
 
     def _on_failed(self, message: str, cancelled: bool) -> None:
         character = self.sheet.character

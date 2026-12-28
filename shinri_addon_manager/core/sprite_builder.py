@@ -15,6 +15,7 @@ from .content import Content
 from .errors import InstallError, SamError
 from .figure import EYES, Figure, find_figure
 from .folder_swap import Payload
+from .freshness import marked
 from .game_files import GameFiles
 from .images import (
     Box, from_rgba, has_transparency, head_box, head_icon, opaque_box, read_image, shrink, to_png, to_rgba, without_dust,
@@ -365,7 +366,7 @@ class SpriteBuilder:
         """
         changes = []
         for slot, source in sorted(complete_debate(choices, self.target).items(), key=lambda item: item[0].order):
-            changes.append(SpriteChange(slot, self.target.file_for(slot), source.origin, now_iso()))
+            changes.append(SpriteChange(slot, self.target.file_for(slot), marked(source.origin, source.data), now_iso()))
             icon = icon_of(slot)
             if icon in self.target.images and icon not in choices and icon not in locked:
                 origin = (icons or {}).get(icon, source).origin

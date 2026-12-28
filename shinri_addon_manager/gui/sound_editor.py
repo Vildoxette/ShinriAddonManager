@@ -21,7 +21,7 @@ from .resource_jobs import Bench, mix_job
 from .sound_view import LEFT, RIGHT, SoundPair
 from .theme import COLORS
 from .timeline import SHORTEST, Timeline, TimeBox, add_cut, clock, free_cut
-from .widgets import Banner, clear_layout, hint_label, make_button, scroll_area, section_label, text_label
+from .widgets import Banner, clear_layout, hint_label, make_button, scroll_area, section_label, set_tip, text_label
 from .workers import Job, LatestTask
 
 _QUIET, _TICKS = -45.0, 1000
@@ -102,7 +102,7 @@ class PieceRow(QWidget):
         self.play = QPushButton("▶")
         self.play.setProperty("variant", "small")
         self.play.setFixedWidth(34)
-        self.play.setToolTip(tr("Écouter ce morceau"))
+        set_tip(self.play, tr("Écouter ce morceau"))
         self.name = text_label(tr("Morceau {0}", number), wrap=False)
         self.name.setMinimumWidth(74)
         self.start, self.end = TimeBox(), TimeBox()
@@ -110,8 +110,8 @@ class PieceRow(QWidget):
             box.setRange(0.0, max(seconds, 0.01))
             box.setValue(value)
             box.valueChanged.connect(self._emit)
-        self.start.setToolTip(tr("Début du morceau"))
-        self.end.setToolTip(tr("Fin du morceau"))
+        set_tip(self.start, tr("Début du morceau"))
+        set_tip(self.end, tr("Fin du morceau"))
         self.length = hint_label("", wrap=False)
         self.length.setMinimumWidth(70)
         self.up = make_button("↑", "small", tooltip=tr("Le faire entendre plus tôt"))
@@ -190,7 +190,7 @@ class SoundEditor(QDialog):
         self.listen_file = QPushButton("▶")
         self.listen_file.setProperty("variant", "play")
         self.listen_file.setFixedSize(44, 44)
-        self.listen_file.setToolTip(tr("Écouter votre fichier en entier"))
+        set_tip(self.listen_file, tr("Écouter votre fichier en entier"))
         names = QVBoxLayout()
         names.setSpacing(1)
         names.addWidget(text_label(tr("Votre fichier"), "headline", wrap=False))
@@ -198,9 +198,9 @@ class SoundEditor(QDialog):
         names.addWidget(self.about)
         head.addWidget(self.listen_file)
         head.addLayout(names, 1)
-        self.closer = make_button(tr("Zoomer"), "small")
-        self.farther = make_button(tr("Dézoomer"), "small")
-        self.everything = make_button(tr("Tout voir"), "small")
+        self.closer = make_button(tr("Zoomer"), "small", tooltip=tr("Voir de plus près, pour couper avec précision"))
+        self.farther = make_button(tr("Dézoomer"), "small", tooltip=tr("Voir une plus grande partie du son"))
+        self.everything = make_button(tr("Tout voir"), "small", tooltip=tr("Voir le son en entier"))
         for button in (self.closer, self.farther, self.everything):
             head.addWidget(button, 0, Qt.AlignmentFlag.AlignBottom)
         root.addLayout(head)
@@ -221,7 +221,7 @@ class SoundEditor(QDialog):
         line.addWidget(section_label(tr("Morceaux gardés")))
         self.total = hint_label("", wrap=False)
         line.addWidget(self.total, 1)
-        self.add = make_button(tr("Ajouter un morceau"), "small")
+        self.add = make_button(tr("Ajouter un morceau"), "small", tooltip=tr("Garder aussi une autre partie du fichier : les morceaux se suivront"))
         self.keep_all = make_button(tr("Tout garder"), "small", tooltip=tr("Reprendre le fichier entier"))
         line.addWidget(self.add)
         line.addWidget(self.keep_all)
@@ -252,10 +252,12 @@ class SoundEditor(QDialog):
         box.setSpacing(7)
         box.addWidget(section_label(tr("Volume en jeu")))
         self.level = QCheckBox(tr("Partir du même volume que l'original"))
+        set_tip(self.level, tr("Régler d'abord votre son au même volume que celui du jeu. Le curseur s'ajoute à ce réglage."))
         box.addWidget(self.level)
         row = QHBoxLayout()
         row.setSpacing(10)
         self.slider = QSlider(Qt.Orientation.Horizontal)
+        set_tip(self.slider, tr("Plus fort vers la droite, moins fort vers la gauche"))
         self.slider.setRange(-round(MAX_VOLUME), round(MAX_VOLUME))
         self.slider.setPageStep(3)
         self.slider.setTickInterval(6)
@@ -283,7 +285,7 @@ class SoundEditor(QDialog):
             spin.setSingleStep(0.1)
             spin.setDecimals(1)
             spin.setSuffix(tr(" s"))
-            spin.setToolTip(note)
+            set_tip(spin, note)
             grid.addWidget(hint_label(label, wrap=False), 0, 2 * column)
             grid.addWidget(spin, 0, 2 * column + 1)
         grid.setColumnStretch(4, 1)
@@ -294,8 +296,8 @@ class SoundEditor(QDialog):
 
         foot = QHBoxLayout()
         foot.addWidget(hint_label(tr("Rien ne change en jeu avant « Appliquer les changements »."), wrap=False), 1)
-        cancel = make_button(tr("Annuler"))
-        self.ok = make_button(tr("Utiliser ce réglage"), "primary")
+        cancel = make_button(tr("Annuler"), tooltip=tr("Fermer sans rien changer"))
+        self.ok = make_button(tr("Utiliser ce réglage"), "primary", tooltip=tr("Garder ces morceaux et ce volume"))
         foot.addWidget(cancel)
         foot.addWidget(self.ok)
         root.addLayout(foot)

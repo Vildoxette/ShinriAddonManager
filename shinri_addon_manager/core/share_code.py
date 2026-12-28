@@ -118,6 +118,7 @@ def _rows(items: list[PackItem], table: _Table) -> list[list]:
         else:
             rows.append([
                 "r", item.path, table.at(source), source.detail, item.fit, _short(item.gain, 2), _frame(item.framing), item.edit.to_json(),
+                _short(item.size, 3),  # les versions qui ne connaissent pas cette case l'ignorent
             ])
     for row in rows:  # inutile d'écrire ce qui est vide en fin de ligne
         for part in row[4] if row[0] == "s" else [row]:
@@ -258,8 +259,8 @@ def _items(rows: list, table: list[tuple[str, str]]) -> list[PackItem]:
             }
             items.append(PackItem.load(data))
         elif kind == "r":
-            path, at, detail, fit, gain, frame, edit = (*row, *[None] * 7)[:7]
-            data = {"kind": RESOURCE, "source": source(at, detail).to_json(), "path": path, "fit": fit, "gain": gain, "edit": edit}
+            path, at, detail, fit, gain, frame, edit, size = (*row, *[None] * 8)[:8]
+            data = {"kind": RESOURCE, "source": source(at, detail).to_json(), "path": path, "fit": fit, "gain": gain, "edit": edit, "size": size}
             items.append(_with_frame(PackItem.load(data), frame))
         else:
             raise ValueError("nature")

@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPlainTextEdit, QVBoxLayout, QWidget
 
 from ..constants import APP_NAME, APP_VERSION, AUTHOR
 from ..i18n import tr
 from ..resources import resource_path
-from .theme import COLORS
 from .widgets import hint_label, make_button, text_label
 
 
@@ -26,6 +25,8 @@ def show_licences(parent: QWidget | None) -> None:
 
 
 class AboutDialog(QDialog):
+    problemReported = Signal()
+
     def __init__(self, repository: str = "", parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle(tr("À propos"))
@@ -45,8 +46,7 @@ class AboutDialog(QDialog):
         names.setSpacing(3)
         names.addWidget(text_label(APP_NAME, "page", wrap=False))
         names.addWidget(hint_label(tr("Version {0}", APP_VERSION), wrap=False))
-        self.credit = text_label(tr("Fait par {0}", AUTHOR), "headline", wrap=False)
-        self.credit.setStyleSheet(f"color: {COLORS['link']};")
+        self.credit = text_label(tr("Fait par {0}", AUTHOR), "credit", wrap=False)
         names.addWidget(self.credit)
         head.addWidget(mark, 0, Qt.AlignmentFlag.AlignTop)
         head.addLayout(names, 1)
@@ -60,14 +60,18 @@ class AboutDialog(QDialog):
         ))
         row = QHBoxLayout()
         row.setSpacing(10)
-        self.source = make_button(tr("Code source"))
-        self.licences = make_button(tr("Licences"), "flat")
-        close = make_button(tr("Fermer"), "primary")
+        self.source = make_button(tr("Code source"), tooltip=tr("Voir le code du logiciel sur GitHub : il est public, sous licence MIT"))
+        self.licences = make_button(tr("Licences"), "flat", tooltip=tr("Licences du logiciel et des bibliothèques qu'il utilise"))
+        close = make_button(tr("Fermer"), "primary", tooltip=tr("Fermer cette fenêtre"))
+        self.problem = make_button(tr("Signaler un problème"), "flat", tooltip=tr("Prépare un message à coller sur Discord, avec ce qu'il faut pour vous aider"))
         self.source.setVisible(bool(repository))
         self.source.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(f"https://github.com/{repository}")))
         self.licences.clicked.connect(lambda: show_licences(self))
         close.clicked.connect(self.accept)
+        self.problem.clicked.connect(self.accept)
+        self.problem.clicked.connect(self.problemReported)
         row.addWidget(self.source)
+        row.addWidget(self.problem)
         row.addWidget(self.licences)
         row.addStretch(1)
         row.addWidget(close)

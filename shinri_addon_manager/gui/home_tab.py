@@ -2,67 +2,49 @@
 
 from __future__ import annotations
 
-import logging
-
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
-    QColor, QFont, QFontMetrics, QImage, QLinearGradient, QPainter, QPaintEvent, QPixmap, QPolygonF, QRegion, QResizeEvent, QShowEvent,
+    QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPaintEvent, QPixmap, QPolygonF, QRegion, QResizeEvent, QShowEvent,
 )
 from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QVBoxLayout, QWidget
 
-from ..constants import APP_NAME, APP_VERSION, AUTHOR
+from ..constants import APP_NAME, AUTHOR
 from ..core.environment import check_environment, normalize_addons_dir
-from ..core.overrides import resource_changes
-from ..core.replacements import active_replacements, stuck_accessories
-from ..core.reporter import CancelToken, Reporter
-from ..i18n import listed, tr
+from ..core.overrides import resource_changes, together
+from ..core.replacements import active_replacements, deaf_to_emotes, stuck_accessories
+from ..i18n import counted, listed, tr
 from .context import AppContext
-from .theme import COLORS, dot_icon, picture_icon, title_font
-from .widgets import hint_label, make_button, text_label
-from .workers import Job, LatestTask
+from .palette import mix
+from .renewal import SourceWatcher
+from .scenery import Scenery
+from .theme import COLORS, picture_icon, set_icon, title_font
+from .widgets import FlowLayout, make_button, set_tip, text_label
 
-log = logging.getLogger("sam.gui")
-
-# Illustration du menu de Shinri Trial, lue dans le jeu installé sur ce PC. Elle n'est pas copiée dans le logiciel.
-_PICTURES = ("materials/st/menu/background.png", "materials/st/menu/background_blur.png")
-_LEAN = 34  # biais des cartes
+_LEAN = 22  # biais des cartes
 _GAP = 10
-
-
-def picture_job(garrysmod) -> Job:  # noqa: ANN001
-    def job(_reporter: Reporter, _cancel: CancelToken) -> QImage | None:
-        for name in _PICTURES:
-            path = garrysmod.joinpath(*name.split("/"))
-            if path.is_file():
-                image = QImage(str(path))
-                if not image.isNull() and image.width() >= 600:
-                    return image.scaledToWidth(min(1920, image.width()), Qt.TransformationMode.SmoothTransformation)
-        return None
-
-    return job
+_TALL = 104
 
 
 class Hero(QWidget):
-    """Bandeau : illustration du jeu, assombrie du côté du texte."""
+    """Bandeau : l'image choisie par le joueur, assombrie du côté du texte."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setMinimumHeight(230)
+        self.setMinimumHeight(190)
         self._picture = QPixmap()
         column = QVBoxLayout(self)
-        column.setContentsMargins(34, 30, 34, 26)
-        column.setSpacing(8)
+        column.setContentsMargins(34, 20, 34, 22)
+        column.setSpacing(6)
         column.addStretch(1)
         self.title = text_label(APP_NAME, "hero", wrap=False)
         self.subtitle = text_label(tr("Addons du Workshop, personnages, musiques, voix et interface de Shinri Trial."))
         self.subtitle.setMaximumWidth(430)
-        self.credit = text_label(tr("Fait par {0}", AUTHOR), "headline", wrap=False)
-        self.credit.setStyleSheet(f"color: {COLORS['link']};")
+        self.credit = text_label(tr("Fait par {0}", AUTHOR), "credit", wrap=False)
         for label in (self.title, self.subtitle, self.credit):
             column.addWidget(label)
 
-    def set_picture(self, image: QImage | None) -> None:
-        self._picture = QPixmap.fromImage(image) if image is not None else QPixmap()
+    def set_picture(self, picture: QPixmap) -> None:
+        self._picture = picture
         self.update()
 
     def paintEvent(self, _event: QPaintEvent) -> None:  # noqa: N802
@@ -76,9 +58,9 @@ class Hero(QWidget):
             down = across * self._picture.height() / self._picture.width()
             painter.drawPixmap(QRectF(width - across, -(down - height) * 0.25, across, down), self._picture, QRectF(self._picture.rect()))
         else:
-            for place, color in ((0.62, "#3a0d16"), (0.76, "#64111f"), (0.90, "#8d1428")):
+            for place, share in ((0.62, 0.22), (0.76, 0.43), (0.90, 0.63)):
                 left = width * place
-                painter.setBrush(QColor(color))
+                painter.setBrush(QColor(mix(COLORS["side"], COLORS["accent"], share)))
                 painter.drawPolygon(QPolygonF([
                     QPointF(left + 90, 0), QPointF(left + 200, 0), QPointF(left + 110, height), QPointF(left, height),
                 ]))
@@ -108,6 +90,11 @@ class ActionCard(QAbstractButton):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAccessibleName(title)
         self.setAccessibleDescription(text)
+
+    def set_note(self, text: str) -> None:
+        self._note = text
+        self.setAccessibleDescription(text)
+        self.update()
 
     def outline(self, inset: float = 0.0) -> QPolygonF:
         width, height = self.width(), self.height()
@@ -140,22 +127,23 @@ class ActionCard(QAbstractButton):
             painter.setBrush(QColor(COLORS["accent"]))
             painter.drawPolygon(QPolygonF([top, top + QPointF(thick, 0), bottom + QPointF(thick, 0), bottom]))
         ink = COLORS["on_accent"] if self._strong else COLORS["text"]
-        left = 26 + (0 if self.first else _LEAN - 6)
-        painter.drawPixmap(QPointF(left, 22), picture_icon(self._icon, ink if self._strong else COLORS["accent_text"], 30))
-        room = self.width() - left - 18 - (0 if self.last else _LEAN)
-        size = 19
+        left = 22 + (0 if self.first else _LEAN - 4)
+        painter.drawPixmap(QPointF(left, 17), picture_icon(self._icon, ink if self._strong else COLORS["accent_text"], 26))
+        room = self.width() - left - 38 - (12 if self.last else 16)
+        size = 17
         font = title_font(size)
-        while size > 13 and QFontMetrics(font).horizontalAdvance(self.text()) > room:
+        while size > 11 and QFontMetrics(font).horizontalAdvance(self.text()) > room:
             size -= 1
             font = title_font(size)
         painter.setFont(font)
         painter.setPen(QColor(ink))
-        painter.drawText(QRectF(left, 62, room, 28), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.text())
+        painter.drawText(QRectF(left + 38, 16, room, 28), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.text())
         note = QFont(self.font())
         note.setPixelSize(12)
         painter.setFont(note)
-        painter.setPen(QColor("#ffdfe3" if self._strong else COLORS["dim"]))
-        painter.drawText(QRectF(left - 4, 94, room, 50), Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignTop, self._note)
+        painter.setPen(QColor(COLORS["on_accent_soft" if self._strong else "dim"]))
+        wide = self.width() - left - 18 - (0 if self.last else _LEAN)
+        painter.drawText(QRectF(left, 51, wide, _TALL - 55), Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignTop, self._note)
 
 
 class ActionStrip(QWidget):
@@ -167,10 +155,10 @@ class ActionStrip(QWidget):
         cards[0].first = cards[-1].last = True
         for card in cards:
             card.setParent(self)
-        self.setFixedHeight(156)
+        self.setFixedHeight(_TALL)
 
     def sizeHint(self) -> QSize:  # noqa: N802
-        return QSize(780, 156)
+        return QSize(780, _TALL)
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
         super().resizeEvent(event)
@@ -183,71 +171,82 @@ class ActionStrip(QWidget):
 class HomeTab(QWidget):
     opened = Signal(str)  # « installer », « ressources », « communaute », « personnages », « modifications »…
 
-    def __init__(self, ctx: AppContext, parent: QWidget | None = None) -> None:
+    def __init__(self, ctx: AppContext, scenery: Scenery, sources: SourceWatcher, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.ctx = ctx
-        self._seen: object = None
-        self._painter = LatestTask(ctx, self)
+        self.ctx, self._scenery, self._sources = ctx, scenery, sources
+        sources.changed.connect(self.refresh)
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         self.hero = Hero()
-        self._painter.done.connect(self.hero.set_picture)
+        scenery.changed.connect(self._show_banner)
+        self._show_banner()
         root.addWidget(self.hero, 1)
         body = QVBoxLayout()
-        body.setContentsMargins(34, 6, 34, 20)
-        body.setSpacing(18)
-        self.install = ActionCard(
-            tr("Installer un addon"), tr("Collez un lien du Workshop : un addon, ou une collection entière."), "installer", strong=True,
+        body.setContentsMargins(34, 4, 34, 18)
+        body.setSpacing(10)
+        body.addWidget(text_label(tr("Que voulez-vous faire ?"), "title"))
+        self.characters = ActionCard(
+            tr("Changer un personnage"), tr("Son modèle 3D, ses expressions de procès, son image d'interruption."), "personnages", strong=True,
         )
         self.resource = ActionCard(
-            tr("Remplacer une ressource"), tr("Musiques, voix de Monokuma, sons, textures et éléments du HUD."), "ressources",
+            tr("Changer un son, une image"), tr("Musiques, voix, bruitages, textures, interface, objets 3D."), "ressources",
+        )
+        self.install = ActionCard(
+            tr("Installer un addon"), tr("Collez un lien du Workshop : un addon, ou une collection entière."), "installer",
+        )
+        self.changes = ActionCard("", "", "modifications")
+        self.sharing = ActionCard(
+            tr("Envoyer et recevoir"), tr("Partagez vos modifications avec un ami, ou appliquez les siennes."), "partager",
         )
         self.community = ActionCard(
             tr("Workshop communautaire"), tr("Les packs des autres joueurs, à installer en quelques clics."), "communaute",
         )
-        body.addWidget(ActionStrip([self.install, self.resource, self.community]))
-        more = QHBoxLayout()
-        more.setSpacing(10)
-        self.characters = make_button(tr("  Remplacer un personnage"))
-        self.changes = make_button("")
-        self.open_pack = make_button(tr("  Ouvrir un pack reçu"))
-        self.enter_code = make_button(tr("  J'ai un code"))
-        for button, icon in (
-            (self.characters, "personnages"), (self.changes, "modifications"), (self.open_pack, "partager"), (self.enter_code, "partager"),
-        ):
-            button.setIcon(picture_icon(icon, COLORS["accent_text"], 18))
-            more.addWidget(button)
-        more.addStretch(1)
-        body.addLayout(more)
-        self.pending, self.older = make_button("", "small"), make_button("", "small")
-        news = QHBoxLayout()
-        news.setSpacing(10)
-        for button in (self.pending, self.older):
+        body.addWidget(ActionStrip([self.characters, self.resource, self.install]))
+        body.addWidget(ActionStrip([self.changes, self.sharing, self.community]))
+        self.pending, self.older, self.newer = (make_button("", "small") for _ in range(3))
+        self.enter_code = make_button(tr("J'ai un code"), "small")
+        self.open_pack = make_button(tr("Ouvrir un pack reçu"), "small")
+        self.personalize = make_button(tr("Personnaliser le logiciel"), "small")
+        more = FlowLayout(spacing=10, level=True)  # quand il y a quelque chose à signaler, la place peut manquer
+        self.state = make_button(tr("Configuration incomplète : ouvrir les paramètres"), "small")
+        for button in (self.state, self.pending, self.older, self.newer):
             button.setProperty("highlight", "yes")
             button.hide()
-            news.addWidget(button)
-        news.addStretch(1)
-        body.addLayout(news)
-        body.addSpacing(4)
-        foot = QHBoxLayout()
-        self.state = make_button("", "pill")
-        foot.addWidget(self.state)
-        foot.addStretch(1)
-        foot.addWidget(hint_label(tr("Version {0}", APP_VERSION), wrap=False))
+            more.addWidget(button)
+        for button, icon in ((self.enter_code, "code"), (self.open_pack, "dossier"), (self.personalize, "personnaliser")):
+            set_icon(button, icon, size=16)
+            more.addWidget(button)
         self.about = make_button(tr("À propos"), "flat")
-        foot.addWidget(self.about)
+        foot = QHBoxLayout()
+        foot.addLayout(more, 1)
+        foot.addWidget(self.about, 0, Qt.AlignmentFlag.AlignTop)
         body.addLayout(foot)
         root.addLayout(body)
-        for button, goal in (
-            (self.install, "installer"), (self.resource, "ressources"), (self.community, "communaute"),
-            (self.characters, "personnages"), (self.changes, "modifications"), (self.pending, "attente"), (self.older, "modifications"),
-            (self.open_pack, "pack"), (self.enter_code, "code"), (self.state, "parametres"), (self.about, "apropos"),
+        for button, goal, tip in (
+            (self.characters, "personnages", tr("Choisir un personnage, puis lui donner un autre modèle 3D ou d'autres sprites")),
+            (self.resource, "ressources", tr("Remplacer n'importe quelle musique, voix, bruitage ou image du jeu par la vôtre")),
+            (self.install, "installer", tr("Installer dans Shinri Trial des addons de Garry's Mod auxquels vous êtes abonné sur Steam")),
+            (self.changes, "modifications", tr("Voir tout ce que vous avez changé, l'activer, le désactiver ou retrouver l'original")),
+            (self.sharing, "partager", tr("Partager par un fichier, un code ou le Workshop communautaire, et ouvrir ce que vous avez reçu")),
+            (self.community, "communaute", tr("Parcourir et installer ce que les autres joueurs ont publié, ou publier vos packs")),
+            (self.pending, "attente", tr("Ces changements sont prêts mais ne sont pas encore dans le jeu : ouvrir la page pour les appliquer")),
+            (self.older, "modifications", tr("Ouvrir « Mes modifications », où un bouton le fait pour vous")),
+            (self.newer, "modifications", tr("L'auteur d'un addon que vous utilisez l'a amélioré : ouvrir « Mes modifications » pour en profiter")),
+            (self.open_pack, "pack", tr("Un fichier .shinripack envoyé par un ami")),
+            (self.enter_code, "code", tr("Coller le code qu'un ami vous a envoyé")),
+            (self.personalize, "personnaliser", tr("Changer l'image de fond, les couleurs et la musique du logiciel")),
+            (self.state, "parametres", tr("Vérifier les dossiers de Steam et du jeu, dans les paramètres")),
+            (self.about, "apropos", tr("Auteur, licence, code source et bibliothèques utilisées")),
         ):
+            set_tip(button, tip)
             button.clicked.connect(lambda _checked=False, goal=goal: self.opened.emit(goal))
         ctx.replacementsChanged.connect(self.refresh)
         ctx.settingsChanged.connect(self.refresh)
         self.refresh()
+
+    def _show_banner(self) -> None:
+        self.hero.set_picture(self._scenery.picture)
 
     def showEvent(self, event: QShowEvent) -> None:  # noqa: N802
         super().showEvent(event)
@@ -259,26 +258,29 @@ class HomeTab(QWidget):
         characters = {r.character_id for r in active}
         old = sum(len(r.old_framings) for r in active)
         stuck = sum(stuck_accessories(addons, r) for r in active)
-        self.older.setVisible(bool(old or stuck))
+        deaf = len({(r.character_id, r.model) for r in active if deaf_to_emotes(addons, r)})
+        self.older.setVisible(bool(old or stuck or deaf))
         self.older.setText(
             tr("{0} sprite{1} d'une ancienne version : corriger la taille et la place", old, 's' if old > 1 else '') if old
-            else tr("{0} modèle{1} 3D d'une ancienne version : corriger les accessoires", stuck, 's' if stuck > 1 else '')
+            else tr("{0} modèle{1} 3D d'une ancienne version : corriger les accessoires", stuck, 's' if stuck > 1 else '') if stuck
+            else counted(deaf, "1 modèle 3D peut maintenant suivre les emotes du jeu", "{0} modèles 3D peuvent maintenant suivre les emotes du jeu")
         )
-        resources = len(resource_changes(addons))
+        newer = self._sources.count()
+        self.newer.setVisible(bool(newer))
+        self.newer.setText(counted(newer, "1 modification a une nouvelle version", "{0} modifications ont une nouvelle version"))
+        resources = len(together(resource_changes(addons).values()))
         parts = []
         if characters:
             parts.append(tr("{0} personnage{1}", len(characters), 's' if len(characters) > 1 else ''))
         if resources:
             parts.append(tr("{0} ressource{1}", resources, 's' if resources > 1 else ''))
         count = len(characters) + resources
-        self.changes.setText(tr("  Mes modifications ({0})", count) if count else tr("  Mes modifications"))
-        self.changes.setToolTip(listed(parts))
-        status = check_environment(self.ctx.settings)
-        self.state.setIcon(dot_icon(COLORS["ok"] if status.ready else COLORS["err"]))
-        self.state.setText(tr("Shinri Trial et Steam sont détectés") if status.ready else tr("Configuration incomplète : ouvrir les paramètres"))
-        if addons is not None and self._seen != addons.parent:
-            self._seen = addons.parent
-            self._painter.request(picture_job(addons.parent))
+        self.changes.setText(tr("Mes modifications ({0})", count) if count else tr("Mes modifications"))
+        self.changes.set_note(
+            tr("En place : {0}. À activer, désactiver ou retirer ici.", listed(parts)) if parts
+            else tr("Rien n'est changé pour l'instant. Vous pourrez tout activer ou retirer ici.")
+        )
+        self.state.setVisible(not check_environment(self.ctx.settings).ready)
 
     def set_pending(self, count: int) -> None:
         self.pending.setVisible(bool(count))

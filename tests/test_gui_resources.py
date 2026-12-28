@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import shutil
+import struct
 
 import pytest
 
@@ -23,12 +25,15 @@ from shinri_addon_manager.gui.player import SoundPlayer  # noqa: E402
 from shinri_addon_manager.gui.resource_import import ImportDialog, game_root  # noqa: E402
 from shinri_addon_manager.gui.resources_tab import ResourcesTab  # noqa: E402
 from shinri_addon_manager.gui.sound_view import LEFT, RIGHT  # noqa: E402
+from shinri_addon_manager.gui.switch import Switch  # noqa: E402
 from shinri_addon_manager.gui.workers import LatestTask  # noqa: E402
 
 from . import gamekit as kit  # noqa: E402
+from .objects import BOARD, CART, ISLAND, crate, island  # noqa: E402
 from .test_gui import closed, dialogs, pump, qapp, ready_window  # noqa: E402,F401
 
 pytestmark = [pytest.mark.gui, pytest.mark.usefixtures("qapp")]
+SOFA, LAMP = "models/deco/canape", "models/deco/lampe"
 
 
 class Screen:
@@ -87,11 +92,16 @@ def screen(qapp, ready_window, steam, monkeypatch) -> Screen:  # noqa: F811
 def test_home_leads_everywhere(qapp, ready_window):  # noqa: F811
     window, home = ready_window, ready_window.home_tab
     window.tabs.setCurrentWidget(home)
-    assert [home.install.text(), home.resource.text(), home.community.text()] == [
-        "Installer un addon", "Remplacer une ressource", "Workshop communautaire",
+    assert [card.text() for card in (home.characters, home.resource, home.install, home.changes, home.sharing, home.community)] == [
+        "Changer un personnage", "Changer un son, une image", "Installer un addon", "Mes modifications", "Envoyer et recevoir",
+        "Workshop communautaire",
     ]
     assert any(label.text() == "Fait par Vildox" for label in home.findChildren(QLabel))
-    for button, page in ((home.install, window.install_tab), (home.resource, window.resources_tab), (home.characters, window.replace_tab)):
+    for button, page in (
+        (home.characters, window.replace_tab), (home.resource, window.resources_tab), (home.install, window.install_tab),
+        (home.changes, window.replacements_tab), (home.sharing, window.share_tab), (home.community, window.community_tab),
+        (home.personalize, window.personalize_tab), (home.state, window.settings_tab),
+    ):
         window.tabs.setCurrentWidget(home)
         button.click()
         assert window.tabs.currentWidget() is page
@@ -166,6 +176,15 @@ def test_background_can_be_removed(screen):
     assert screen.tab.drafts[kit.HUD_UHD].source is draft.source  # la version UHD aussi
     screen.apply()
     assert read_image((screen.steam.addons / "!!ressource_images" / kit.HUD).read_bytes()).pixelColor(0, 0).alpha() == 0
+
+
+def test_removing_the_background_of_a_damaged_image(screen):
+    """Fichier coupé en cours de téléchargement : son début est celui d'une image."""
+    screen.replace(kit.HUD, "coupee.png", kit.png(300, 400, (200, 30, 30), transparent=False)[:90])
+    screen.tab.details.cut.click()
+    screen.settle()
+    text = screen.tab.banner.label.text()
+    assert "Image illisible : coupee.png" in text and "Paint" in text
 
 
 def test_search_and_categories(screen):
@@ -336,7 +355,12 @@ def test_modifications_page(screen):
     page.findChild(QPushButton, f"restore:{kit.MUSIC}").click()
     screen.settle()
     assert set(screen.active) == {kit.HUD, kit.HUD_UHD} and set(page.cards) == {"hud"}
-    assert screen.window.home_tab.changes.text() == "  Mes modifications (2)" and screen.window.home_tab.changes.toolTip() == "2 ressources"
+    # Version normale et version UHD : pour le joueur, c'est une seule image
+    assert page.counts.text() == "1 modification active" and screen.window.home_tab.changes.text() == "Mes modifications (1)"
+    assert "2 versions" in " ".join(label.text() for label in page.cards["hud"].findChildren(QLabel))
+    page.findChild(QPushButton, f"restore:{kit.HUD}").click()
+    screen.settle()
+    assert not screen.active and not page.cards
 
 
 def test_leaving_with_pending_changes(screen, dialogs):  # noqa: F811
@@ -345,3 +369,210 @@ def test_leaving_with_pending_changes(screen, dialogs):  # noqa: F811
     assert not screen.window.close() and dialogs.leaving == [2]
     assert screen.window.tabs.currentWidget() is screen.tab
     dialogs.leave_answer = True
+
+
+# --------------------------------------------------------------------------- objets 3D
+
+
+@pytest.fixture
+def furnished(qapp, ready_window, steam, web, monkeypatch) -> Screen:  # noqa: F811
+    kit.install_game(steam)
+    kit.install_resources(steam)
+    steam.add_gma(ISLAND, island(), title="Content 4 @ ST")
+    steam.add_gma("778", crate(SOFA, (4, 200, 40), (200, 30, 30), checksum=501) | crate(LAMP, (4, 4, 90), checksum=502, painted=False)
+                  | kit.player_addon("Miku", arms=False), title="Déco")
+    web.add("778", "Déco")
+    return Screen(qapp, ready_window, steam, monkeypatch)
+
+
+def choose(screen: Screen, target: str, title: str, seen: list | None = None) -> None:
+    """Comme le joueur : l'objet, « Choisir un objet », le lien de l'addon, une ligne de la liste."""
+    def pick(dialog: ImportDialog) -> bool:
+        dialog.link.edit.setText("778")
+        dialog.link.button.click()
+        screen.settle()
+        rows = [dialog.list.item(row) for row in range(dialog.list.count())]
+        dialog.list.setCurrentItem(next(item for item in rows if item.text().startswith(title)))
+        screen.settle()
+        if seen is not None:
+            assert pump(screen.qapp, lambda: all(item.icon().availableSizes()[0].width() > 60 for item in rows[:2]))  # dessinés dans la liste
+            seen.append(([item.text() for item in rows], dialog.picture.picture, dialog.windowTitle()))
+        dialog.ok.click()
+        return dialog.result() == 1
+
+    screen.tab.open(target)
+    screen.settle()
+    screen.answers.append(pick)
+    screen.tab.details.pick_solid.click()
+    screen.settle()
+
+
+def test_objects_have_their_own_section(furnished):
+    tab, details = furnished.tab, furnished.tab.details
+    tab.show_kind("modeles")
+    furnished.settle()
+    assert [r.title for r in tab.view.resources.rows] == ["Tableau blanc", "Voiturette : carrosserie", "Talkie-walkie"] and tab.view.tiles
+    images, paths = tab.view.resources.images, [r.path for r in tab.view.resources.rows]
+    assert pump(furnished.qapp, lambda: all(path in images for path in paths))
+    assert all(not images[path].isNull() for path in paths)  # dessinés par le logiciel
+    tab.open(f"{BOARD}.mdl")
+    furnished.settle()
+    assert details.pick_solid.isVisible() and details.solid_note.isVisible() and details.pair.isVisible()
+    assert not any(w.isVisible() for w in (details.pick, details.from_addon, details.picture_box, details.level, details.edit, details.share, details.size_box))
+    tab.search.setText("jabberwock")
+    furnished.settle()
+    assert pump(furnished.qapp, lambda: [r.path for r in tab.view.resources.rows] == [f"{BOARD}.mdl"])
+
+
+def test_object_from_choice_to_restoration(furnished):
+    details, seen = furnished.tab.details, []
+    choose(furnished, f"{BOARD}.mdl", "Canape", seen)
+    texts, picture, title = seen[0]
+    assert "Tableau blanc" in title and picture is not None
+    assert [t.split("\n")[0] for t in texts][:2] == ["Canape", "Lampe"]  # les personnages de l'addon viennent après les objets
+    assert details.badge.text() == "● Modification en attente" and "fois plus grand que l'original" in details.note.text()
+    assert details.pick_solid.text() == "Changer d'objet" and not details.warning.isVisible() and not furnished.active
+    furnished.apply()
+    assert set(furnished.active) == {f"{BOARD}.mdl"} and details.badge.text() == "● Actif" and details.share.isVisible()
+    assert (furnished.steam.addons / "!!ressource_objets" / f"{BOARD}.vvd").is_file()
+    window = furnished.window
+    window.tabs.setCurrentWidget(window.replacements_tab)
+    furnished.settle()
+    page = window.replacements_tab
+    assert page.counts.text() == "1 modification active" and "Tableau blanc" in " ".join(label.text() for label in page.cards["modeles"].findChildren(QLabel))
+    assert pump(furnished.qapp, lambda: page._thumbs[f"{BOARD}.mdl"].pixmap() is not None)
+    page.findChild(QPushButton, f"restore:{BOARD}.mdl").click()
+    furnished.settle()
+    assert not furnished.active and not (furnished.steam.addons / "!!ressource_objets").exists()
+
+
+def test_an_object_at_the_right_size(furnished):
+    """Canapé de 200 pour un tableau de 60 : ramené tout seul à sa taille, puis au goût du joueur, même une fois en place."""
+    tab, details, path = furnished.tab, furnished.tab.details, f"{BOARD}.mdl"
+    choose(furnished, path, "Canape")
+    assert details.size_box.isVisible() and details.same_size.isChecked() and details.percent.value() == 100
+    assert "3,3 fois plus grand que l'original : il a été réduit" in details.note.text()
+    small = details.pair._pictures  # l'original et le nouveau, à la même échelle
+    details.same_size.click()
+    furnished.settle()
+    assert not details.percent.isVisible() and tab.drafts[path].size == 0.0 and "Il est 3,3 fois plus grand" in details.note.text()
+    assert wide(details.pair._pictures[0]) < 0.5 * wide(small[0])  # à côté d'un géant, le tableau paraît petit
+    details.same_size.click()
+    furnished.settle()
+    details.percent.setValue(150)
+    details.percent.setValue(155)
+    assert pump(furnished.qapp, lambda: tab.drafts[path].size == 1.55)
+    furnished.settle()
+    assert details.percent.value() == 155 and details.same_size.isChecked()
+    for size in (0.0, 1.0):  # la case, décochée puis recochée : la taille de l'original, pas le dernier réglage
+        details.same_size.click()
+        furnished.settle()
+        assert tab.drafts[path].size == size and details.percent.value() == 100
+    details.percent.setValue(155)
+    assert pump(furnished.qapp, lambda: tab.drafts[path].size == 1.55)
+    furnished.settle()
+    furnished.apply()
+    assert furnished.active[path].size == 1.55 and not details.size_box.isVisible()
+
+    assert details.edit.isVisible() and details.edit.text() == "Régler sa taille"  # sans choisir l'objet à nouveau
+    details.edit.click()
+    furnished.settle()
+    assert tab.drafts[path].size == 1.55 and details.percent.value() == 155
+    details.percent.setValue(80)
+    assert pump(furnished.qapp, lambda: tab.drafts[path].size == 0.8)
+    furnished.settle()
+    furnished.apply()
+    assert furnished.active[path].size == 0.8 and not furnished.window.replacements_tab.switches.saved  # le même objet : rien à garder de côté
+
+
+def wide(picture) -> int:  # noqa: ANN001
+    """Largeur de l'objet dessiné, en points."""
+    image = picture.image
+    return sum(any(image.pixelColor(x, y).alpha() > 100 for y in range(0, image.height(), 6)) for x in range(0, image.width(), 2)) * 2
+
+
+def test_the_size_of_an_object_whose_addon_is_gone(furnished):
+    path = f"{BOARD}.mdl"
+    choose(furnished, path, "Canape")
+    furnished.apply()
+    before = kit.snapshot(furnished.steam.addons)
+    shutil.rmtree(furnished.steam.workshop / "778")
+    furnished.tab.details.edit.click()
+    furnished.settle()
+    assert "n'est plus sur votre PC" in furnished.tab.banner.label.text() and kit.snapshot(furnished.steam.addons) == before
+
+
+def test_an_object_that_keeps_its_size(furnished):
+    """Ses animations sont dans un autre fichier : la case le dit, au lieu de promettre."""
+    stuck = crate(SOFA, (4, 200, 40), checksum=503)
+    mdl = bytearray(stuck[f"{SOFA}.mdl"])
+    struct.pack_into("<i", mdl, 352, 1)
+    furnished.steam.add_gma("778", stuck | {f"{SOFA}.mdl": bytes(mdl)}, title="Déco")
+    details = furnished.tab.details
+    choose(furnished, f"{BOARD}.mdl", "Canape")
+    assert details.size_box.isVisible() and not details.same_size.isEnabled() and not details.same_size.isChecked()
+    assert "autre fichier" in details.same_size.toolTip() and "Il est 3,3 fois plus grand" in details.note.text()
+
+
+def test_missing_textures_stay_written_next_to_the_object(furnished):
+    details = furnished.tab.details
+    choose(furnished, f"{CART}.mdl", "Lampe")
+    assert details.warning.isVisible() and "damier rose et noir" in details.warning.text() and "damier" not in details.note.text()
+    furnished.apply()
+    assert details.warning.isVisible() and "damier rose et noir" in details.warning.text()
+    window = furnished.window
+    window.tabs.setCurrentWidget(window.replacements_tab)
+    furnished.settle()
+    assert any("damier rose et noir" in label.text() for label in window.replacements_tab.cards["modeles"].findChildren(QLabel))
+
+
+def test_object_switched_off_from_its_page(furnished):
+    tab, details = furnished.tab, furnished.tab.details
+    choose(furnished, f"{BOARD}.mdl", "Canape")
+    furnished.apply()
+    choose(furnished, f"{BOARD}.mdl", "Lampe")
+    furnished.apply()
+    rows = details.versions_card.rows
+    assert [(row.title, row.on) for row in rows] == [("Déco", True), ("Déco", False)]
+    first = furnished.active[f"{BOARD}.mdl"].origin.detail
+    details.versions_card.findChildren(type(details.versions_card.findChild(Switch)))[1].click()
+    furnished.settle()
+    assert furnished.active[f"{BOARD}.mdl"].origin.detail != first  # on passe de l'un à l'autre d'un clic
+    assert tab.state(f"{BOARD}.mdl") == "on"
+
+
+def test_a_model_dropped_on_the_page(furnished, tmp_path):
+    root = tmp_path / "Mes meubles"
+    for name, data in crate(SOFA).items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_bytes(data)
+    tab, details = furnished.tab, furnished.tab.details
+    tab.open(f"{BOARD}.mdl")
+    furnished.settle()
+    details.dropped.emit([str(furnished.file("seul.mdl", b"IDST"))])
+    furnished.settle()
+    assert "sorti de son addon" in tab.banner.label.text() and not tab.drafts
+    details.dropped.emit([str(root / f"{SOFA}.mdl")])
+    furnished.settle()
+    furnished.apply()
+    assert f"{BOARD}.mdl" in furnished.active and not details.share.isVisible()  # un objet du PC ne se partage pas
+
+
+def test_an_addon_that_replaces_game_objects(furnished):
+    """Fait par son auteur pour cet objet précis : « Importer un addon » le trouve tout seul."""
+    furnished.steam.add_gma("779", crate(BOARD, colour=(10, 200, 10), checksum=9), title="Tableau vert")
+
+    def pick(dialog: ImportDialog) -> bool:
+        dialog.link.edit.setText("779")
+        dialog.link.button.click()
+        furnished.settle()
+        rows = [dialog.list.item(row).text() for row in range(dialog.list.count())]
+        assert [row.split("\n")[1].split(" · ")[0] for row in rows] == ["Objets 3D", "Textures 3D"]  # le modèle, et la texture du même nom
+        dialog.ok.click()
+        return True
+
+    furnished.answers.append(pick)
+    furnished.tab.btn_import.click()
+    furnished.settle()
+    furnished.apply()
+    assert set(furnished.active) == {f"{BOARD}.mdl", "materials/models/caisses/whiteboard/whiteboard.vtf"}

@@ -2,7 +2,7 @@
  * Essai complet du serveur sur ce PC, sans rien envoyer à Cloudflare : « npm test ».
  */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,10 +12,23 @@ const PORT = 8791, HERE = `http://127.0.0.1:${PORT}`, ADMIN = "cle-admin-de-test
 const store = mkdtempSync(join(tmpdir(), "shinri-workshop-"));
 const secrets = join(store, "secrets.env");
 writeFileSync(secrets, `ADMIN_KEY=${ADMIN}\n`);
-const server = spawn("npx", ["wrangler", "dev", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", store, "--env-file", secrets], {
-  shell: process.platform === "win32", stdio: "ignore", detached: process.platform !== "win32",
-  env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
-});
+const options = { shell: process.platform === "win32", env: { ...process.env, WRANGLER_SEND_METRICS: "false" } };
+let server = null;
+async function start() {
+  server = spawn("npx", ["wrangler", "dev", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", store, "--env-file", secrets], {
+    ...options, stdio: "ignore", detached: process.platform !== "win32",
+  });
+  for (let n = 0; n < 120; n++) {
+    if (await fetch(HERE + "/").then((r) => r.ok, () => false)) return;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw new Error("Le serveur ne démarre pas.");
+}
+async function stop() {
+  if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(server.pid), "/t", "/f"]);
+  else process.kill(-server.pid);
+  while (await fetch(HERE + "/").then(() => true, () => false)) await new Promise((resolve) => setTimeout(resolve, 200));
+}
 
 const hex = (n) => randomBytes(n).toString("hex");
 const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), randomBytes(500)]);
@@ -48,6 +61,7 @@ async function publish(id, key, data, more = {}, from = "10.0.0.1") {
 }
 
 const get = (path, more) => call("GET", path, more);
+const remove = (id) => call("POST", `/api/v1/admin/packs/${id}/supprimer`, { admin: ADMIN });
 const ids = async (path, more) => (await get(path, more)).data.packs.map((p) => p.id);
 
 async function scenario() {
@@ -169,20 +183,49 @@ async function scenario() {
   assert.equal((await get("/api/v1/admin/tableau", { admin: ADMIN })).status, 200);
 }
 
+/** Recherche dans toutes les langues, y compris pour les fiches publiées avant qu'elle ne sache le faire. */
+async function languages() {
+  const carol = hex(32), data = randomBytes(5000), ids_ = [hex(16), hex(16), hex(16)];
+  const from = "10.5.0.1";
+  const texts = [
+    { title: "Юма вместо Чихиро — полный набор", author: "Ёжик", items: [{ group: "Chihiro Fujisaki", title: "Expression 1" }] },
+    { title: "苗木誠の声", author: "たろう", kinds: ["voix"], characters: ["Makoto Naegi"], items: [{ group: "Makoto Naegi", title: "Voix" }] },
+    { title: "Énorme pack", author: "Zoé", characters: ["Kyoko Kirigiri"], items: Array.from({ length: 300 }, (_, n) => ({ group: "x", title: `Réplique numéro ${n} du procès, version très très longue ${hex(20)}` })) },
+  ];
+  for (const [n, text] of texts.entries()) assert.equal((await publish(ids_[n], carol, data, text, from)).status, 200);
+  const group = hex(16), start_ = await call("POST", "/api/v1/packs", { key: carol, body: { id: group, type: "collection", title: "Всё сразу", author: "Ёжик", description: "", members: ids_.slice(0, 2), previews: 0 }, from });
+  assert.equal((await call("POST", `/api/v1/packs/${group}/publier?v=${start_.data.version}`, { key: carol, from })).status, 200);
+  const look = async (q, more = "") => (await ids(`/api/v1/packs?q=${encodeURIComponent(q)}${more}`)).sort();
+  const check = async () => {
+    assert.deepEqual(await look("чихиро"), [ids_[0], group].sort());
+    assert.deepEqual(await look("ЮМА Полный"), [ids_[0], group].sort());
+    assert.deepEqual(await look("ежик", "&type=pack"), [ids_[0]]); // « ё » se tape souvent « е »
+    assert.deepEqual(await look("苗木", "&type=pack"), [ids_[1]]);
+    assert.deepEqual(await look("кокичи"), []);
+    assert.deepEqual(await look("enorme proces"), [ids_[2]]);
+    assert.deepEqual(await look("", "&personnage=Kyoko%20Kirigiri"), [ids_[2]]); // même quand un pack contient des centaines d'éléments
+  };
+  await check();
+  await stop();
+  // une fiche d'avant : ses mots avaient été réduits aux lettres sans accent
+  const change = spawnSync("npx", ["wrangler", "d1", "execute", "shinri-workshop", "--local", "--persist-to", store, "--command", "UPDATE packs SET search = '  @chihiro_fujisaki chihiro fujisaki ' WHERE state != 'retire'"], { ...options, encoding: "utf8" });
+  assert.equal(change.status, 0, change.stderr);
+  await start();
+  await check();
+}
+
 let code = 1;
 try {
-  for (let n = 0; n < 120; n++) {
-    if (await fetch(HERE + "/").then((r) => r.ok, () => false)) break;
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  }
+  await start();
+  await languages();
+  for (const pack of await ids("/api/v1/packs")) await remove(pack);
   await scenario();
   console.log("Tout fonctionne.");
   code = 0;
 } catch (error) {
   console.error(error);
 } finally {
-  if (process.platform === "win32") spawn("taskkill", ["/pid", String(server.pid), "/t", "/f"]);
-  else process.kill(-server.pid);
+  if (server) await stop();
   setTimeout(() => {
     try { rmSync(store, { recursive: true, force: true }); } catch { /* fichiers encore ouverts */ }
     process.exit(code);

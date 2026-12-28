@@ -43,6 +43,16 @@ def no_hidden_error(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def explained_windows():
+    """Aucune fenêtre ouverte pendant les tests ne doit contenir un bouton sans explication."""
+    yield
+    found = sys.modules.get("tests.explained")
+    if found is not None:
+        left, found.missing = sorted(found.missing), set()
+        assert not left, "Sans infobulle :\n" + "\n".join(left)
+
+
+@pytest.fixture(autouse=True)
 def isolated_env(tmp_path, monkeypatch):
     """Chaque test travaille dans ses propres dossiers de données et ne voit jamais le vrai Steam."""
     monkeypatch.setenv("SAM_DATA_DIR", str(tmp_path / "appdata"))

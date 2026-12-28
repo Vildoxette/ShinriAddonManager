@@ -10,7 +10,6 @@ import logging
 import re
 from dataclasses import dataclass, field
 from enum import Enum
-from pathlib import Path
 from typing import TYPE_CHECKING, Iterable
 
 from ..constants import SHINRI_TEAM_ACCOUNT
@@ -33,6 +32,7 @@ MAX_SIMILAR = 5
 
 class Availability(str, Enum):
     INSTALLED = "installed"  # déjà dans Shinri Trial, par le logiciel ou à la main
+    DISABLED = "disabled"  # installé, mais désactivé par le joueur
     BASE_GAME = "base_game"  # contenu de base de Shinri Trial : le jeu le charge déjà
     DOWNLOADED = "downloaded"  # présent dans les fichiers Steam : installable tout de suite
     NOT_DOWNLOADED = "not_downloaded"
@@ -48,7 +48,7 @@ class Requirement:
 
     @property
     def lacking(self) -> bool:
-        return self.state in (Availability.DOWNLOADED, Availability.NOT_DOWNLOADED)
+        return self.state in (Availability.DISABLED, Availability.DOWNLOADED, Availability.NOT_DOWNLOADED)
 
 
 @dataclass(frozen=True)
@@ -92,7 +92,8 @@ class LocalAddons:
         self._titles: dict[str, str] = {}
         self._addons_dir = normalize_addons_dir(pipeline.settings.shinri_addons_dir)
         ours = pipeline.managed_folders(self._addons_dir) if self._addons_dir else {}
-        self._ours = {record.workshop_id for record in ours.values() if Path(record.install_dir).is_dir()}
+        self._ours = {record.workshop_id for record in ours.values() if not record.disabled and record.location.is_dir()}
+        self._disabled = {record.workshop_id for record in ours.values() if record.disabled and record.location.is_dir()}
         folders = folders_in_mount_order(self._addons_dir) if self._addons_dir else []
         self._manual = [n for n in folders if n not in ours and not is_replacement(n)]
 
@@ -129,6 +130,9 @@ class LocalAddons:
         if ref.workshop_id in self._ours:
             return True
         return bool(self._manual) and self._is_manual(ref)
+
+    def is_disabled(self, ref: AddonRef) -> bool:
+        return ref.workshop_id in self._disabled
 
     def _is_manual(self, ref: AddonRef) -> bool:
         """Addon installé à la main : reconnu à son ID, à son titre, sinon à son contenu."""
@@ -198,6 +202,8 @@ class LinkFinder:
     def _availability(self, ref: AddonRef) -> Availability:
         if self.local.is_installed(ref):
             return Availability.INSTALLED
+        if self.local.is_disabled(ref):
+            return Availability.DISABLED
         if self._is_base_game(ref):
             return Availability.BASE_GAME
         return Availability.DOWNLOADED if self.local.source(ref.workshop_id) else Availability.NOT_DOWNLOADED
@@ -228,7 +234,7 @@ class LinkFinder:
             if all(ref.workshop_id != base.workshop_id for ref in page.required):
                 continue  # la page de l'addon fait foi
             addon = AddonRef(wid, page.title)
-            if self.local.source(wid) is not None and not self.local.is_installed(addon):
+            if self.local.source(wid) is not None and not self.local.is_installed(addon) and not self.local.is_disabled(addon):
                 found[wid] = Companion(addon, base)
         return list(found.values())
 

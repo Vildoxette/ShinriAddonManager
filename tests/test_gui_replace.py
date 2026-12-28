@@ -12,9 +12,10 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtWidgets import QLabel, QPushButton  # noqa: E402
 
-from shinri_addon_manager.constants import REPLACEMENT_PREFIX  # noqa: E402
+from shinri_addon_manager.constants import REPLACEMENT_PREFIX, SHINRI_COLLECTION  # noqa: E402
 from shinri_addon_manager.core import folder_swap  # noqa: E402
 from shinri_addon_manager.core.accessories import Choice  # noqa: E402
+from shinri_addon_manager.core.engine_check import refusal  # noqa: E402
 from shinri_addon_manager.core.repair import refused  # noqa: E402
 from shinri_addon_manager.core.replacements import RECORD_FILE, active_replacements  # noqa: E402
 from shinri_addon_manager.core.sprites import Slot  # noqa: E402
@@ -26,7 +27,10 @@ from shinri_addon_manager.gui.replace_tab import MODEL, SPRITES  # noqa: E402
 from shinri_addon_manager.gui.replacements_tab import ReplacementsTab  # noqa: E402
 from shinri_addon_manager.gui.workers import LatestTask  # noqa: E402
 
-from .gamekit import KOTOKO, KOTOKO_SPRITES, NAGISA, install_game, player_addon, png, snapshot, yuma_addon  # noqa: E402
+from .faces import shown  # noqa: E402
+from .gamekit import (  # noqa: E402
+    KOTOKO, KOTOKO_SPRITES, NAGISA, give_faces, install_game, player_addon, png, snapshot, with_face, yuma_addon,
+)
 from .test_engine_check import version_1_7_0  # noqa: E402
 from .test_gui import dialogs, pump, qapp, ready_window  # noqa: E402,F401
 
@@ -126,6 +130,57 @@ def test_characters_are_listed_by_their_name_in_game(player):
     assert names.none.isVisible()
 
 
+def test_a_game_update_appears_by_itself(player, web):
+    """Le jeu a reçu un paquet que cette version du logiciel ne connaît pas : la liste officielle, sur Steam, suffit."""
+    player.steam.add_gma("4000000003", {"sound/dro/bgm/tropiques.mp3": b"x"}, title="Тропики")
+    game = player.window.game
+    game.refresh()
+    player.settle()
+    assert game.catalog.game.source("sound/dro/bgm/tropiques.mp3") is None
+    web.add_collection(SHINRI_COLLECTION, "Shinri Trial", ["4000000003"])
+    again = MainWindow(AppContext(player.ctx.settings_store, player.ctx.store))  # au démarrage suivant
+    again.show()
+    assert pump(player.app, lambda: again.game.catalog is not None and again.game.catalog.game.source("sound/dro/bgm/tropiques.mp3") is not None)
+    again.close()
+
+
+def test_reading_the_game_again_disturbs_nothing(player):
+    """Les fichiers du jeu sont relus chaque fois qu'on ouvre une page : ce qu'on tape et le message affiché restent."""
+    names, game, told = player.tab.characters, player.window.game, []
+    game.loaded.connect(told.append)
+    player.choose(KOTOKO)
+    names.search.setText("nagisa")
+    player.show_replacements()
+    player.done.banner.show_message("ok", "Restauré.")
+    for changed in (False, True):
+        if changed:
+            player.ctx.catalog = None  # comme si Steam venait de mettre le jeu à jour
+        game.refresh()
+        player.settle()
+        assert len(told) == changed and player.done.banner.isVisible()
+        assert names.search.text() == "nagisa" and names.current.id == KOTOKO
+    player.open_tab()
+    game._on_failed("Dossier introuvable.")
+    assert player.tab.banner.isVisible()
+    game.refresh()  # lisible de nouveau : l'erreur s'efface, même si rien n'a changé
+    player.settle()
+    assert len(told) == 2 and not player.tab.banner.isVisible()
+
+
+def test_missing_game_files_are_said_at_each_visit(qapp, steam, ready_window):  # noqa: F811
+    player = Player(qapp, ready_window, steam)  # aucun paquet du jeu dans le Workshop
+    for _ in range(2):
+        player.open_tab()
+        assert player.tab.banner.isVisible() and "Lancez le jeu une fois" in player.tab.banner.label.text()
+        player.show_replacements()
+    player.open_tab()
+    player.tab.banner.show_message("ok", "Restauré.")
+    player.show_replacements()
+    install_game(steam)  # il les a téléchargés
+    player.open_tab()
+    assert not player.tab.banner.isVisible()
+
+
 # --------------------------------------------------------------------------- modèle 3D
 
 
@@ -197,6 +252,59 @@ def test_accessories_are_chosen_before_and_after(player, web, monkeypatch):
     assert "« raincoat »" in player.done.banner.label.text() and "à jour" in player.done.banner.label.text()
 
 
+def test_emotes_move_the_face_of_the_new_model(player, web):
+    """Le jeu appelle « All.Happy » : le modèle du Workshop, lui, a nommé ce mouvement « smile »."""
+    give_faces(player.steam, ["All.Happy", "Blink"])
+    lively = yuma_addon()
+    lively["models/raincode/yuma/yuma.mdl"] = with_face(lively["models/raincode/yuma/yuma.mdl"], ["mouth_smile", "eye_close"])
+    player.steam.add_gma(YUMA, lively, title="Rain Code")
+    web.add(YUMA, "Rain Code")
+    player.window.tabs.setCurrentWidget(player.done)
+    player.open_tab()
+    player.choose(KOTOKO)
+    player.analyze(player.model, PAGE + YUMA)
+    assert "elles feront bouger son visage" in player.model.recap.details.text()
+    player.apply(player.model)
+    (record,) = active_replacements(player.steam.addons)
+    target = player.steam.addons.joinpath(record.folder, *record.target.split("/"))
+    assert record.emotes == "oui" and shown(target.read_bytes(), {"All.Happy": 1.0}) == {"mouth_smile": 1.0}
+    assert shown(target.read_bytes(), {"Blink": 1.0}) == {"eye_close": 1.0} and not refusal(target.read_bytes())
+    player.show_replacements()
+    assert not player.done.cards[KOTOKO].findChildren(QPushButton, f"emotes:{KOTOKO}")
+
+    # Posé par une version précédente : le même modèle, sans ses noms
+    path = target.parents[len(record.target.split("/")) - 1] / RECORD_FILE
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["emotes"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    target.write_bytes(with_face(target.read_bytes(), ["mouth_smile", "eye_close"]))
+    player.ctx.replacementsChanged.emit()
+    assert player.window.home_tab.older.text() == "1 modèle 3D peut maintenant suivre les emotes du jeu"
+    player.open_tab()
+    player.choose(KOTOKO)
+    names = [b.objectName() for b in player.model.current.findChildren(QPushButton) if b.objectName()]
+    assert names == [f"emotes:{KOTOKO}", f"accessories:{KOTOKO}", "extra"]  # sur la page du personnage aussi
+    player.show_replacements()
+    player.button(f"emotes:{KOTOKO}").click()
+    player.settle()
+    assert "font maintenant bouger le visage de « Yuma »" in player.done.banner.label.text() and player.window.home_tab.older.isHidden()
+    assert shown(target.read_bytes(), {"All.Happy": 1.0}) == {"mouth_smile": 1.0}
+
+
+def test_accessories_button_on_the_character_page(player, web, monkeypatch):
+    player.steam.add_gma(YUMA, yuma_addon(), title="Rain Code")
+    web.add(YUMA, "Rain Code")
+    player.choose(KOTOKO)
+    player.analyze(player.model, PAGE + YUMA)
+    player.apply(player.model)
+    seen: list = []
+    dressed(monkeypatch, {2: Choice(1, False), 3: Choice(0, True), 4: Choice(0, False)}, seen)
+    player.model.current.findChild(QPushButton, f"accessories:{KOTOKO}").click()
+    player.settle()
+    assert seen[0][0] == "Accessoires de « Yuma »" and dict(active_replacements(player.steam.addons)[0].choices)[2] == Choice(1, False)
+    assert "Accessoires de « Yuma » à jour" in player.tab.banner.label.text()
+
+
 def test_model_from_an_older_version_is_fixed_in_one_click(player, web):
     player.steam.add_gma(YUMA, yuma_addon(), title="Rain Code")
     web.add(YUMA, "Rain Code")
@@ -219,7 +327,7 @@ def test_model_from_an_older_version_is_fixed_in_one_click(player, web):
     # L'addon a disparu de Steam : on l'explique, sans rien casser
     shutil.rmtree(player.steam.workshop / YUMA)
     before = snapshot(player.steam.addons)
-    player.done._dress(active_replacements(player.steam.addons))
+    player.done.care.dress(active_replacements(player.steam.addons))
     player.settle()
     assert "n'est plus sur votre PC" in player.done.banner.label.text() and snapshot(player.steam.addons) == before
 
@@ -293,7 +401,7 @@ def test_the_model_in_place_stays_on_its_page(player, web):
     player.analyze(player.model, PAGE + PACK)
     player.pick_model("Teto")
     player.apply(player.model)
-    assert card.isVisible() and [r.model for r in card.models] == ["Teto"] * len(card.models)
+    assert card.isVisible() and [(row.title, row.on) for row in card.rows] == [("Teto", True)]
 
     again = MainWindow(AppContext(player.ctx.settings_store, player.ctx.store))
     again.show()
@@ -305,10 +413,10 @@ def test_the_model_in_place_stays_on_its_page(player, web):
     assert card.isVisible() and "Teto" in texts and "« Pack Vocaloid » (Workshop)" in texts
     assert "« Teto » est en place" in new.model.recap.details.text()
     new.choose(NAGISA)
-    assert not card.isVisible() and "Commencez par le lien" in new.model.recap.details.text()
+    assert not card.isVisible() and "Commencez par choisir l'addon" in new.model.recap.details.text()
     # Rouvrir l'addon : le modèle en place y est déjà choisi
     new.choose(KOTOKO)
-    card.findChildren(QPushButton, "reopen")[0].click()
+    card.findChildren(QPushButton, "extra")[0].click()
     new.settle()
     assert new.model.model.name == "Teto" and "Remplacer" in new.model.recap.headline.text().replace("remplacer", "Remplacer")
     again.close()
@@ -409,7 +517,7 @@ def test_broken_or_outdated_replacements_are_reported(player):
     def warnings() -> str:
         return " ".join(w.text() for w in player.done.cards[KOTOKO].findChildren(QLabel) if w.property("role") == "warning")
 
-    assert "1 fichier(s) ont disparu" in warnings() and "n'a plus d'effet" not in warnings()
+    assert "1 fichier a disparu" in warnings() and "n'a plus d'effet" not in warnings()
     record = folder / RECORD_FILE
     record.write_text(record.read_text(encoding="utf-8").replace("char5/char5.mdl", "ancien/char5.mdl"), encoding="utf-8")
     player.done.btn_refresh.click()

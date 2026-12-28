@@ -186,7 +186,7 @@ def test_model_needing_another_addon(game, web):
     info = addon.models.usable[0]
     plan = game.engine.plan_model(addon, info, game.kotoko, [game.kotoko.base])
     texts = " ".join(i.text for i in plan.issues)
-    assert "1 texture(s) introuvable(s)" in texts and "« Rin — textures », que Steam n'a pas encore téléchargé" in texts
+    assert "1 texture introuvable" in texts and "« Rin — textures », que Steam n'a pas encore téléchargé" in texts
     assert "ceux d'origine (l'addon n'en propose pas" in "\n".join(plan.details())
 
     game.steam.add_gma("62", textures | {"models/pack/danse.mdl": make_mdl(ModelSpec(includes=[]))}, title="Rin — textures")

@@ -20,7 +20,7 @@ from .context import AppContext
 from .photos import Photo
 from .pictures import PairView, Shown
 from .theme import set_property
-from .widgets import FlowLayout, Segments, clear_layout, hint_label, make_button, scroll_area, text_label
+from .widgets import FlowLayout, Segments, clear_layout, hint_label, make_button, scroll_area, set_tip, text_label
 
 LEAST_HEIGHT, MOST_HEIGHT = 170, 600
 
@@ -71,14 +71,13 @@ class LookBar(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
-        self.views = Segments([tr("Personnage entier"), tr("Visage")])
-        self.views.setToolTip(tr("« Visage » cadre les deux images sur la tête : idéal pour distinguer deux expressions proches"))
+        self.views = Segments([tr("Personnage entier"), tr("Visage")], [tr("Voir les personnages de la tête aux pieds"), tr("Voir les visages de près : idéal pour distinguer deux expressions proches")])
         self.views.mark(int(ctx.settings.sprite_faces))
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.setRange(LEAST_HEIGHT, MOST_HEIGHT)
         self.slider.setValue(ctx.settings.sprite_height or _usual_height())
         self.slider.setFixedWidth(130)
-        self.slider.setToolTip(tr("Taille des images"))
+        set_tip(self.slider, tr("Taille des images"))
         layout.addWidget(self.views)
         layout.addWidget(hint_label(tr("Taille"), wrap=False))
         layout.addWidget(self.slider)
@@ -140,6 +139,7 @@ class PairCard(QFrame):
         head.addWidget(self.badge)
         layout.addLayout(head)
         self.include = QCheckBox(tr("Inclure cette expression") if slot is None or slot.is_expression else tr("Inclure cette image"))
+        set_tip(self.include, tr("Décochez pour laisser l'image d'origine à cet endroit"))
         self.include.setVisible(selectable)
         layout.addWidget(self.include)
         self.pair = PairView()
@@ -157,8 +157,8 @@ class PairCard(QFrame):
         backdrop = QHBoxLayout()
         backdrop.setSpacing(12)
         self.keep = QCheckBox(tr("Garder le décor"))
-        self.keep.setToolTip(tr("Utiliser l'image telle qu'elle est"))
-        self.review = make_button("", "link")
+        set_tip(self.keep, tr("Utiliser l'image telle qu'elle est"))
+        self.review = make_button("", "link", tooltip=tr("Voir comment le fond a été enlevé, et le retoucher si besoin"))
         self.backdrop_note = hint_label("")
         self.framing = make_button(tr("Ajuster le cadrage"), "link", tooltip=tr("Taille et place du personnage en jeu"))
         self.framing.hide()
@@ -175,7 +175,7 @@ class PairCard(QFrame):
         layout.addStretch(1)
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
-        self.pick = make_button(tr("Choisir une image"), "small")
+        self.pick = make_button(tr("Choisir une image"), "small", tooltip=tr("Prendre une image de votre PC, ou d'un addon du Workshop"))
         self.undo = make_button("", "small")
         self.undo.hide()
         buttons.addWidget(self.pick)
@@ -202,7 +202,7 @@ class PairCard(QFrame):
         self.right_name.setText(_cut(self.right_name, self.right_name.toolTip(), half, Qt.TextElideMode.ElideRight))
         room = full - (self.badge.sizeHint().width() + 10 if not self.badge.isHidden() else 0)
         self.title.setText(_cut(self.title, self.title_text, room, Qt.TextElideMode.ElideRight))
-        self.title.setToolTip(self.title_text if self.title.text() != self.title_text else "")
+        set_tip(self.title, self.title_text if self.title.text() != self.title_text else "")
 
     # ------------------------------------------------------------------ contenu
 
@@ -221,7 +221,8 @@ class PairCard(QFrame):
         self.pick.setText(tr("Choisir une image") if state is State.ORIGINAL else tr("Changer d'image"))
         self.undo.setVisible(state is not State.ORIGINAL)
         self.undo.setText(tr("Annuler") if state is State.PENDING else tr("Restaurer l'original") if has_original else tr("Retirer"))
-        self.undo.setToolTip(
+        set_tip(
+            self.undo,
             tr("Oublier ce choix : rien n'a encore changé en jeu") if state is State.PENDING else tr("Revenir à l'image du jeu")
         )
         self._show_texts(name, note)
@@ -246,7 +247,7 @@ class PairCard(QFrame):
         self._show_texts(name, "")
 
     def _show_texts(self, name: str, note: str) -> None:
-        self.right_name.setToolTip(name)
+        set_tip(self.right_name, name)
         self.note.setText(note)
         self.note.setVisible(bool(note))
         self._elide()
@@ -311,7 +312,7 @@ class Section(QWidget):
         self.host = QWidget()
         self.flow = FlowLayout(self.host, 12, even=True)
         layout.addWidget(self.host)
-        self.fold_button = make_button(tr("Afficher"), "link")
+        self.fold_button = make_button(tr("Afficher"), "link", tooltip=tr("Montrer ou cacher ces images"))
         self.fold_button.setVisible(folded)
         self.fold_button.clicked.connect(self._toggle)
         self.host.setVisible(not folded)
@@ -351,15 +352,21 @@ class CardArea(QWidget):
     included = Signal(object, bool)
     filesDropped = Signal(object, object)
 
-    def __init__(self, look: LookBar, parent: QWidget | None = None) -> None:
+    def __init__(self, look: LookBar, parent: QWidget | None = None, *, header: QWidget | None = None) -> None:
+        """``header`` : affiché au-dessus des cartes, et défile avec elles."""
         super().__init__(parent)
         self._look = look
         self.cards: dict[Hashable, PairCard] = {}
         self.sections: list[Section] = []
         canvas = QWidget()
-        self._list = QVBoxLayout(canvas)
-        self._list.setContentsMargins(0, 2, 6, 6)
+        whole = QVBoxLayout(canvas)
+        whole.setContentsMargins(0, 2, 6, 6)
+        whole.setSpacing(12)
+        if header is not None:
+            whole.addWidget(header)
+        self._list = QVBoxLayout()
         self._list.setSpacing(20)
+        whole.addLayout(self._list)
         self.view = scroll_area(canvas)
         self.view.verticalScrollBar().setSingleStep(30)
         layout = QVBoxLayout(self)

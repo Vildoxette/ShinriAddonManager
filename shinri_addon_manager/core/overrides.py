@@ -19,11 +19,12 @@ from .content import file_exists
 from .errors import InstallError
 from .folder_swap import FolderSwap, Payload, payload_size
 from .models import Issue
-from .overlay import PATH_TOO_LONG, OverlayEngine, rivals_line
+from .overlay import PATH_TOO_LONG, OverlayEngine, kept_line, rivals_line
 from .placement import Framing
 from .priority import folders_in_mount_order, join_names
 from .replacements import Origin, RestoreResult
-from .resources import Resource, is_picture, is_sound
+from .resize import known_size
+from .resources import Resource, family, is_model, is_picture, is_sound
 from .sound_edit import SoundEdit
 from .store import now_iso
 
@@ -34,7 +35,7 @@ RECORD_FILE = "sam_ressources.json"
 
 def folder_of(path: str) -> str:
     """Dossier du logiciel où ranger le remplacement de ce fichier."""
-    return RESOURCE_PREFIX + ("sons" if is_sound(path) else "images" if is_picture(path) else "autres")
+    return RESOURCE_PREFIX + ("sons" if is_sound(path) else "images" if is_picture(path) else "objets" if is_model(path) else "autres")
 
 
 def named(path: str) -> str:
@@ -56,9 +57,18 @@ class ResourceChange:
     pack: str = ""  # pack qui l'a mise en place
     level: bool = True  # son : « même volume que l'original »
     edit: SoundEdit = SoundEdit()  # son : morceaux gardés, fondus, volume
+    parts: tuple[str, ...] = ()  # objet 3D : les autres fichiers mis en place avec lui (sommets, triangles, textures)
+    notes: tuple[str, ...] = ()  # objet 3D : ce qui peut surprendre en jeu
+    size: float = 0.0  # objet 3D : sa taille par rapport à l'original. 0 : celle que son auteur lui a donnée
+
+    @property
+    def files(self) -> tuple[str, ...]:
+        return self.path, *self.parts
 
     def to_json(self) -> dict:
         data: dict = {"path": self.path, "origin": vars(self.origin), "applied_at": self.applied_at}
+        for name in ("parts", "notes"):
+            data |= {name: list(getattr(self, name))} if getattr(self, name) else {}
         if self.framing is not None:
             data["framing"] = self.framing.to_json()
         if self.gain:
@@ -67,6 +77,8 @@ class ResourceChange:
             data["edit"] = self.edit.to_json()
         if not self.level:
             data["level"] = False
+        if self.size:
+            data["size"] = round(self.size, 4)
         return data | {key: value for key in ("fit", "kept", "raw", "pack") if (value := getattr(self, key))}
 
     @classmethod
@@ -74,7 +86,9 @@ class ResourceChange:
         texts = {key: str(data.get(key) or "") for key in ("applied_at", "fit", "kept", "raw", "pack")}
         return cls(
             str(data["path"]), Origin.load(data.get("origin")), framing=Framing.load(data.get("framing")),
-            gain=float(data.get("gain") or 0.0), level=data.get("level") is not False, edit=SoundEdit.load(data.get("edit")), **texts,
+            gain=float(data.get("gain") or 0.0), level=data.get("level") is not False, edit=SoundEdit.load(data.get("edit")),
+            parts=tuple(str(part) for part in data.get("parts") or ()), notes=tuple(str(note) for note in data.get("notes") or ()),
+            size=known_size(data.get("size")), **texts,
         )
 
 
@@ -131,6 +145,15 @@ def resource_changes(addons_dir: Path | None) -> dict[str, ResourceChange]:
     return {change.path: change for record in active_resources(addons_dir) for change in record.changes}
 
 
+def together(changes: Iterable[ResourceChange]) -> list[list[ResourceChange]]:
+    """Le jeu a souvent plusieurs versions d'une même ressource (UHD, autre format, voix anglaise). Pour le joueur, c'est une seule
+    modification. La première de chaque groupe est la version principale."""
+    groups: dict[str, list[ResourceChange]] = {}
+    for change in changes:
+        groups.setdefault(family(change.path), []).append(change)
+    return [sorted(group, key=lambda c: (len(c.path), c.path)) for group in groups.values()]
+
+
 @dataclass
 class ResourcePlan:
     """Ce qui va changer. ``files`` est vide tant que rien n'a été converti."""
@@ -140,6 +163,12 @@ class ResourcePlan:
     replaced: list[ResourceChange] = field(default_factory=list)  # réglages actuels qui vont disparaître
     issues: list[Issue] = field(default_factory=list)
     others: list[str] = field(default_factory=list)  # autres addons qui fournissent les mêmes fichiers
+
+    @property
+    def kept(self) -> list[ResourceChange]:
+        """Réglages actuels dont un autre fichier prend la place : ils seront désactivés, pas perdus."""
+        new = {change.path: change.origin.source for change in self.changes}
+        return [change for change in self.replaced if change.origin.source != new[change.path]]
 
     @property
     def headline(self) -> str:
@@ -153,12 +182,12 @@ class ResourcePlan:
         for change in self.changes[:6]:
             lines.append(tr("{0} : {1}", named(change.path), change.origin.describe()))
         if len(self.changes) > 6:
-            lines.append(tr("et {0} autre(s).", len(self.changes) - 6))
+            lines.append(tr("et {0} autre{0||s}.", len(self.changes) - 6))
         if self.replaced:
             names = [f"{named(c.path)} ({c.origin.describe()})" for c in self.replaced[:4]]
-            more = tr(" ; et {0} autre(s)", len(self.replaced) - 4) if len(self.replaced) > 4 else ""
+            more = tr(" ; et {0} autre{0||s}", len(self.replaced) - 4) if len(self.replaced) > 4 else ""
             lines.append(tr("À la place de vos réglages actuels : {0}{1}.", tr(' ; ').join(names), more))
-        return lines + rivals_line(self.others, tr("ces ressources"))
+        return lines + kept_line(len(together(self.kept))) + rivals_line(self.others, tr("ces ressources"))
 
 
 class ResourceEngine(OverlayEngine):
@@ -212,15 +241,15 @@ class ResourceEngine(OverlayEngine):
             if record is not None:
                 root = self.addons_dir / folder
                 for change in record.changes:
-                    path = root.joinpath(*change.path.split("/"))
-                    if change.path not in gone and path.is_file():
-                        kept[change.path] = path
+                    found = {rel: path for rel in change.files if (path := root.joinpath(*rel.split("/"))).is_file()}
+                    if change.path not in gone and change.path in found:
+                        kept |= found
                         stay.append(change)
             mine = [change for change in changes if folder_of(change.path) == folder]
             swap.replace(folder, record.managed if record is not None else ())
             if not mine and not stay:
                 continue
-            content = kept | {change.path: files[change.path] for change in mine}
+            content = kept | {rel: files[rel] for change in mine for rel in change.files}
             new = ResourceRecord(folder, sorted(stay + mine, key=lambda c: c.path))
             new.files = sorted((rel, payload_size(payload)) for rel, payload in content.items())
             swap.add(folder, {**content, RECORD_FILE: new.to_bytes()})

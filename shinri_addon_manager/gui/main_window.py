@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QByteArray, QEvent, Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QDragEnterEvent, QDropEvent, QGuiApplication, QIcon
 from PySide6.QtWidgets import QMainWindow, QMessageBox
 
@@ -16,7 +16,7 @@ from ..core.priority import join_names
 from ..core.replacements import Replacement
 from ..core.steam_locator import DetectionReport
 from ..core.updates import relaunch
-from ..i18n import counted, language, system_language, tr
+from ..i18n import counted, language, phrase, system_language, tr
 from ..resources import resource_path
 from .about import AboutDialog
 from .addons_tab import AddonsTab
@@ -27,18 +27,27 @@ from .home_tab import HomeTab
 from .install_tab import InstallTab
 from .language import LanguageMenu, restart_wanted
 from .links import LinksWatcher
+from .music import HIDDEN, MusicBox
+from .music_view import MiniPlayer
 from .navigation import Pages
 from .pack_dialogs import ExportDialog
+from .personalize_tab import MUSIC, PersonalizeTab
+from .problem_dialog import ProblemDialog
+from .renewal import SourceWatcher
 from .replace_tab import SPRITES, ReplaceTab
 from .replacements_tab import ReplacementsTab
 from .resources_tab import ResourcesTab
+from .scenery import Scenery
 from .settings_tab import SettingsTab
+from .share_tab import ShareTab
+from .text_size import current_size
 from .theme import COLORS, dot_icon
 from .updates import UpdateBadge, UpdateDialog, Updater
 from .widgets import Banner, make_button
 from .workers import Recovery, detect_job, start_job, startup_job, stop_background
 
-PILLS = [("workshop", tr("Workshop")), ("gmad", "gmad.exe"), ("shinri", tr("Shinri Trial"))]
+LEAST = 1080, 560  # la plus petite fenêtre où tout reste lisible
+CHECKED = [("workshop", tr("Workshop")), ("gmad", "gmad.exe"), ("shinri", tr("Shinri Trial"))]  # ce dont le logiciel a besoin
 
 
 def _names(models: list[Replacement]) -> str:
@@ -51,36 +60,42 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.ctx = ctx
         self.setWindowTitle(f"{APP_NAME}")
-        screen = QGuiApplication.primaryScreen()
-        available = screen.availableGeometry() if screen is not None else None
-        width = min(1420, available.width() - 60) if available else 1420
-        height = min(900, available.height() - 60) if available else 900
-        self.resize(max(width, 1080), max(height, 660))
-        self.setMinimumSize(1080, 660)
         icon_file = resource_path("assets/icon.png")
         if icon_file.exists():
             self.setWindowIcon(QIcon(str(icon_file)))
 
         self.updater = Updater(ctx, self)
         self.game = GameWatcher(ctx, self)
-        self.home_tab = HomeTab(ctx)
+        self.scenery = Scenery(ctx, self.game, self)
+        self.music = MusicBox(ctx, self.game, self)
+        self.sources = SourceWatcher(ctx, self)
+        self.home_tab = HomeTab(ctx, self.scenery, self.sources)
         self.install_tab = InstallTab(ctx)
         self.addons_tab = AddonsTab(ctx)
         self.replace_tab = ReplaceTab(ctx, self.game)
         self.resources_tab = ResourcesTab(ctx, self.game)
-        self.replacements_tab = ReplacementsTab(ctx, self.game)
+        self.replacements_tab = ReplacementsTab(ctx, self.game, self.sources)
+        self.share_tab = ShareTab(ctx, self.game)
         self.community_tab = CommunityTab(ctx, self.game)
+        self.personalize_tab = PersonalizeTab(ctx, self.scenery, self.music)
         self.settings_tab = SettingsTab(ctx, self.updater)
         self.tabs = Pages()
-        self.tabs.addTab(self.home_tab, tr("Accueil"), "accueil")
-        self.tabs.addTab(self.install_tab, tr("Installer un addon"), "installer")
-        self.tabs.addTab(self.replace_tab, tr("Personnages"), "personnages")
-        self.tabs.addTab(self.resources_tab, tr("Ressources"), "ressources")
-        self.tabs.addTab(self.community_tab, tr("Workshop communautaire"), "communaute")
-        self.tabs.add_gap()
-        self.tabs.addTab(self.replacements_tab, tr("Mes modifications"), "modifications")
-        self.tabs.addTab(self.addons_tab, tr("Mes addons"), "addons")
-        self.tabs.addTab(self.settings_tab, tr("Paramètres"), "parametres")
+        self.tabs.backdrop.set_bare(True)  # on commence par l'accueil
+        self.tabs.addTab(self.home_tab, tr("Accueil"), "accueil", tr("Par où commencer, et ce qui est en place"))
+        self.tabs.add_heading(tr("Changer le jeu"))
+        self.tabs.addTab(self.replace_tab, tr("Personnages"), "personnages", tr("Donner à un personnage un autre modèle 3D, d'autres expressions de procès, une autre image d'interruption"))
+        self.tabs.addTab(self.resources_tab, tr("Sons, images, objets"), "ressources", tr("Remplacer les musiques, les voix, les bruitages, les textures, l'interface et les objets 3D du jeu"))
+        self.tabs.add_twins(tr("Addons du Workshop"), "addons", tr("Installer des addons de Garry's Mod dans Shinri Trial, et gérer ceux qui le sont déjà"), [
+            (self.install_tab, tr("Installer un addon"), tr("Coller le lien d'un addon ou d'une collection du Steam Workshop")),
+            (self.addons_tab, tr("Mes addons"), tr("Les addons déjà installés : les activer, les désactiver, les mettre à jour ou les retirer")),
+        ])
+        self.tabs.add_heading(tr("Gérer et partager"))
+        self.tabs.addTab(self.replacements_tab, tr("Mes modifications"), "modifications", tr("Tout ce que vous avez changé : activer, désactiver, modifier, retrouver l'original"))
+        self.tabs.addTab(self.share_tab, tr("Envoyer et recevoir"), "partager", tr("Partager vos modifications avec vos amis, et appliquer celles qu'ils vous envoient"))
+        self.tabs.addTab(self.community_tab, tr("Workshop communautaire"), "communaute", tr("Les packs publiés par les joueurs de Shinri Trial, à installer en quelques clics"))
+        self.tabs.add_heading(tr("Le logiciel"))
+        self.tabs.addTab(self.personalize_tab, tr("Personnaliser"), "personnaliser", tr("L'image de fond, les couleurs et la musique du logiciel"))
+        self.tabs.addTab(self.settings_tab, tr("Paramètres"), "parametres", tr("Dossiers de Steam et du jeu, langue, mises à jour, journal"))
         self._build_foot()
         self.news = Banner()
         self.tabs.top.addWidget(self.news)
@@ -89,6 +104,8 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.tabs)
         self.setAcceptDrops(True)
 
+        self.scenery.changed.connect(self._show_backdrop)
+        self._show_backdrop()
         self.home_tab.opened.connect(self._on_home)
         for source in (self.replace_tab.sprites_panel, self.resources_tab):
             source.pendingChanged.connect(self._show_pending)
@@ -96,9 +113,13 @@ class MainWindow(QMainWindow):
         self.replacements_tab.resourceRequested.connect(self._on_edit_resource)
         for page in (self.replacements_tab, self.resources_tab, self.replace_tab):
             page.shareRequested.connect(self.share)
-        self.replacements_tab.collectionWanted.connect(lambda: self.share(None, collecting=True))
+        self.share_tab.shareRequested.connect(self.share)
+        self.share_tab.collectionWanted.connect(lambda: self.share(None, collecting=True))
+        self.share_tab.changesWanted.connect(lambda: self.tabs.setCurrentWidget(self.replacements_tab))
+        self.share_tab.communityWanted.connect(lambda: self.tabs.setCurrentWidget(self.community_tab))
         self.replacements_tab.reframeRequested.connect(self._on_reframe)
-        self.replacements_tab.packs.publishWanted.connect(self._on_publish)
+        for actions in (self.replacements_tab.packs, self.share_tab.packs):
+            actions.publishWanted.connect(self._on_publish)
         self.install_tab.requestSettings.connect(lambda: self.tabs.setCurrentWidget(self.settings_tab))
         self.install_tab.showAddons.connect(lambda: self.tabs.setCurrentWidget(self.addons_tab))
         self.replace_tab.requestSettings.connect(lambda: self.tabs.setCurrentWidget(self.settings_tab))
@@ -113,37 +134,73 @@ class MainWindow(QMainWindow):
         self.tabs.currentChanged.connect(self._on_tab_changed)
         self.settings_tab.updateRequested.connect(self.search_update)
         self.settings_tab.languageChosen.connect(self.choose_language)
+        self.settings_tab.textSizeChosen.connect(self.choose_text_size)
+        self.settings_tab.problemReported.connect(self.report_problem)
         self.settings_tab.restartWanted.connect(self.restart)
         self.badge.opened.connect(self.search_update)
         self.updater.restarting.connect(self._on_restarting)
         ctx.settingsChanged.connect(self.refresh_environment)
         self._leaving = False
+        self._place()
         QTimer.singleShot(0, self.startup)
+
+    def _place(self) -> None:
+        """Taille et place de la dernière fois. La première fois, un petit écran est occupé en entier."""
+        screen = QGuiApplication.primaryScreen()
+        room = screen.availableGeometry().size() if screen is not None else None
+        if room is None:
+            self.setMinimumSize(*LEAST)
+            self.resize(1420, 900)
+            return
+        self.setMinimumSize(max(980, min(LEAST[0], room.width())), min(LEAST[1], room.height() - 40))
+        saved = self.ctx.settings.window
+        if saved and self.restoreGeometry(QByteArray.fromBase64(saved.encode())):
+            return
+        self.resize(max(1080, min(1420, room.width() - 60)), max(660, min(900, room.height() - 60)))
+        if room.width() >= 980 and (room.width() < 1200 or room.height() < 760):
+            self.setWindowState(Qt.WindowState.WindowMaximized)
 
     # ------------------------------------------------------------------ bas de la navigation
 
     def _build_foot(self) -> None:
-        self.pills = {}
-        for key, label in PILLS:
-            button = make_button(label, "pill")
-            button.clicked.connect(lambda _checked=False: self.tabs.setCurrentWidget(self.settings_tab))
-            self.pills[key] = button
-            self.tabs.foot.addWidget(button)
-        self.tabs.foot.addSpacing(6)
+        self.player = MiniPlayer(self.music)
+        self.player.opened.connect(self._on_music)
+        self.tabs.foot.addWidget(self.player)
+        self.tabs.foot.addSpacing(4)
+        self.state = make_button("", "pill")
+        self.state.clicked.connect(lambda: self.tabs.setCurrentWidget(self.settings_tab))
+        self.tabs.foot.addWidget(self.state)
         self.language = LanguageMenu()
         self.language.chosen.connect(self.choose_language)
         self.tabs.foot.addWidget(self.language)
-        self.tabs.foot.addSpacing(6)
         self.badge = UpdateBadge(self.updater)
         self.tabs.foot.addWidget(self.badge)
 
     def refresh_environment(self) -> None:
         status = check_environment(self.ctx.settings)
-        for key, button in self.pills.items():
-            item = status.get(key)
-            button.setIcon(dot_icon(COLORS["ok"] if item.ok else COLORS["err"]))
-            button.setToolTip(f"{item.message}\n{item.path}" if item.path else item.message)
+        found = [(label, status.get(key)) for key, label in CHECKED]
+        missing = [label for label, item in found if not item.ok]
+        self.state.setIcon(dot_icon(COLORS["err"] if missing else COLORS["ok"]))
+        self.state.setText(tr("À régler : {0}", ", ".join(missing)) if missing else tr("Steam et le jeu sont prêts"))
+        lines = [f"{'✓' if item.ok else '✕'} {item.message}" + (f"\n     {item.path}" if item.path else "") for _label, item in found]
+        self.state.setToolTip("\n".join([*lines, tr("Cliquez pour ouvrir les paramètres.")]))
         self.install_tab.refresh_environment()
+
+    # ------------------------------------------------------------------ ambiance
+
+    def _show_backdrop(self) -> None:
+        self.tabs.backdrop.set_picture(self.scenery.picture, self.scenery.strength)
+
+    def _on_music(self) -> None:
+        self.tabs.setCurrentWidget(self.personalize_tab)
+        self.personalize_tab.open(MUSIC)
+
+    def changeEvent(self, event: QEvent) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() is QEvent.Type.WindowStateChange:
+            self.music.hush(HIDDEN, self.isMinimized() and not self.ctx.settings.music_minimized)
+        elif event.type() is QEvent.Type.ActivationChange and self.isActiveWindow() and not self.ctx.busy:
+            self.sources.refresh()  # de retour de Steam, qui a pu mettre un addon à jour
 
     # ------------------------------------------------------------------ démarrage
 
@@ -183,12 +240,15 @@ class MainWindow(QMainWindow):
                 + tr(" Indiquez les chemins manquants ci-dessous."),
             )
             self.tabs.setCurrentWidget(self.settings_tab)
+            self.settings_tab.show_paths()
         self._after_detection()
 
     def _after_detection(self) -> None:
         self.refresh_environment()
         start_job(self.ctx, startup_job(self.ctx.snapshot_settings(), self.ctx.store), self, on_done=self._on_recovery)
         self.links.refresh()  # se lance dès que le démarrage est terminé
+        self.game.refresh()  # de même : la musique et les bannières sont dans les fichiers du jeu
+        self.sources.refresh()
         self.updater.check_if_due()
 
     def _on_recovery(self, found: Recovery) -> None:
@@ -214,24 +274,29 @@ class MainWindow(QMainWindow):
 
     def _on_tab_changed(self, _index: int) -> None:
         page = self.tabs.currentWidget()
+        self.tabs.backdrop.set_bare(page is self.home_tab)  # l'accueil montre l'image en grand
         if page is self.addons_tab:
             self.addons_tab.refresh()
             self.links.refresh()
-        elif page is self.replacements_tab:
+        elif page in (self.replacements_tab, self.share_tab):
             self.community_tab.look_up()  # pour proposer la publication dès l'ouverture de « Partager »
 
     def _on_home(self, goal: str) -> None:
         if goal == "apropos":
-            AboutDialog(self.updater.repository, self).exec()
+            about = AboutDialog(self.updater.repository, self)
+            about.problemReported.connect(self.report_problem)
+            about.exec()
+            about.deleteLater()
             return
         if goal in ("pack", "code"):
-            self.tabs.setCurrentWidget(self.replacements_tab)
-            packs = self.replacements_tab.packs
+            self.tabs.setCurrentWidget(self.share_tab)
+            packs = self.share_tab.packs
             (packs.choose_file if goal == "pack" else packs.enter_code)()
             return
         self.tabs.setCurrentWidget({
             "installer": self.install_tab, "ressources": self.resources_tab, "communaute": self.community_tab, "personnages": self.replace_tab,
-            "modifications": self.replacements_tab, "parametres": self.settings_tab,
+            "modifications": self.replacements_tab, "parametres": self.settings_tab, "partager": self.share_tab,
+            "personnaliser": self.personalize_tab,
             "attente": self.replace_tab if self.replace_tab.sprites_panel.pending_count() else self.resources_tab,
         }[goal])
 
@@ -247,7 +312,8 @@ class MainWindow(QMainWindow):
         """Un élément, ou tout. La publication est proposée dès qu'on sait le Workshop ouvert."""
         community = self.community_tab
         community.look_up()
-        shared = self.replacements_tab.packs.share(
+        here = self.share_tab if self.tabs.currentWidget() is self.share_tab else self.replacements_tab
+        shared = here.packs.share(
             only, can_publish=community.api is not None, collecting=collecting, opened=community.opened, waiting=self.pending_count(),
         )
         if shared and self.tabs.currentWidget() in (self.resources_tab, self.replace_tab):
@@ -259,8 +325,8 @@ class MainWindow(QMainWindow):
 
     def open_pack(self, path: Path) -> None:
         """Pack ouvert depuis l'Explorateur, ou déposé dans la fenêtre."""
-        self.tabs.setCurrentWidget(self.replacements_tab)
-        self.replacements_tab.packs.open_file(path)
+        self.tabs.setCurrentWidget(self.share_tab)
+        self.share_tab.packs.open_file(path)
 
     def open_when_ready(self, path: Path) -> None:
         """Attend la fin du démarrage (détection de Steam et du jeu)."""
@@ -326,6 +392,13 @@ class MainWindow(QMainWindow):
         if wanted != language() and restart_wanted(wanted, self):
             self.restart()
 
+    def choose_text_size(self, percent: int) -> None:
+        """De même : Qt n'en tient compte qu'au démarrage."""
+        self.ctx.remember(text_size=percent)
+        self.settings_tab.text_size.refresh()
+        if percent != current_size() and restart_wanted(language(), self, phrase("Le logiciel doit redémarrer pour changer la taille du texte.")):
+            self.restart()
+
     def restart(self) -> None:
         """Ferme le logiciel et le rouvre. Le joueur peut refuser, s'il a des modifications en attente."""
         if not self.close():
@@ -334,6 +407,19 @@ class MainWindow(QMainWindow):
             relaunch()
         except SamError as exc:
             QMessageBox.warning(None, APP_NAME, exc.message)
+
+    # ------------------------------------------------------------------ problèmes
+
+    def report_problem(self, crash: str = "") -> None:
+        dialog = ProblemDialog(self.ctx, self, crash=crash)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def announce_crash(self, trace: str) -> None:
+        self.news.show_message(
+            "warn", tr("La dernière fois, le logiciel s'est fermé tout seul. Le jeu n'est pas abîmé. Voulez-vous le signaler ? Le message est déjà prêt."),
+            tr("Signaler le problème"), lambda: self.report_problem(trace), tr("Fermer"), self.news.hide,
+        )
 
     # ------------------------------------------------------------------ mises à jour
 
@@ -410,5 +496,8 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, APP_NAME, tr("L'opération n'a pas pu être arrêtée à temps. Réessayez dans un instant."))
                 event.ignore()
                 return
+        self.ctx.remember(window=bytes(self.saveGeometry().toBase64().data()).decode())
         stop_background(self.ctx)  # simples lectures : on les arrête sans rien demander
+        self.music.close()
+        self.ctx.flush()
         event.accept()

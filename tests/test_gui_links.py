@@ -147,7 +147,7 @@ def test_batch_summary_mentions_required_addons(qapp, ready_window, steam):
     steam.add_gma("61", title="Sans rapport")
     install_via_ui(qapp, ready_window, f"61\n{SHINRI_BLOOD}")
     text = visible_text(ready_window.install_tab.result_banner)
-    assert "Terminé : 3 installé(s)." in text and "Installé(s) aussi car requis : « Pink Blood »." in text
+    assert "Terminé : 3 installés." in text and "Ajouté en plus, car requis : « Pink Blood »." in text
 
 
 def test_offline_installation_works_but_says_what_was_not_checked(qapp, ready_window, web, steam):

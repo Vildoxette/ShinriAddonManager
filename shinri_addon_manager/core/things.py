@@ -1,0 +1,180 @@
+"""Remplacer un objet 3D du jeu (décor, objet tenu en main, véhicule) par celui d'un addon.
+
+Même méthode que pour un personnage, sans squelette à accorder : le modèle de l'addon prend le chemin de l'original, et ses
+textures vont dans un dossier à lui. Ce que le jeu décide (où se trouve l'objet, ce qu'il fait, sa forme pour les collisions) ne
+change pas : seule son apparence est remplacée, sur ce PC.
+"""
+
+from __future__ import annotations
+
+import zlib
+from dataclasses import dataclass, field, replace
+from typing import Iterable
+
+import numpy as np
+
+from ..i18n import decimal, tr
+from .content import Content
+from .drawing import Shape, shape_of
+from .engine_check import refusal
+from .errors import InstallError, SamError
+from .folder_swap import Payload
+from .game_files import GameFiles
+from .materials import MaterialCollector
+from .mdl import Model, parse_model
+from .models import GEOMETRY, MESHES, Issue, companions
+from .resize import Resize, resized, stubborn
+from .stand_in import original_model, stand_in
+
+_HAND = "valvebiped.bip01_r_hand"
+_NOTICEABLE = 1.5  # différence de taille qui se voit
+_LEANING = 0.12  # part de l'objet : plus près que cela de son origine, c'est par ce côté qu'il est posé, accroché ou appuyé
+
+
+@dataclass
+class Thing:
+    """Tout ce qu'il faut mettre en place, et ce que le joueur doit savoir."""
+
+    files: dict[str, Payload]
+    issues: list[Issue] = field(default_factory=list)
+    size: float = 0.0  # par rapport à l'original ; 0 : celle que son auteur lui a donnée
+    stuck: str = ""  # pourquoi sa taille ne peut pas changer
+    shape: Shape | None = None  # tel qu'on le verra en jeu. None : illisible
+    original: Shape | None = None
+
+
+def reader(contents: Iterable[Content], game: GameFiles):  # noqa: ANN201
+    """Lit un fichier là où le jeu le trouverait : dans l'addon, sinon dans son propre contenu. None s'il n'existe pas."""
+    contents = list(contents)
+
+    def read(path: str) -> bytes | None:
+        source = next((c for c in contents if path in c), None) or game.source(path)
+        return source.read(path) if source is not None else None
+
+    return read
+
+
+def build_thing(contents: list[Content], path: str, target: str, game: GameFiles, size: float | None = 0.0) -> Thing:
+    """Prépare le modèle ``path`` pour qu'il prenne la place de ``target``. Lève SamError s'il est inutilisable.
+
+    ``size`` : 1 pour la taille de l'original, 1.5 pour moitié plus grand, 0 pour laisser celle de l'addon. None : au logiciel de
+    choisir. Un objet bien plus grand ou plus petit que l'original est alors ramené à sa taille, sauf s'il a été fait pour lui.
+    """
+    content = contents[0]
+    model = parse_model(content.read(path))
+    beside = companions(content, path)
+    if GEOMETRY not in beside or not any(suffix in beside for suffix in MESHES):
+        raise InstallError(
+            tr("Il manque des fichiers à ce modèle : le jeu afficherait « ERROR » à sa place."),
+            hint=tr("Un modèle va avec ses fichiers .vvd et .vtx, qui portent le même nom."),
+        )
+    available = lambda name: name in game or any(name in c for c in contents)  # noqa: E731
+    collector = MaterialCollector(contents, available, f"sam/{zlib.crc32(target.encode()):08x}")
+    files = stand_in(contents, path, model, target, game, collector, thing=True)
+    found = Thing(files, shape=_shape(path, contents, game), original=_shape(target, (), game))
+    ratio = _ratio(found)
+    found.stuck = stubborn(parse_model(_whole(files[target]))) if ratio else tr("La taille de l'original est inconnue.")
+    if size is None:
+        size = 1.0 if path != target and _noticeable(ratio) and not found.stuck else 0.0
+    if size and not found.stuck:
+        _put_to_size(found, target, size, held=_is_held(game, target))
+    reason = refusal(_whole(files[target]))
+    if reason:
+        raise InstallError(tr("Le jeu refuserait ce modèle : il afficherait « ERROR » à sa place."), detail=reason)
+    found.files |= collector.result.files
+    lost = collector.result.missing_materials + collector.result.missing_textures
+    if lost:
+        found.issues.append(Issue("warn", tr(
+            "{0} {0|texture introuvable|textures introuvables}, par ex. « {1} » : une partie de l'objet peut s'afficher en damier rose et noir.",
+            len(lost), lost[0].rsplit("/", 1)[-1],
+        )))
+    found.issues += _differences(found, ratio, model, target, game)
+    return found
+
+
+# --------------------------------------------------------------------------- taille
+
+
+def _shape(path: str, contents: Iterable[Content], game: GameFiles) -> Shape | None:
+    try:
+        return shape_of(path, reader(contents, game))
+    except SamError:
+        return None
+
+
+def _ratio(found: Thing) -> float:
+    """Combien de fois le nouvel objet est plus grand que l'original. 0 : on ne sait pas."""
+    if found.shape is None or found.original is None:
+        return 0.0
+    mine, theirs = max(found.shape.size), max(found.original.size)
+    return mine / theirs if mine > 0 and theirs > 0 else 0.0
+
+
+def _noticeable(ratio: float) -> bool:
+    return ratio >= _NOTICEABLE or 0 < ratio <= 1 / _NOTICEABLE
+
+
+def _whole(payload: Payload) -> bytes:
+    return payload if isinstance(payload, bytes) else payload[0].read(payload[1])
+
+
+def _is_held(game: GameFiles, target: str) -> bool:
+    original = original_model(game, target)
+    return original is not None and original.has_bone(_HAND)
+
+
+def _put_to_size(found: Thing, target: str, size: float, *, held: bool) -> None:
+    assert found.shape is not None and found.original is not None
+    change = _fit(found.shape, found.original, size, held)
+    vertices = target.removesuffix(".mdl") + GEOMETRY
+    if not change.neutral:
+        found.files[target], found.files[vertices] = resized(_whole(found.files[target]), _whole(found.files[vertices]), change)
+        found.shape = replace(found.shape, places=change.apply(found.shape.places))
+    found.size = size
+
+
+def _fit(mine: Shape, theirs: Shape, size: float, held: bool) -> Resize:
+    """Même encombrement que l'original (``size`` fois), et même place : posé, accroché ou appuyé par le même côté, sinon centré sur
+    lui. Un objet tenu en main garde la sienne : c'est la main qui le porte."""
+    scale = size * max(theirs.size) / max(mine.size)
+    if held:
+        return Resize(scale)
+    (low, high), (their_low, their_high) = (np.array([s.places.min((0, 1)), s.places.max((0, 1))]) for s in (mine, theirs))
+    shift = []
+    for axis in range(3):
+        near = _LEANING * max(their_high[axis] - their_low[axis], 1e-6)
+        if abs(their_low[axis]) > near and abs(their_high[axis]) <= near:  # accroché au plafond, ou appuyé de ce côté
+            shift.append(their_high[axis] - scale * high[axis])
+        elif axis == 2 or abs(their_low[axis]) <= near:
+            shift.append(their_low[axis] - scale * low[axis])
+        else:
+            shift.append((their_low[axis] + their_high[axis] - scale * (low[axis] + high[axis])) / 2)
+    return Resize(float(scale), (float(shift[0]), float(shift[1]), float(shift[2])))
+
+
+def _times(ratio: float) -> str:
+    """« 3 », « 1,5 »."""
+    return decimal(f"{ratio:.1f}".removesuffix(".0") if ratio < 10 else str(round(ratio)))
+
+
+def _differences(found: Thing, ratio: float, model: Model, target: str, game: GameFiles) -> list[Issue]:
+    """Ce qui peut surprendre en jeu, quand le nouvel objet n'est pas fait comme l'original."""
+    original = original_model(game, target)
+    if original is None:
+        return []
+    issues = []
+    if ratio >= _NOTICEABLE:
+        issues.append(Issue("info", (
+            tr("Il était {0} fois plus grand que l'original : il a été réduit.", _times(ratio)) if found.size
+            else tr("Il est {0} fois plus grand que l'original.", _times(ratio))
+        )))
+    elif _noticeable(ratio):
+        issues.append(Issue("info", (
+            tr("Il était {0} fois plus petit que l'original : il a été agrandi.", _times(1 / ratio)) if found.size
+            else tr("Il est {0} fois plus petit que l'original.", _times(1 / ratio))
+        )))
+    if original.has_bone(_HAND) and not model.has_bone(_HAND):
+        issues.append(Issue("warn", tr("Cet objet se tient en main, et le nouveau modèle n'est pas prévu pour : il peut être mal placé dans la main.")))
+    if original.sequences > 1 and model.sequences < original.sequences:
+        issues.append(Issue("info", tr("L'original est animé. Le nouveau modèle a moins d'animations : il peut rester immobile.")))
+    return issues

@@ -15,16 +15,18 @@ from ..i18n import tr
 from .content import Content
 from .errors import InstallError, SamError
 from .folder_swap import Payload
+from .freshness import marked
 from .images import Box, has_transparency, opaque_box, read_image, shrink, to_png, to_rgba
 from .models import Issue
 from .overrides import ResourceChange
 from .placement import MAX_SIDE, Framing, Placement, covering, fitted, paint, untouched
 from .replacements import Origin
 from .reporter import CancelToken, Reporter
-from .resources import PICTURE_SUFFIXES, RAW_SUFFIXES, SOUND_SUFFIXES, Resource, ResourceIndex, is_picture, is_sound
+from .resources import MODEL_SUFFIX, PICTURE_SUFFIXES, RAW_SUFFIXES, SOUND_SUFFIXES, Resource, ResourceIndex, is_model, is_picture, is_sound
 from .sound_edit import SoundEdit, prepared
 from .sounds import Sound, SoundInfo, convert, is_ready, read_sound, without_tags
 from .sprite_builder import BLURRY_ZOOM, Preview, Proof, load_preview
+from .things import Thing, build_thing
 from .vtf import HEAD_SIZE, VtfInfo, encode, read_info
 
 log = logging.getLogger("sam.resources")
@@ -46,9 +48,20 @@ class Fit(str, Enum):
     def label(self) -> str:
         return _FIT_LABELS[self]
 
+    @property
+    def note(self) -> str:
+        return _FIT_NOTES[self]
+
 
 _FIT_LABELS = {
     Fit.AUTO: tr("Automatique"), Fit.FILL: tr("Remplir"), Fit.WHOLE: tr("Entière"), Fit.STRETCH: tr("Étirer"), Fit.AS_IS: tr("Fichier tel quel"),
+}
+_FIT_NOTES = {
+    Fit.AUTO: tr("Laisser le logiciel placer votre image au mieux"),
+    Fit.FILL: tr("Remplir tout le cadre, quitte à couper les bords de votre image"),
+    Fit.WHOLE: tr("Montrer votre image entière, quitte à laisser des bords vides"),
+    Fit.STRETCH: tr("Étirer votre image pour qu'elle occupe exactement le cadre"),
+    Fit.AS_IS: tr("Utiliser votre fichier sans aucune conversion"),
 }
 
 
@@ -58,6 +71,7 @@ class ResourceSource:
 
     data: bytes | tuple[Content, str]
     origin: Origin
+    extra: tuple[Content, ...] = ()  # addons dont celui-ci a besoin : un objet 3D y trouve parfois ses textures
 
     def read(self) -> bytes:
         return self.data if isinstance(self.data, bytes) else self.data[0].read(self.data[1])
@@ -92,6 +106,7 @@ class ResourceOrder:
     pack: str = ""
     gain: float | None = None  # correction déjà connue (pack reçu d'un autre joueur)
     edit: SoundEdit = SoundEdit()  # son : morceaux gardés, fondus, volume choisi à la main
+    size: float | None = None  # objet 3D : 1 pour la taille de l'original, 0 pour celle de l'addon. None : au logiciel de choisir
 
 
 @dataclass
@@ -236,6 +251,17 @@ class ResourceBuilder:
             self._sounds[id(source)] = read_sound(source.read())
         return self._sounds[id(source)]
 
+    # ------------------------------------------------------------------ objet 3D
+
+    def thing(self, path: str, source: ResourceSource, size: float | None = None) -> Thing:
+        """Ce modèle, avec tous ses fichiers, prêt à prendre la place de l'objet du jeu. ``size`` : voir ``build_thing``."""
+        if not isinstance(source.data, tuple):
+            raise InstallError(
+                tr("Un modèle 3D va avec d'autres fichiers : ses sommets et ses textures."),
+                hint=tr("Prenez-le dans un addon du Workshop, ou dans le dossier complet d'un addon."),
+            )
+        return build_thing([source.data[0], *source.extra], source.data[1], path, self._index.game, size)
+
     # ------------------------------------------------------------------ conversion
 
     def build(self, orders: Iterable[ResourceOrder]) -> tuple[list[ResourceChange], dict[str, Payload]]:
@@ -247,19 +273,27 @@ class ResourceBuilder:
             step = lambda part, at=number: self._reporter.progress((at + part) / len(orders), tr("Conversion : {0}", title))  # noqa: E731,B023
             step(0.0)
             check_kinds(order.path, order.source)
+            origin = marked(order.source.origin, order.source.data)
             if is_sound(order.path):
                 files[order.path], gain = self._sound_file(order, step)
                 level, edit = order.level, order.edit
                 if order.gain is not None:  # reçu d'un ami : son réglage devient celui de ce joueur
                     level, edit = False, replace(edit, volume=round(gain, 2))
-                changes.append(ResourceChange(order.path, order.source.origin, gain=gain, pack=order.pack, level=level, edit=edit))
+                changes.append(ResourceChange(order.path, origin, gain=gain, pack=order.pack, level=level, edit=edit))
             elif is_picture(order.path):
                 files[order.path], framing = self._picture_file(order)
                 fit = order.fit if framing is None or order.fit is not Fit.AS_IS else Fit.AUTO
-                changes.append(ResourceChange(order.path, order.source.origin, fit=fit.value, framing=framing, pack=order.pack))
+                changes.append(ResourceChange(order.path, origin, fit=fit.value, framing=framing, pack=order.pack))
+            elif is_model(order.path):
+                thing = self.thing(order.path, order.source, order.size)
+                files |= thing.files
+                changes.append(ResourceChange(
+                    order.path, origin, fit=Fit.AS_IS.value, pack=order.pack, parts=tuple(sorted(thing.files.keys() - {order.path})),
+                    notes=tuple(issue.text for issue in thing.issues if issue.level == "warn"), size=thing.size,
+                ))
             else:
                 files[order.path] = order.source.data
-                changes.append(ResourceChange(order.path, order.source.origin, fit=Fit.AS_IS.value, pack=order.pack))
+                changes.append(ResourceChange(order.path, origin, fit=Fit.AS_IS.value, pack=order.pack))
             self._pictures.clear()  # une image en pleine définition pèse lourd
         return changes, files
 
@@ -295,6 +329,8 @@ class ResourceBuilder:
 def check_kinds(path: str, source: ResourceSource) -> None:
     """Lève InstallError si ce fichier ne peut pas remplacer cette ressource."""
     suffix = Resource.of(path).suffix
+    if is_model(path) != (source.suffix == MODEL_SUFFIX):
+        raise InstallError(tr("Un objet 3D se remplace par un autre objet 3D (.mdl)."))
     if is_sound(path) and source.suffix in PICTURE_SUFFIXES or is_picture(path) and source.suffix in SOUND_SUFFIXES:
         raise InstallError(tr("Un son se remplace par un son, et une image par une image."))
     if suffix in RAW_SUFFIXES and source.suffix != suffix:

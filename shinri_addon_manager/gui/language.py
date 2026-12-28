@@ -2,23 +2,26 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QSize, Signal
+from PySide6.QtCore import QPoint, Signal
 from PySide6.QtGui import QActionGroup
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QMenu, QMessageBox, QPushButton, QVBoxLayout, QWidget
 
 from ..constants import APP_NAME
 from ..i18n import LANGUAGES, language, phrase, system_language, told_in, tr
 from .context import AppContext
-from .theme import COLORS, picture_icon
-from .widgets import hint_label, make_button, section_label
+from .theme import set_icon
+from .widgets import hint_label, make_button, section_label, set_tip
 
 
-def restart_wanted(code: str, parent: QWidget | None) -> bool:
+NEW_LANGUAGE = phrase("Le logiciel doit redémarrer pour changer de langue.")
+
+
+def restart_wanted(code: str, parent: QWidget | None, why: str = NEW_LANGUAGE) -> bool:
     """Boîte de dialogue, écrite dans la langue qui vient d'être choisie (remplacée dans les tests)."""
     box = QMessageBox(parent)
     box.setIcon(QMessageBox.Icon.Question)
     box.setWindowTitle(APP_NAME)
-    box.setText(told_in(code, phrase("Le logiciel doit redémarrer pour changer de langue.")))
+    box.setText(told_in(code, why))
     box.setInformativeText(told_in(code, phrase("Vos réglages et vos remplacements ne changent pas.")))
     now = box.addButton(told_in(code, phrase("Redémarrer maintenant")), QMessageBox.ButtonRole.AcceptRole)
     box.addButton(told_in(code, phrase("Plus tard")), QMessageBox.ButtonRole.RejectRole)
@@ -35,8 +38,7 @@ class LanguageMenu(QPushButton):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(LANGUAGES[language()], parent)
         self.setProperty("variant", "pill")
-        self.setIcon(picture_icon("langue", COLORS["dim"], 16))
-        self.setIconSize(QSize(16, 16))
+        set_icon(self, "langue", "dim", 16)
         self.setToolTip("Langue · Language · Язык")
         self.clicked.connect(self._open)
 
@@ -73,16 +75,17 @@ class LanguageSettings(QWidget):
         row = QHBoxLayout()
         row.setSpacing(14)
         self.box = QComboBox()
+        set_tip(self.box, tr("Langue du logiciel. Elle change au prochain démarrage."))
         self.box.addItem(tr("Celle de Windows ({0})", LANGUAGES[system_language()]), "")
         for code, name in LANGUAGES.items():
             self.box.addItem(name, code)
         self.box.setFixedWidth(260)
-        self.note = hint_label("", wrap=False)
-        self.restart = make_button("")
+        self.note = hint_label("")
+        self.restart = make_button("", tooltip=tr("Fermer le logiciel et le rouvrir dans la nouvelle langue"))
         row.addWidget(self.box)
         row.addWidget(self.restart)
-        row.addWidget(self.note)
-        row.addStretch(1)
+        row.addWidget(self.note, 1)
+        row.addStretch(0)
         column.addLayout(row)
         self.box.activated.connect(lambda _index: self.chosen.emit(self.box.currentData()))
         self.refresh()
@@ -95,4 +98,4 @@ class LanguageSettings(QWidget):
         self.restart.setVisible(waiting)
         self.note.setVisible(waiting)
         self.restart.setText(told_in(code, phrase("Redémarrer maintenant")))
-        self.note.setText(told_in(code, phrase("Le logiciel doit redémarrer pour changer de langue.")))
+        self.note.setText(told_in(code, NEW_LANGUAGE))

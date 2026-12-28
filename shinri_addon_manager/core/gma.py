@@ -159,6 +159,12 @@ def _parse_header(buf: bytes | mmap.mmap) -> tuple[GmaHeader, int]:
     return header, pos
 
 
+def parse_gma_table(data: bytes) -> tuple[GmaHeader, list[str]]:
+    """(en-tête, noms des fichiers), depuis le début d'un GMA en mémoire. Lève InvalidGmaError s'il n'y en a pas assez."""
+    header, entries, _start, _size = _parse_table(data)
+    return header, [entry.path for entry in entries]
+
+
 def parse_gma_header(data: bytes) -> GmaHeader:
     """Lit uniquement l'en-tête (titre, auteur…) depuis le début d'un GMA en mémoire."""
     return _parse_header(data)[0]
@@ -178,13 +184,8 @@ def _crc32_of(
     return value & 0xFFFFFFFF
 
 
-def _parse_full(
-    buf: bytes | mmap.mmap,
-    file_size: int,
-    verify_crc: bool,
-    progress: ProgressFn | None = None,
-    cancel: CancelToken | None = None,
-) -> GmaInfo:
+def _parse_table(buf: bytes | mmap.mmap) -> tuple[GmaHeader, list[GmaEntry], int, int]:
+    """(en-tête, fichiers, début de leurs données, taille totale de ces données)"""
     header, pos = _parse_header(buf)
     entries: list[GmaEntry] = []
     offset = 0
@@ -205,8 +206,17 @@ def _parse_full(
                 raise InvalidGmaError(tr("Fichier GMA corrompu (nombre de fichiers démesuré)."))
     except (struct.error, _Truncated) as exc:
         raise InvalidGmaError(tr("Fichier GMA tronqué (table des fichiers incomplète).")) from exc
+    return header, entries, pos, offset
 
-    data_start = pos
+
+def _parse_full(
+    buf: bytes | mmap.mmap,
+    file_size: int,
+    verify_crc: bool,
+    progress: ProgressFn | None = None,
+    cancel: CancelToken | None = None,
+) -> GmaInfo:
+    header, entries, data_start, offset = _parse_table(buf)
     info = GmaInfo(header=header, entries=entries, data_start=data_start, file_size=file_size)
     expected_end = data_start + offset
     if expected_end > file_size:
@@ -282,7 +292,7 @@ def validate_entries(entries: list[GmaEntry]) -> list[str]:
         except UnsafePathError as exc:
             bad.append(exc.message)
     if bad:
-        more = tr(" (et {0} autre(s))", len(bad) - 3) if len(bad) > 3 else ""
+        more = tr(" (et {0} autre{0||s})", len(bad) - 3) if len(bad) > 3 else ""
         raise UnsafePathError(
             tr("Le GMA contient des chemins invalides ou dangereux : ") + tr(" ; ").join(bad[:3]) + more,
             hint=tr("Installation refusée par sécurité : cet addon ne peut pas être extrait proprement sous Windows."),
@@ -297,7 +307,7 @@ def validate_entries(entries: list[GmaEntry]) -> list[str]:
         lowered.add(key)
     if duplicates:
         warnings.append(
-            tr("{0} fichier(s) portent le même nom à la casse près : Windows n'en conservera qu'un.", duplicates)
+            tr("{0} fichier{0||s} {0|porte|portent} le même nom à la casse près : Windows n'en conservera qu'un.", duplicates)
         )
     return warnings
 
@@ -334,8 +344,8 @@ def verify_extraction(info: GmaInfo, out_dir: str | Path) -> list[str]:
         examples = (missing_hard + wrong_size)[:3]
         raise VerificationError(
             tr(
-                "L'extraction est incomplète : {0} fichier(s) manquant(s) et "
-                "{1} de taille incorrecte (par ex. : {2}).",
+                "L'extraction est incomplète : {0} fichier{0||s} manquant{0||s} et {1} de taille incorrecte (par ex. : "
+                "{2}).",
                 len(missing_hard), len(wrong_size), ', '.join(examples),
             ),
             hint=tr("Relancez l'installation. Si le problème persiste, faites vérifier l'intégrité des fichiers par Steam."),
@@ -343,10 +353,10 @@ def verify_extraction(info: GmaInfo, out_dir: str | Path) -> list[str]:
 
     warnings: list[str] = []
     if missing_soft:
-        warnings.append(tr("{0} fichier(s) vide(s) ou à nom spécial n'ont pas pu être vérifiés.", len(missing_soft)))
+        warnings.append(tr("{0} fichier{0||s} vide{0||s} ou à nom spécial {0|n'a|n'ont} pas pu être vérifié{0||s}.", len(missing_soft)))
     extra = len(actual) - (len(expected) - len(missing_soft))
     if extra > 0:
-        warnings.append(tr("{0} fichier(s) supplémentaire(s) présent(s) dans l'extraction (conservés).", extra))
+        warnings.append(tr("{0} fichier{0||s} supplémentaire{0||s} dans l'extraction (conservé{0||s}).", extra))
     return warnings
 
 
@@ -394,5 +404,5 @@ def extract_gma_builtin(
     if progress is not None:
         progress(1.0, "")
     if bad_crc:
-        return [tr("{0} fichier(s) ont une somme de contrôle différente de celle du GMA (ex. {1}).", len(bad_crc), bad_crc[0])]
+        return [tr("{0} fichier{0||s} {0|a|ont} une somme de contrôle différente de celle du GMA (ex. {1}).", len(bad_crc), bad_crc[0])]
     return []

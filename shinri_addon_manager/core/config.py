@@ -40,6 +40,20 @@ class Settings:
     author_name: str = ""  # pseudo proposé pour les packs
     community_url: str = ""  # Workshop communautaire : adresse d'essai, à la place de l'adresse officielle
     community_known: str = ""  # dernière adresse officielle connue
+    color_accent: str = ""  # couleurs choisies par le joueur, « #rrggbb » ; « » : celles d'origine
+    color_second: str = ""
+    color_ground: str = ""
+    banner: str = ""  # image de fond : fichier du jeu, image du PC, ou « aucune » ; « » : le menu de Shinri Trial
+    banner_shuffle: bool = False  # une autre à chaque ouverture
+    backdrop: int = 14  # présence de l'image derrière les pages, de 0 (absente) à 40 %
+    music_on: bool = True
+    music_volume: int = 40  # de 0 à 100
+    music_track: str = ""  # fichier du jeu, ou « hasard » ; « » : Wonderful Dead 001
+    music_minimized: bool = False  # continuer quand la fenêtre est réduite
+    seen_help: list[str] = field(default_factory=list)  # pages dont le mode d'emploi a été refermé
+    skipped_versions: list[str] = field(default_factory=list)  # nouvelles versions dont le joueur n'a pas voulu (voir gui/renewal.py)
+    window: str = ""  # taille et place de la fenêtre, telles que Qt les note
+    text_size: int = 100  # taille du texte et des boutons, en pour cent
 
     def to_dict(self) -> dict:
         return {f.name: getattr(self, f.name) for f in fields(self)}

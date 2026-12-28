@@ -11,13 +11,14 @@ from typing import Any, Collection, Iterable, Iterator, Mapping
 
 from PySide6.QtGui import QImage
 
+from ..constants import SHINRI_COLLECTION
 from ..core.accessories import Choices
 from ..core.characters import Character, Outfit
 from ..core.config import Settings
 from ..core.content import FolderContent, GmaContent
 from ..core.errors import AddonNotFound, InstallError, OperationCancelled, SamError
 from ..core.figure import Figure
-from ..core.game_files import Catalog, load_catalog
+from ..core.game_files import Catalog, learn_base_content, load_catalog
 from ..core.images import shrink
 from ..core.kept_images import FOLDER as IMAGES, KeptImages
 from ..core.models import Issue, ModelInfo
@@ -28,9 +29,10 @@ from ..core.pipeline import AddonPipeline
 from ..core.placement import Framing, Measure, Placement, Tweak
 from ..core.repair import repair
 from ..core.replacements import (
-    ModelPlan, Replacement, ReplacementEngine, SpriteChange, SpritePlan, active_replacements,
+    Layer, ModelPlan, Origin, Replacement, ReplacementEngine, SpriteChange, SpritePlan, active_replacements,
 )
 from ..core.reporter import CancelToken, Reporter
+from ..core.reserve import Reserve, ReserveEngine, Saved, Target, Trash, displaced
 from ..core.sprite_builder import Preview, Proof, SpriteBuilder, SpriteSource, load_preview, open_picture
 from ..core.sprites import Group, Slot, SpriteFolder, roles
 from ..core.steam_pages import SteamPages
@@ -87,6 +89,17 @@ def catalog_job(shop: Workshop) -> Job:
             return shop.catalog(Reporter(), cancel)
         except OperationCancelled:
             return None
+
+    return job
+
+
+def official_list_job(pages: SteamPages) -> Job:
+    """Relit sur Steam la liste des paquets du jeu. Vrai si elle a changé."""
+
+    def job(_reporter: Reporter, cancel: CancelToken) -> bool:
+        before = pages.known(SHINRI_COLLECTION)
+        learn_base_content(pages, cancel)
+        return pages.known(SHINRI_COLLECTION) != before
 
     return job
 
@@ -177,7 +190,7 @@ def look_job(
                 look.originals[slot] = shown(image)
                 reporter.item(slot.key, "original", "", {"shown": look.originals[slot]})
         if current is not None and addons_dir is not None:
-            for (_folder, slot), image in _applied(addons_dir, [current], cancel, CARD_SIDE):
+            for (_key, slot), image in _applied([("", addons_dir, current)], cancel, CARD_SIDE):
                 look.replaced[slot] = shown(image)
                 reporter.item(slot.key, "active", "", {"shown": look.replaced[slot]})
         return look
@@ -390,9 +403,22 @@ def plan_model_job(
 
 def apply_model_job(shop: Workshop, plan: ModelPlan) -> Job:
     def job(reporter: Reporter, cancel: CancelToken) -> list[Replacement]:
-        return shop.engine(reporter, cancel).apply_model(plan)
+        with reserve_engine(shop, reporter, cancel).keeping(displaced(plan)):
+            return shop.engine(reporter, cancel).apply_model(plan)
 
     return job
+
+
+def reopen(shop: Workshop, origin: Origin, work_root: Path, reporter: Reporter, cancel: CancelToken) -> OpenedAddon:
+    """L'addon d'où vient une modification déjà en place, tel que Steam l'a maintenant."""
+    characters = shop.engine(Reporter(), cancel).catalog.characters
+    try:
+        return open_addon(shop.pipeline(reporter, cancel), origin.workshop_id, characters, work_root / str(os.getpid()))
+    except AddonNotFound as exc:
+        raise InstallError(
+            tr("L'addon « {0} » n'est plus sur votre PC : abonnez-vous-y à nouveau pour pouvoir changer cette modification.", origin.label),
+            detail=exc.message,
+        ) from exc
 
 
 def dress_job(shop: Workshop, same: list[Replacement], choices: Choices | None, work_root: Path) -> Job:
@@ -404,20 +430,12 @@ def dress_job(shop: Workshop, same: list[Replacement], choices: Choices | None, 
         outfits = [o for o in (character.outfit(r.outfit_id) for r in same) if o is not None] if character is not None else []
         if character is None or not outfits:
             raise InstallError(tr("{0} n'existe plus dans cette version du jeu.", first.character))
-        try:
-            addon = open_addon(
-                shop.pipeline(reporter, cancel), first.origin.workshop_id, engine.catalog.characters, work_root / str(os.getpid())
-            )
-        except AddonNotFound as exc:
-            raise InstallError(
-                tr("L'addon « {0} » n'est plus sur votre PC : abonnez-vous-y à nouveau pour changer ce modèle.", first.origin.label),
-                detail=exc.message,
-            ) from exc
+        addon = reopen(shop, first.origin, work_root, reporter, cancel)
         info = addon.models.get(first.origin.detail)
         if info is None:
             raise InstallError(tr("Ce modèle n'existe plus dans l'addon « {0} ».", addon.title))
         plan = engine.plan_model(addon, info, character, outfits, choices)
-        plan.origin = first.origin
+        plan.origin = replace(first.origin, mark=plan.origin.mark)
         return engine.apply_model(plan, first.pack)
 
     return job
@@ -448,6 +466,7 @@ class SpriteOrder:
     framings: dict[Slot, Framing] = field(default_factory=dict)  # cadrages montrés au joueur
     proofs: dict[Slot, Proof] = field(default_factory=dict)  # aperçus qu'il a vus
     raws: dict[Slot, bytes] = field(default_factory=dict)  # images avant suppression de leur fond
+    packs: dict[Slot, str] = field(default_factory=dict)  # pack qui avait apporté l'image, quand on ne fait que la mettre à jour
 
     def locked(self, engine: ReplacementEngine) -> Collection[Slot]:
         """Icônes que le joueur a déjà choisies lui-même : on ne les refait pas à sa place."""
@@ -480,8 +499,12 @@ def apply_sprites_job(shop: Workshop, order: SpriteOrder) -> Job:
         )
         reporter.progress(0.97, tr("Mise en place..."))
         changes = [_keep(change, order, kept) for change in changes]
-        record = engine.apply_sprites(engine.plan_sprites(order.character, order.outfit, changes, files))
-        kept.prune(used_images(engine.addons_dir) | PackStore(shop.store.data_dir).used_images())
+        plan = engine.plan_sprites(order.character, order.outfit, changes, files)
+        with reserve_engine(shop, reporter, cancel).keeping(displaced(plan)):
+            record = engine.apply_sprites(plan)
+        data = shop.store.data_dir
+        apart = Reserve(data).used_images() | Trash(data).used_images()
+        kept.prune(used_images(engine.addons_dir) | PackStore(data).used_images() | apart)
         return record
 
     return job
@@ -495,6 +518,8 @@ def used_images(addons_dir: Path | None) -> set[str]:
 
 def _keep(change: SpriteChange, order: SpriteOrder, kept: KeptImages) -> SpriteChange:
     """Conserve l'image de départ, pour pouvoir la recadrer plus tard."""
+    owner = Slot.parse(change.follows) or change.slot
+    change = replace(change, pack=order.packs.get(owner, change.pack))
     source = order.choices.get(change.slot)
     if source is None or change.framing is None:
         return change
@@ -505,6 +530,30 @@ def _keep(change: SpriteChange, order: SpriteOrder, kept: KeptImages) -> SpriteC
 # --------------------------------------------------------------------------- restaurer
 
 
+@dataclass(frozen=True)
+class Restored:
+    """Le jeu a retrouvé ses originaux."""
+
+    message: str
+    ids: tuple[str, ...] = ()  # ce qui est parti, dans la corbeille : de quoi revenir en arrière
+
+
+def _leaving(
+    engine: ReplacementEngine, character_id: str, model: Collection[str] | None, sprites: tuple[str, Collection[Slot] | None] | None,
+) -> list[Target]:
+    """Ce que cette restauration fait partir."""
+    if sprites is not None:
+        outfit_id, slots = sprites
+        found = engine.current_sprites(character_id, outfit_id)
+        return [Target((found.folder,), slots=tuple(engine.leaving(found, slots)) if slots is not None else ())] if found is not None else []
+    mine = [r for r in engine.active() if r.character_id == character_id]
+    models: dict[tuple, list[str]] = {}
+    for one in (r for r in mine if r.layer is Layer.MODEL and (model is None or r.outfit_id in model)):
+        models.setdefault((one.model, one.origin), []).append(one.folder)
+    images = [Target((r.folder,)) for r in mine if r.layer is Layer.SPRITES] if model is None else []
+    return [Target(tuple(names)) for names in models.values()] + images
+
+
 def restore_job(
     shop: Workshop,
     character_id: str,
@@ -513,40 +562,104 @@ def restore_job(
     sprites: tuple[str, Collection[Slot] | None] | None = None,
 ) -> Job:
     """``model`` : tenues dont le modèle est à restaurer. ``sprites`` : (tenue, images, ou None pour toutes).
-    Sans l'un ni l'autre : toute l'apparence du personnage."""
+    Sans l'un ni l'autre : toute l'apparence du personnage. Ce qui s'en va reste un mois dans la corbeille."""
 
-    def job(reporter: Reporter, cancel: CancelToken) -> str:
+    def job(reporter: Reporter, cancel: CancelToken) -> Restored:
         engine = shop.engine(reporter, cancel)
-        if model is not None:
-            result = engine.restore_model(character_id, model)
-        elif sprites is not None:
-            result = engine.restore_sprites(character_id, *sprites)
-        else:
-            result = engine.restore_all(character_id)
+        leaving = _leaving(engine, character_id, model, sprites)
+        with reserve_engine(shop, reporter, cancel).keeping(leaving, Trash(shop.store.data_dir)) as thrown:
+            if model is not None:
+                result = engine.restore_model(character_id, model)
+            elif sprites is not None:
+                result = engine.restore_sprites(character_id, *sprites)
+            else:
+                result = engine.restore_all(character_id)
         kept = tr(" Les fichiers que vous aviez ajoutés dans son dossier ont été conservés.") if result.kept else ""
-        return result.message + kept
+        return Restored(result.message + kept, tuple(one.id for one in thrown))
 
     return job
 
 
-def applied_previews_job(addons_dir: Path) -> Job:
-    """Miniatures des sprites remplacés, telles que le jeu les voit : {(dossier, emplacement): Shown}."""
+def undo_restore_job(shop: Workshop, ids: Collection[str]) -> Job:
+    """Remet en jeu ce qui vient d'être restauré."""
+
+    def job(reporter: Reporter, cancel: CancelToken) -> Switched:
+        return Switched(*reserve_engine(shop, reporter, cancel).enable(ids, Trash(shop.store.data_dir)))
+
+    return job
+
+
+# --------------------------------------------------------------------------- désactiver, réactiver
+
+
+@dataclass
+class Switched:
+    """Ce qu'un interrupteur a changé."""
+
+    on: list[Saved] = field(default_factory=list)
+    off: list[Saved] = field(default_factory=list)  # désactivées, ou remplacées par ce qui vient d'être réactivé
+
+
+def reserve_engine(shop: Workshop, reporter: Reporter, cancel: CancelToken) -> ReserveEngine:
+    data = shop.store.data_dir
+    installed = [pack.id for pack in PackStore(data).installed()]
+    return ReserveEngine(shop.pipeline(reporter, cancel).addons_dir(), Reserve(data), installed, reporter, cancel)
+
+
+def disable_job(shop: Workshop, targets: list[Target] | None = None) -> Job:
+    """Retire ces modifications du jeu et les garde. None : toutes."""
+
+    def job(reporter: Reporter, cancel: CancelToken) -> Switched:
+        engine = reserve_engine(shop, reporter, cancel)
+        return Switched(off=engine.disable(engine.everything() if targets is None else targets))
+
+    return job
+
+
+def enable_job(shop: Workshop, ids: list[str] | None = None) -> Job:
+    """Remet ces modifications en jeu. None : toutes celles qui ne remplacent rien."""
+
+    def job(reporter: Reporter, cancel: CancelToken) -> Switched:
+        engine = reserve_engine(shop, reporter, cancel)
+        return Switched(on=engine.enable_all()) if ids is None else Switched(*engine.enable(ids))
+
+    return job
+
+
+def throw_away_job(shop: Workshop, ids: Collection[str]) -> Job:
+    """Met ces modifications désactivées à la corbeille. Retourne leurs numéros."""
+    data = shop.store.data_dir
+    return lambda _reporter, _cancel: Reserve(data).hand_over(ids, Trash(data))
+
+
+def take_out_job(shop: Workshop, ids: Collection[str]) -> Job:
+    """Sort ces modifications de la corbeille : les revoilà désactivées. Retourne leurs numéros."""
+    data = shop.store.data_dir
+    return lambda _reporter, _cancel: Trash(data).hand_over(ids, Reserve(data))
+
+
+def empty_trash_job(shop: Workshop) -> Job:
+    return lambda _reporter, _cancel: Trash(shop.store.data_dir).empty()
+
+
+Place = tuple[str, Path, Replacement]  # (clé, dossier qui le contient, sprites)
+
+
+def applied_previews_job(places: list[Place]) -> Job:
+    """Miniatures de ces sprites, telles que le jeu les voit : {(clé, emplacement): Shown}."""
 
     def job(_reporter: Reporter, cancel: CancelToken) -> dict[tuple[str, Slot], Shown]:
-        found = _applied(addons_dir, active_replacements(addons_dir), cancel, THUMB_SIDE)
-        return {key: shown(image) for key, image in found}
+        return {key: shown(image) for key, image in _applied(places, cancel, THUMB_SIDE)}
 
     return job
 
 
-def _applied(
-    addons_dir: Path, replacements: list[Replacement], cancel: CancelToken, side: int
-) -> Iterator[tuple[tuple[str, Slot], QImage]]:
-    for replacement in replacements:
+def _applied(places: list[Place], cancel: CancelToken, side: int) -> Iterator[tuple[tuple[str, Slot], QImage]]:
+    for key, root, replacement in places:
         if not replacement.sprites:
             continue
         try:
-            content = FolderContent(addons_dir / replacement.folder)
+            content = FolderContent(root / replacement.folder)
         except (SamError, OSError):
             continue
         for change in replacement.sprites:
@@ -554,6 +667,6 @@ def _applied(
                 return
             path = shown_file(change)
             try:
-                yield (replacement.folder, change.slot), shrink(load_preview(content, path, side), side)
+                yield (key, change.slot), shrink(load_preview(content, path, side), side)
             except (SamError, OSError, KeyError) as exc:
                 log.info("Aperçu impossible : %s (%s)", path, exc)

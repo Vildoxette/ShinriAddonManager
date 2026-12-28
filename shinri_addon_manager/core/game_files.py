@@ -11,11 +11,12 @@ import logging
 import os
 import re
 import struct
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Iterable
 
-from ..constants import SHINRI_BASE_IDS, SHINRI_BASE_TITLE_ENDINGS, SHINRI_TEAM_ACCOUNT
+from ..constants import SHINRI_BASE_IDS, SHINRI_BASE_TITLE_ENDINGS, SHINRI_COLLECTION, SHINRI_TEAM_ACCOUNT
 from ..i18n import tr
 from .characters import Character, Outfit, load_characters, with_outfits
 from .content import Content, GmaContent, file_exists
@@ -28,9 +29,10 @@ log = logging.getLogger("sam.game")
 
 _VPK_MAGIC = 0x55AA1234
 _VARIANT_WORDS = {"big": tr("grande taille"), "jack": tr("Genocide Jack"), "usami": tr("Usami")}
-# « UI @ ST », « Skins Sprites 2 @ ST »… et non « 16x Pixel Art over UI @ ST », qui est un addon de joueur
+# « UI @ ST », « Skins Sprites 2 @ ST », « Islands Map Content @ ST »… et non « 16x Pixel Art over UI @ ST », qui est un addon de joueur
 _BASE_TITLE = re.compile(
-    r"^(?:BGM|Environment|Misc|Player ?Animations|PlayerModels|Props|Skins|Sounds|Sprites|UI|Weapons|Christmas|Halloween)\b"
+    r"^(?:(?:BGM|Content|Environment|Islands?|Maps?|Misc|Player ?Animations|PlayerModels|Props|Skins|Sounds|Sprites|UI|Vehicles|Weapons|"
+    r"Christmas|Halloween)\b[\w\s-]*)@"
 )
 
 
@@ -43,10 +45,19 @@ def is_base_content(workshop_id: str, title: str, pages: SteamPages | None = Non
     """Vrai si cet objet du Workshop fait partie du jeu : il est déjà chargé, et ne doit jamais être recopié."""
     if workshop_id in SHINRI_BASE_IDS:
         return True
+    official = pages.known(SHINRI_COLLECTION) if pages is not None else None  # seule l'équipe du jeu peut la modifier
+    if official is not None and any(ref.workshop_id == workshop_id for ref in official.items):
+        return True
     page = pages.known(workshop_id) if pages is not None else None
     if page is not None and page.creators:
         return SHINRI_TEAM_ACCOUNT in page.creators
     return looks_official(title)
+
+
+def learn_base_content(pages: SteamPages, cancel: CancelToken | None = None) -> None:
+    """Relit la liste officielle des paquets du jeu : ceux d'une mise à jour (nouvelle carte, nouveaux objets) sont reconnus sans
+    attendre une nouvelle version du logiciel. Sans connexion, rien ne change."""
+    pages.load([SHINRI_COLLECTION], cancel)
 
 
 def vpk_names(path: Path) -> set[str]:
@@ -161,6 +172,9 @@ def load_game_files(
                 archived |= vpk_names(archive)
     game = GameFiles(contents, archived, roots)
     log.info("Fichiers du jeu : %d paquets officiels, %d noms dans les archives.", len(contents), len(archived))
+    for content in contents:  # de quoi comprendre, à distance, ce qu'une mise à jour du jeu a apporté
+        tops = Counter("/".join(name.split("/")[:4][: name.count("/")]) for name in content.names())
+        log.info("  « %s » : %d fichiers ; %s", content.title, len(content.names()), ", ".join(f"{d} {n}" for d, n in tops.most_common(12)))
     return game
 
 

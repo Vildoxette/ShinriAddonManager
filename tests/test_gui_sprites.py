@@ -116,7 +116,7 @@ def test_choose_an_image_then_apply_then_restore(sprites, tmp_path, monkeypatch)
     card.undo.click()
     sprites.settle()
     assert card.badge.isHidden() and card.pair.right is None and sprites.folders == []
-    assert "Expression 4" in sprites.panel.banner.label.text()
+    assert "Expression 4" in sprites.tab.banner.label.text()
 
 
 def test_importing_a_pack(sprites):

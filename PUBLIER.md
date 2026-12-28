@@ -19,11 +19,11 @@ Python 3.14 et les suivants ne conviennent pas encore. Inutile si quelqu'un d'au
 
 **1. Préparer.** Double-cliquez sur **`preparer_version.bat`**. Il demande :
 
-- le numéro de la version (il propose le suivant : `1.7.2`) ;
+- le numéro de la version (il propose le suivant : `1.8.1`) ;
 - les nouveautés, une par ligne : c'est ce que liront les joueurs.
 
 Il lance ensuite les tests, fabrique l'installateur et vérifie son numéro : comptez quelques minutes. À la fin, il ouvre le
-dossier qui le contient (`dist\Version 1.7.2`) et la page GitHub déjà remplie. Si une étape échoue, il dit laquelle et remet
+dossier qui le contient (`dist\Version 1.8.1`) et la page GitHub déjà remplie. Si une étape échoue, il dit laquelle et remet
 l'ancien numéro.
 
 **2. Publier en version d'essai**, sur la page GitHub qui vient de s'ouvrir :
@@ -33,8 +33,8 @@ l'ancien numéro.
 
 Personne d'autre que vous ne la voit dans l'application.
 
-> La page ne s'est pas ouverte ? Sur le dépôt, à droite : **Releases** → **Draft a new release**. Tapez `v1.7.2` dans **Choose a
-> tag** → **Create new tag**, mettez `Version 1.7.2` comme titre et les nouveautés dans la description, choisissez
+> La page ne s'est pas ouverte ? Sur le dépôt, à droite : **Releases** → **Draft a new release**. Tapez `v1.8.1` dans **Choose a
+> tag** → **Create new tag**, mettez `Version 1.8.1` comme titre et les nouveautés dans la description, choisissez
 > **Pre-release**, puis suivez les mêmes étapes.
 
 **3. L'essayer vous-même.** Dans votre logiciel : *Paramètres* → cochez **Recevoir aussi les versions d'essai** →
@@ -77,6 +77,27 @@ suivantes se font dans l'application. Un message à copier :
   qu'elle le fasse, joignez aussi `ShinriAddonManager.exe` à la version.
 - **« Le fichier publié contient la version… »** dans l'application : vous avez envoyé un ancien installateur. Prenez celui du
   dossier `dist\Version …`.
+
+## Faire signer l'installateur (gratuit, facultatif)
+
+Une fois signé, l'installateur ne déclenche plus l'avertissement de Windows. [SignPath Foundation](https://signpath.org) signe gratuitement
+les logiciels libres, si elle accepte le projet : c'est elle qui décide, et l'éditeur affiché par Windows est alors « SignPath
+Foundation ». Tout est déjà prêt dans ce dépôt ; il reste ce que vous seul pouvez faire.
+
+1. **Double authentification.** Sur GitHub : votre photo → *Settings* → *Password and authentication* → *Enable two-factor
+   authentication*. SignPath l'exige.
+2. **Un essai.** Sur le dépôt : onglet *Actions* → **Installateur** → **Run workflow**. Au bout d'un quart d'heure environ, le fichier se
+   télécharge en bas de la page de l'exécution. C'est GitHub qui l'a fabriqué, à partir du code public.
+3. **La demande**, sur [signpath.org/apply](https://signpath.org/apply). Ce qu'il faut y mettre :
+   - nom : *Shinri Addon Manager* ; licence : *MIT* ;
+   - dépôt : `https://github.com/Vildoxette/ShinriAddonManager` ; page de téléchargement : la même adresse, suivie de `/releases` ;
+   - règles de signature (*code signing policy*) et vie privée : `https://github.com/Vildoxette/ShinriAddonManager/blob/main/docs/CODE_SIGNING.md`.
+4. **Une fois accepté**, SignPath donne un numéro d'organisation, deux noms courts et une clé. Dans le dépôt : *Settings* → *Secrets and
+   variables* → *Actions*. Onglet *Variables* : `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_POLICY_SLUG`. Onglet
+   *Secrets* : `SIGNPATH_API_TOKEN`. Ne donnez cette clé à personne.
+5. **À chaque version** : le tag `v…` lance la fabrication, SignPath vous demande d'approuver, puis l'installateur signé se télécharge en
+   bas de la page de l'exécution. C'est lui qu'il faut déposer sur la page de la version. Changez aussi la première phrase de
+   `docs/CODE_SIGNING.md`.
 
 ## Ce que l'application vérifie avant d'installer
 

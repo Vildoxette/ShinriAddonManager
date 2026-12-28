@@ -1,0 +1,81 @@
+# Fabrique l'installateur à partir du code de ce dépôt, sur un ordinateur de GitHub : chacun peut vérifier d'où vient le fichier.
+#
+# Se lance depuis l'onglet « Actions » (Run workflow), ou quand une version est marquée d'un tag « v… ». Rien n'est publié : le
+# résultat se télécharge en bas de la page de l'exécution, puis se dépose à la main sur la page des versions.
+#
+# La signature se fait chez SignPath, une fois le projet accepté (docs/CODE_SIGNING.md). Elle s'active quand la variable
+# SIGNPATH_ORGANIZATION_ID et le secret SIGNPATH_API_TOKEN existent dans les réglages du dépôt.
+name: Installateur
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  installateur:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+    steps:
+      - name: Code
+        uses: actions/checkout@v4
+
+      - name: Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Bibliothèques
+        run: python -m pip install --disable-pip-version-check -r requirements-dev.txt
+
+      - name: NSIS
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis --yes --no-progress }
+
+      - name: Tests
+        run: python -m pytest -q
+        env:
+          QT_QPA_PLATFORM: offscreen
+          SAM_COMMUNITY_URL: http://127.0.0.1:9
+
+      - name: Installateur
+        run: python tools/preparer_version.py --fabriquer
+
+      - name: Installateur non signé
+        id: brut
+        uses: actions/upload-artifact@v4
+        with:
+          name: installateur-non-signe
+          path: dist/Version */ShinriAddonManager-Setup.exe
+          if-no-files-found: error
+
+      - name: Signature
+        if: env.SIGNPATH_ORGANIZATION_ID != '' && startsWith(github.ref, 'refs/tags/v')
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.brut.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 1800
+          output-artifact-directory: signe
+
+      - name: Installateur signé
+        if: env.SIGNPATH_ORGANIZATION_ID != '' && startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: installateur-signe
+          path: signe/**/*.exe
+          if-no-files-found: error

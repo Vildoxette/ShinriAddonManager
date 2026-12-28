@@ -208,7 +208,8 @@ def ask_news() -> list[str]:
     return lines
 
 
-def prepare(options: argparse.Namespace) -> None:
+def check_tools() -> Path:
+    """L'outil NSIS. Lève Stop si quelque chose manque pour fabriquer l'installateur."""
     if not PYTHONS[0] <= sys.version_info[:2] <= PYTHONS[1] or sys.maxsize < 2**32:
         raise Stop("Il faut Python 3.12 en 64 bits :  winget install -e --id Python.Python.3.12")
     makensis = find_makensis()
@@ -217,6 +218,21 @@ def prepare(options: argparse.Namespace) -> None:
             "NSIS est introuvable : c'est l'outil gratuit qui fabrique l'installateur. Pour l'installer, ouvrez l'Invite de\n"
             "commandes, tapez la ligne suivante, puis relancez ce fichier :\n\n    winget install -e --id NSIS.NSIS"
         )
+    return makensis
+
+
+def make_installer() -> Path:
+    """Installateur du code tel qu'il est : ni question, ni changement de numéro. C'est ce que fait GitHub (.github/workflows)."""
+    makensis, version = check_tools(), parse_version(read_constant("APP_VERSION"))
+    if version is None:
+        raise Stop("Le numéro inscrit dans constants.py est illisible.")
+    WORK.mkdir(parents=True, exist_ok=True)
+    LOG.write_text("", "utf-8")
+    return build(Path(sys.executable), makensis, version)
+
+
+def prepare(options: argparse.Namespace) -> None:
+    makensis = check_tools()
     repository, releases = ask_repository(options.depot)
     version = ask_version(options.version, releases)
     news = options.nouveaute if options.version else ask_news()
@@ -267,11 +283,16 @@ def main() -> int:
     parser.add_argument("--nouveaute", action="append", default=[], help="une nouveauté (option répétable, avec --version)")
     parser.add_argument("--sans-tests", action="store_true", help="ne pas lancer les tests")
     parser.add_argument("--sans-ouvrir", action="store_true", help="ne pas ouvrir le dossier ni la page GitHub")
+    parser.add_argument("--fabriquer", action="store_true", help="fabriquer seulement l'installateur du code actuel, avec ce Python")
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")
+    options = parser.parse_args()
     print("===== Shinri Addon Manager : préparer une nouvelle version =====\n")
     try:
-        prepare(parser.parse_args())
+        if options.fabriquer:
+            print(make_installer() / SETUP)
+        else:
+            prepare(options)
     except Stop as exc:
         print(f"\n{exc}")
         return 1

@@ -1,4 +1,4 @@
-"""« Remplacer une ressource » : musiques, voix, sons, textures, images et éléments du HUD."""
+"""« Sons, images et objets » : musiques, voix, sons, textures, images, éléments du HUD et objets 3D, remplacés un par un."""
 
 from __future__ import annotations
 
@@ -7,18 +7,21 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QImage, QShowEvent
+from PySide6.QtGui import QImage, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
-    QDialog, QFileDialog, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout, QWidget,
+    QDialog, QFileDialog, QHBoxLayout, QLineEdit, QListWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..core.environment import normalize_addons_dir
 from ..core.errors import SamError
+from ..core.images import UnreadableImageError
 from ..core.kept_images import FOLDER as IMAGES, KeptImages
-from ..core.overrides import ResourceChange, resource_changes
+from ..core.overrides import ResourceChange, resource_changes, together
+from ..core.pack_engine import shareable
 from ..core.placement import Framing, Tweak
+from ..core.reserve import Saved, Target
 from ..core.resource_builder import Fit, ResourceSource
-from ..core.resources import Kind, Resource, ResourceIndex, is_picture, is_sound
+from ..core.resources import Kind, Resource, ResourceIndex, is_model, is_picture, is_sound
 from ..core.sounds import OPENABLE
 from ..core.sprite_builder import SpriteSource
 from ..i18n import tr
@@ -26,27 +29,30 @@ from .context import AppContext
 from .cutout_dialog import CutoutDialog
 from .framing_dialog import FramingDialog
 from .game import GameWatcher
-from .navigation import page_header
+from .navigation import Guide, page_header
 from .packs import resource_key
 from .photos import MAX_FILE, Photo
 from .player import SoundPlayer
 from .replace_jobs import Workshop
-from .replace_widgets import SEE_IN_GAME, JobBar, Recap
+from .replace_widgets import SEE_IN_GAME, JobBar, Recap, versions_text
 from .resource_details import ResourceDetails
 from .resource_import import ImportDialog
 from .resource_jobs import (
-    Look, Rendered, ResourceDraft, apply_job, bench_job, file_source, look_job, plan_job, recover_resource_job, render_job,
+    Look, Rendered, ResourceDraft, apply_job, bench_job, file_source, look_job, plan_job, recover_resource_job, recover_thing_job, render_job,
     restore_resources_job, stage_job, thumbs_job,
 )
-from .resource_list import ResourceView, icon_of
+from .resource_list import KindList, ResourceView, icon_of
 from .sound_editor import SoundEditor
-from .theme import COLORS, picture_icon
-from .widgets import Banner, hint_label, make_button
+from .switch import Row, SwitchActions
+from .theme import COLORS, picture_icon, search_icon, signals
+from .widgets import Banner, hint_label, make_button, set_tip
 from .workers import LatestTask
 
+KINDS_WIDE, KINDS_NARROW = 238, 48  # colonne des rubriques : avec leur nom, ou leur icône seule
+ROOM_FOR_NAMES = 960
 PICTURES = ("*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp", "*.gif", "*.vtf", "*.tga")
 _ALL, _MINE = "tout", "miennes"
-_TILES = {Kind.HUD, Kind.TRIAL, Kind.ITEMS, Kind.MENUS, Kind.EMOTES, Kind.EFFECTS, Kind.TEXTURES, Kind.OTHER}
+_TILES = {Kind.HUD, Kind.TRIAL, Kind.ITEMS, Kind.PROPS, Kind.MENUS, Kind.EMOTES, Kind.EFFECTS, Kind.TEXTURES, Kind.OTHER}
 
 
 class ResourcesTab(QWidget):
@@ -60,6 +66,7 @@ class ResourcesTab(QWidget):
         self.index: ResourceIndex | None = None
         self.drafts: dict[str, ResourceDraft] = {}
         self.active: dict[str, ResourceChange] = {}
+        self.apart: dict[str, list[Saved]] = {}  # remplacements désactivés
         self._rendered: dict[str, Rendered] = {}
         self._extra: dict[str, Resource] = {}  # ressources ouvertes par le mode avancé
         self.player = SoundPlayer(self)
@@ -75,20 +82,34 @@ class ResourcesTab(QWidget):
         ctx.replacementsChanged.connect(self.refresh_active)
         ctx.settingsChanged.connect(self.refresh_active)
         ctx.busyChanged.connect(self._show_details)
+        signals.changed.connect(self._on_colors)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
+        """Sur une petite fenêtre, les rubriques se réduisent à leur icône : la liste reste lisible."""
+        super().resizeEvent(event)
+        self.kinds.setFixedWidth(KINDS_WIDE if self.width() >= ROOM_FOR_NAMES else KINDS_NARROW)
 
     def _build(self) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 16, 22, 14)
         root.setSpacing(12)
         top = QHBoxLayout()
-        header, _note = page_header(tr("Remplacer une ressource"), tr("Musiques, voix, sons, textures et interface : choisissez, écoutez, remplacez."))
+        header, _note = page_header(
+            tr("Sons, images et objets"), tr("Musiques, voix, bruitages, textures, interface et objets 3D du jeu : choisissez, écoutez, remplacez."),
+        )
         top.addLayout(header, 1)
-        self.btn_import = make_button(tr("Importer un addon ou un dossier"))
-        self.btn_advanced = make_button(tr("Mode avancé"), "flat")
+        self.btn_import = make_button(tr("Importer un addon ou un dossier"), tooltip=tr("Remplacer d'un coup tout ce qu'un addon change : sons, textures, interface, objets"))
+        self.btn_advanced = make_button(tr("Mode avancé"), "flat", tooltip=tr("Pour retrouver un fichier du jeu par son chemin exact"))
         self.btn_advanced.setCheckable(True)
-        top.addWidget(self.btn_import, 0, Qt.AlignmentFlag.AlignBottom)
-        top.addWidget(self.btn_advanced, 0, Qt.AlignmentFlag.AlignBottom)
+        self.guide = Guide(self.ctx, "ressources", [
+            (tr("Trouvez"), tr("Choisissez une rubrique à gauche, ou cherchez par nom. ▶ fait entendre un son.")),
+            (tr("Remplacez"), tr("Cliquez sur la ligne, puis choisissez un fichier de votre PC, ou un objet dans un addon.")),
+            (tr("Appliquez"), tr("Le bouton du bas met tout en place. Relancez le jeu s'il est ouvert.")),
+        ])
+        for button in (self.guide.button, self.btn_advanced, self.btn_import):
+            top.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
         root.addLayout(top)
+        root.addWidget(self.guide)
         self.banner = Banner()
         root.addWidget(self.banner)
         self.advanced = QWidget()
@@ -96,8 +117,9 @@ class ResourcesTab(QWidget):
         line.setContentsMargins(0, 0, 0, 0)
         line.setSpacing(8)
         self.path_edit = QLineEdit()
+        set_tip(self.path_edit, tr("Chemin exact du fichier, tel que le jeu le connaît"))
         self.path_edit.setPlaceholderText(tr("Chemin du fichier dans le jeu, par exemple : materials/dro/sprites/hud2/notify_gradient.png"))
-        self.open_path = make_button(tr("Ouvrir"))
+        self.open_path = make_button(tr("Ouvrir"), tooltip=tr("Montrer ce fichier"))
         line.addWidget(self.path_edit, 1)
         line.addWidget(self.open_path)
         self.advanced.hide()
@@ -106,32 +128,35 @@ class ResourcesTab(QWidget):
         body.setSpacing(14)
         left = QVBoxLayout()
         left.setSpacing(8)
-        self.kinds = QListWidget()
-        self.kinds.setFixedWidth(226)
+        self.kinds = KindList()
+        set_tip(self.kinds, tr("Cliquez sur une rubrique pour ne voir qu'elle"))
+        self.kinds.setFixedWidth(KINDS_WIDE)
         self.kinds.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.kinds.setStyleSheet("QListWidget { background: transparent; border: none; } QListWidget::item { padding: 7px 6px; border-radius: 6px; }"
-                                 f"QListWidget::item:selected {{ background: {COLORS['select']}; color: {COLORS['text']}; }}")
+        self.kinds.setProperty("role", "menu")
         left.addWidget(self.kinds, 1)
         body.addLayout(left)
         middle = QVBoxLayout()
         middle.setSpacing(8)
         self.search = QLineEdit()
+        set_tip(self.search, tr("Tapez une partie du nom : « procès », « monokuma », « bouton »…"))
         self.search.setPlaceholderText(tr("Chercher : « temps libre », « arc »…"))
         self.search.setClearButtonEnabled(True)
-        self.search.addAction(picture_icon("chercher", COLORS["dim"], 16), QLineEdit.ActionPosition.LeadingPosition)
+        search_icon(self.search)
         middle.addWidget(self.search)
         self.view = ResourceView(self.state)
         middle.addWidget(self.view, 1)
         self.count = hint_label("")
         middle.addWidget(self.count)
         body.addLayout(middle, 1)
-        self.details = ResourceDetails(self.player)
+        self.bar = JobBar(self.ctx)
+        self.switches = SwitchActions(self.ctx, self, self.bar)
+        self.switches.said.connect(self.banner.show_message)
+        self.details = ResourceDetails(self.player, self.switches)
         body.addWidget(self.details)
         root.addLayout(body, 1)
         self.recap = Recap()
         self.recap.hide()
         root.addWidget(self.recap)
-        self.bar = JobBar(self.ctx)
         root.addWidget(self.bar)
 
         self._typing = QTimer(self)
@@ -158,11 +183,12 @@ class ResourcesTab(QWidget):
         details.adjustWanted.connect(self.adjust)
         details.cutWanted.connect(self.cut)
         details.levelChanged.connect(self._on_level)
+        details.sizeChanged.connect(self._on_size)
         details.editWanted.connect(self.edit)
         details.versionToggled.connect(self._on_version)
         details.undoWanted.connect(self.undo)
-        details.restoreWanted.connect(lambda: self.restore([self.details.resource.path] if self.details.resource else []))
-        details.shareWanted.connect(lambda: self._share([self.details.resource.path] if self.details.resource else []))
+        details.restoreWanted.connect(lambda: self.restore(self._versions(self.details.resource.path) if self.details.resource else []))
+        details.shareWanted.connect(lambda: self._share(self._versions(self.details.resource.path) if self.details.resource else []))
 
     # ------------------------------------------------------------------ liste
 
@@ -195,6 +221,10 @@ class ResourcesTab(QWidget):
         self._fill_kinds()
         self._fill()
 
+    def _on_colors(self) -> None:
+        if self.index is not None:
+            self._fill_kinds()  # leurs icônes sont teintées
+
     def _fill_kinds(self) -> None:
         assert self.index is not None
         current = self._kind_key()
@@ -202,18 +232,20 @@ class ResourcesTab(QWidget):
         self.kinds.clear()
         for key, label, icon, count in (
             (_ALL, tr("Tout"), "tout", len(self.index.resources)),
-            (_MINE, tr("Mes modifications"), "modifications", len(set(self.active) | set(self.drafts))),
+            (_MINE, tr("Mes modifications"), "modifications", len(self._mine())),
             *((k.value, k.label, icon_of(k), sum(r.kind is k for r in self.index.resources)) for k in Kind),
         ):
             if not count and key not in (_ALL, _MINE):
                 continue
             item = QListWidgetItem(picture_icon(icon, COLORS["accent_text"], 16), f"{label}  ({count})")
             item.setData(Qt.ItemDataRole.UserRole, key)
+            item.setToolTip(f"{label}  ({count})")
             self.kinds.addItem(item)
             if key == current:
                 self.kinds.setCurrentItem(item)
         if self.kinds.currentRow() < 0:
             self.kinds.setCurrentRow(0)
+        self.kinds.spread()
         self.kinds.blockSignals(False)
 
     def _kind_key(self) -> str:
@@ -232,7 +264,7 @@ class ResourcesTab(QWidget):
         kind = next((k for k in Kind if k.value == key), None)
         rows = self.index.find(text, kind)
         if key == _MINE:
-            mine = set(self.active) | set(self.drafts)
+            mine = self._mine()
             rows = [r for r in rows if r.path in mine] + [r for r in self._others(mine) if not text or text.lower() in r.path]
         chosen = self.details.resource.path if self.details.resource is not None else ""
         self.view.show_rows(rows, tiles=kind in _TILES, chosen=chosen)
@@ -240,6 +272,10 @@ class ResourcesTab(QWidget):
             tr("{0} ressource{1}", len(rows), 's' if len(rows) > 1 else '') if rows
             else tr("Rien ne correspond. Essayez un autre mot, ou le mode avancé si vous connaissez le nom du fichier.")
         )
+
+    def _mine(self) -> set[str]:
+        """En place, en attente ou désactivées."""
+        return set(self.active) | set(self.drafts) | set(self.apart)
 
     def _others(self, paths: set[str]) -> list[Resource]:
         """Ressources absentes de la liste : mode avancé, ou retirées du jeu par une mise à jour."""
@@ -256,7 +292,7 @@ class ResourcesTab(QWidget):
     def _on_thumb(self, path: str, _kind: str, info: dict) -> None:
         image = info["image"]
         assert isinstance(image, QImage)
-        self.view.resources.images[path] = image
+        self.view.resources.keep(path, image)
         self.view.resources.touch(path)
 
     def _listen(self, path: str) -> None:
@@ -337,7 +373,23 @@ class ResourcesTab(QWidget):
             draft, found if found is not None and found.draft is draft else None,
             active=change.origin.label if change is not None else "",
             included={path for path in self.details.versions if path in self.drafts}, busy=self.ctx.busy,
+            rows=self._rows_of(resource.path, change), notes=change.notes if change is not None else (),
+            shareable=change is None or shareable(change),
         )
+
+    def _rows_of(self, path: str, change: ResourceChange | None) -> list[Row]:
+        """Vos remplacements de cette ressource : celui du jeu, et ceux que vous avez désactivés."""
+        rows, paths = [], self._versions(path)
+        if change is not None:
+            rows.append(Row(change.origin.label, [versions_text(len(paths))], Target(paths=tuple(paths)), change.applied_at))
+        for one in self.apart.get(path, []):
+            mine = next(c for c in one.resources if c.path == path)
+            rows.append(Row(mine.origin.label, [versions_text(len(one.resources))], one.id, one.saved_at))
+        return rows
+
+    def _versions(self, path: str) -> list[str]:
+        """Versions remplacées de cette ressource (UHD, autre langue…), la principale d'abord."""
+        return next(([c.path for c in group] for group in together(self.active.values()) if any(c.path == path for c in group)), [])
 
     # ------------------------------------------------------------------ choisir un fichier
 
@@ -367,6 +419,9 @@ class ResourcesTab(QWidget):
             if path.stat().st_size > MAX_FILE:
                 raise OSError(0, tr("ce fichier est trop volumineux"))
             source = file_source(path)
+        except SamError as exc:
+            self.banner.show_message("err", exc.full_message())
+            return
         except OSError as exc:
             self.banner.show_message("err", tr("« {0} » n'a pas pu être lu : {1}.", path.name, exc.strerror or exc))
             return
@@ -419,8 +474,13 @@ class ResourcesTab(QWidget):
         if resource is not None and resource.path in self.drafts:
             self._update(self._same(resource.path), level=on)
 
+    def _on_size(self, size: float) -> None:
+        resource = self.details.resource
+        if resource is not None and resource.path in self.drafts:
+            self._update(self._same(resource.path), size=size)
+
     def edit(self) -> None:
-        """Découpe d'un son choisi ou déjà en place, ou reprise d'une image déjà en place."""
+        """Découpe d'un son choisi ou déjà en place, ou reprise d'une image ou d'un objet déjà en place."""
         resource = self.details.resource
         if resource is None or self.ctx.busy:
             return
@@ -493,10 +553,13 @@ class ResourcesTab(QWidget):
         origin = draft.source.origin
         try:
             photo = draft.photo or Photo.of(draft.name, SpriteSource(draft.source.read(), origin))
+            dialog = CutoutDialog(self.ctx, photo, self)
+        except UnreadableImageError as exc:
+            self.banner.show_message("err", tr("Image illisible : {0}. {1}", draft.name, exc.hint))
+            return
         except (SamError, OSError) as exc:
             self.banner.show_message("err", str(exc))
             return
-        dialog = CutoutDialog(self.ctx, photo, self)
         accepted = self._run_dialog(dialog)
         dialog.deleteLater()
         if accepted:
@@ -561,8 +624,6 @@ class ResourcesTab(QWidget):
 
     def _on_applied(self, done: dict[str, ResourceDraft]) -> None:
         self.drafts = {path: draft for path, draft in self.drafts.items() if done.get(path) is not draft}
-        for path in done:
-            self.view.resources.images.pop(path, None)
         self.ctx.replacementsChanged.emit()
         self._changed()
         if self.details.resource is not None:
@@ -582,24 +643,15 @@ class ResourcesTab(QWidget):
         self._show_details()
 
     def restore(self, paths: list[str]) -> None:
-        if not paths or self.ctx.busy:
-            return
-        self.player.stop()
-
-        def finish(message: str) -> None:
-            for path in paths:
-                self.view.resources.images.pop(path, None)
-            self.ctx.replacementsChanged.emit()
-            if self.details.resource is not None:
-                self.open(self.details.resource.path)
-            self.banner.show_message("ok", tr("{0} Si le jeu est ouvert, relancez-le.", message))
-
-        self.bar.run(restore_resources_job(Workshop.of(self.ctx), paths), finish, self._on_failed)
+        if paths and not self.ctx.busy:
+            self.player.stop()
+            self.banner.hide()
+            self.switches.restore(restore_resources_job(Workshop.of(self.ctx), paths))
 
     def edit_active(self, path: str, then: Callable[[], None] | None = None) -> None:
         """Reprend une ressource déjà en place pour changer ses réglages. ``then`` : la suite, une fois son fichier relu."""
         change, addons = self.active.get(path), self._addons_dir()
-        if change is None or addons is None or not (is_picture(path) or is_sound(path)) or path in self.drafts:
+        if change is None or addons is None or not (is_picture(path) or is_sound(path) or is_model(path)) or path in self.drafts:
             return
         kept = KeptImages(self.ctx.store.data_dir / IMAGES)
 
@@ -613,16 +665,27 @@ class ResourcesTab(QWidget):
             if then is not None:
                 then()
 
-        self.bar.run(recover_resource_job(Workshop.of(self.ctx), change, kept, addons), ready, self._on_failed)
+        shop = Workshop.of(self.ctx)
+        job = recover_thing_job(shop, change, self.ctx.previews_dir) if is_model(path) else recover_resource_job(shop, change, kept, addons)
+        self.bar.run(job, ready, self._on_failed)
 
     def refresh_active(self) -> None:
-        self.active = resource_changes(self._addons_dir())
+        before, shown = self.active, self.details.resource
+        self.active, self.apart = resource_changes(self._addons_dir()), {}
+        for saved in self.switches.saved:
+            for change in saved.resources:
+                self.apart.setdefault(change.path, []).append(saved)
+        for path in {*before, *self.active}:
+            if before.get(path) != self.active.get(path):
+                self.view.resources.images.pop(path, None)  # ce que l'on voit en jeu a changé
         if self.index is not None:
             self._fill_kinds()
             if self._kind_key() == _MINE:
                 self._fill()
         self.view.resources.touch()
         self.view.request_images()
+        if shown is not None and self.index is not None and before.get(shown.path) != self.active.get(shown.path):
+            self.open(shown.path)  # un interrupteur a changé ce que l'on entend ou voit en jeu
         self._show_details()
 
     def show_resource(self, path: str) -> None:

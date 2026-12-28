@@ -32,7 +32,7 @@ from .pack_jobs import (
 from .replace_widgets import JobBar
 from .resource_list import icon_of
 from .theme import COLORS, picture_icon, set_property
-from .widgets import Banner, Segments, Thumb, clear_layout, hint_label, make_button, section_label, text_label
+from .widgets import Banner, Segments, Thumb, clear_layout, hint_label, make_button, section_label, set_tip, text_label
 from .workers import Job, LatestTask
 
 log = logging.getLogger("sam.gui")
@@ -166,7 +166,7 @@ class ExportDialog(QDialog):
         way.setContentsMargins(0, 0, 0, 0)
         way.setSpacing(6)
         way.addWidget(section_label(tr("Sous quelle forme ?")))
-        self.way = Segments([tr("Un seul pack"), tr("Une collection")])
+        self.way = Segments([tr("Un seul pack"), tr("Une collection")], [tr("Partager ce que vous cochez ci-dessous"), tr("Réunir plusieurs packs, les vôtres et ceux de vos amis")])
         self.way.changed.connect(lambda _index: self._refresh())
         line = QHBoxLayout()
         line.addWidget(self.way)
@@ -190,7 +190,8 @@ class ExportDialog(QDialog):
         self.waiting.setVisible(bool(waiting))
         left.addWidget(self.waiting)
         links = QHBoxLayout()
-        every, none = make_button(tr("Tout cocher"), "link"), make_button(tr("Tout décocher"), "link")
+        every = make_button(tr("Tout cocher"), "link", tooltip=tr("Partager toutes vos modifications"))
+        none = make_button(tr("Tout décocher"), "link", tooltip=tr("Repartir de zéro, pour ne cocher que ce que vous voulez"))
         every.clicked.connect(lambda: self.tree.check(lambda _v: True))
         none.clicked.connect(lambda: self.tree.check(lambda _v: False))
         self.add_files = make_button(tr("Ajouter des packs enregistrés"), "small", tooltip=tr("Vos fichiers .shinripack, ou ceux de vos amis"))
@@ -210,15 +211,18 @@ class ExportDialog(QDialog):
         right.setSpacing(8)
         right.addWidget(section_label(tr("Titre")))
         self.title = QLineEdit(pack.title if pack else "")
+        set_tip(self.title, tr("Le nom sous lequel vos amis verront ce pack"))
         self.title.setMaxLength(MAX_TITLE)
         self.title.setPlaceholderText(tr("Yuma à la place de Chihiro"))
         right.addWidget(self.title)
         right.addWidget(section_label(tr("Votre pseudo")))
         self.author = QLineEdit(pack.author if pack else ctx.settings.author_name)
+        set_tip(self.author, tr("Votre pseudo, affiché avec le pack"))
         self.author.setMaxLength(MAX_AUTHOR)
         right.addWidget(self.author)
         right.addWidget(section_label(tr("Description")))
         self.description = QPlainTextEdit(pack.description if pack else "")
+        set_tip(self.description, tr("Quelques mots pour dire ce que change ce pack"))
         self.description.setPlaceholderText(tr("Ce que change votre pack, d'où viennent les images…"))
         self.description.setFixedHeight(110)
         self.description.setTabChangesFocus(True)
@@ -236,7 +240,7 @@ class ExportDialog(QDialog):
             )
         ))
         self.promise = QCheckBox(tr("J'ai le droit de partager ces images et ces sons"))
-        self.promise.setToolTip(tr("Les packs signalés peuvent être retirés, et leur auteur banni."))
+        set_tip(self.promise, tr("Les packs signalés peuvent être retirés, et leur auteur banni."))
         self.promise.toggled.connect(lambda _on: self._refresh())
         right.addWidget(self.promise)
         right.addStretch(1)
@@ -247,12 +251,12 @@ class ExportDialog(QDialog):
         foot = QHBoxLayout()
         self.count = hint_label(tr("Lecture de vos modifications…"))
         foot.addWidget(self.count, 1)
-        cancel = make_button(tr("Annuler"))
-        self.ok = make_button(tr("Enregistrer un fichier"))
+        cancel = make_button(tr("Annuler"), tooltip=tr("Fermer sans rien changer"))
+        self.ok = make_button(tr("Enregistrer un fichier"), tooltip=tr("Créer un fichier .shinripack, à envoyer comme vous voulez"))
         self.ok.setVisible(not publishing)
         self.copy = make_button(tr("Créer un code"), tooltip=tr("Un texte à coller dans un message : rien à envoyer, rien à héberger"))
         self.copy.setVisible(not publishing)
-        self.publish = make_button(tr("Publier dans le Workshop"), "primary")
+        self.publish = make_button(tr("Publier dans le Workshop"), "primary", tooltip=tr("Mettre ce pack dans le Workshop communautaire, pour tous les joueurs"))
         for button in (self.ok, self.copy, self.publish):
             button.setEnabled(False)
         foot.addWidget(cancel)
@@ -342,8 +346,10 @@ class ExportDialog(QDialog):
         self.ok.setEnabled(ready and bool(self.title.text().strip()))
         self.copy.setEnabled(self.ok.isEnabled())
         self.publish.setEnabled(ready and not lacking and not (collecting and self.files))
-        self.publish.setToolTip(
-            tr("Les packs enregistrés se publient séparément : retirez-les de cette collection, ou publiez-les d'abord") if collecting and self.files else ""
+        set_tip(
+            self.publish,
+            tr("Les packs enregistrés se publient séparément : retirez-les de cette collection, ou publiez-les d'abord") if collecting and self.files
+            else tr("Mettre ce pack dans le Workshop communautaire, pour tous les joueurs"),
         )
         if not self._own_covers:
             self._covers = self._cover_of(chosen)
@@ -414,7 +420,7 @@ class ExportDialog(QDialog):
             label = text_label(pack.title)
             label.setToolTip(str(path))
             row.addWidget(label, 1)
-            drop = make_button(tr("Retirer"), "link")
+            drop = make_button(tr("Retirer"), "link", tooltip=tr("Ne pas envoyer cette image avec le pack"))
             drop.setAutoDefault(False)
             drop.clicked.connect(lambda _on=False, number=number: self._drop_file(number))
             row.addWidget(drop)
@@ -583,8 +589,8 @@ class ReviewDialog(QDialog):
         foot = QHBoxLayout()
         self.count = hint_label("")
         foot.addWidget(self.count, 1)
-        cancel = make_button(tr("Annuler"))
-        self.ok = make_button(tr("Appliquer les changements"), "primary")
+        cancel = make_button(tr("Annuler"), tooltip=tr("Fermer sans rien changer"))
+        self.ok = make_button(tr("Appliquer les changements"), "primary", tooltip=tr("Mettre en place tout ce qui est coché. Vous pourrez le retirer ensuite."))
         foot.addWidget(cancel)
         foot.addWidget(self.ok)
         root.addLayout(foot)
@@ -693,7 +699,7 @@ class ReviewDialog(QDialog):
             row = QHBoxLayout(host)
             row.setContentsMargins(0, 0, 0, 0)
             row.addWidget(text_label(need.title, "headline"), 1)
-            page = make_button(tr("Page Workshop"), "small")
+            page = make_button(tr("Page Workshop"), "small", tooltip=tr("Ouvrir la page Steam de cet addon, pour vous y abonner"))
             page.setAutoDefault(False)
             page.clicked.connect(lambda _on=False, wid=need.id: open_workshop_pages([wid]))
             row.addWidget(page)
@@ -702,11 +708,11 @@ class ReviewDialog(QDialog):
         row = QHBoxLayout(foot)
         row.setContentsMargins(0, 0, 0, 0)
         if many:
-            every = make_button(tr("Ouvrir les {0} pages", len(missing)), "small")
+            every = make_button(tr("Ouvrir les {0} pages", len(missing)), "small", tooltip=tr("Ouvrir la page Steam de chaque addon manquant, pour vous y abonner"))
             every.setAutoDefault(False)
             every.clicked.connect(lambda: open_workshop_pages([need.id for need in missing]))
             row.addWidget(every)
-        again = make_button(tr("Vérifier à nouveau"), "accent")
+        again = make_button(tr("Vérifier à nouveau"), "accent", tooltip=tr("À cliquer une fois que Steam a téléchargé les addons manquants"))
         again.setObjectName("recheck")
         again.setAutoDefault(False)
         again.clicked.connect(self.recheck)
@@ -762,9 +768,10 @@ class CollectionDialog(QDialog):
         ))
         form = QHBoxLayout()
         form.setSpacing(12)
-        for title, name, value, most, share in (
-            (tr("Titre"), "title", base.title if base else "", MAX_TITLE, 3),
-            (tr("Votre pseudo"), "author", base.author if base and base.author else ctx.settings.author_name, MAX_AUTHOR, 2),
+        for title, name, value, most, share, tip in (
+            (tr("Titre"), "title", base.title if base else "", MAX_TITLE, 3, tr("Le nom sous lequel les joueurs verront cette collection")),
+            (tr("Votre pseudo"), "author", base.author if base and base.author else ctx.settings.author_name, MAX_AUTHOR, 2,
+             tr("Votre pseudo, affiché avec la collection")),
         ):
             column = QVBoxLayout()
             column.setSpacing(4)
@@ -772,12 +779,14 @@ class CollectionDialog(QDialog):
             edit = QLineEdit(value)
             edit.setMaxLength(most)
             edit.textChanged.connect(lambda _t: self._refresh())
+            set_tip(edit, tip)
             setattr(self, name, edit)
             column.addWidget(edit)
             form.addLayout(column, share)
         root.addLayout(form)
         root.addWidget(section_label(tr("Description")))
         self.description = QPlainTextEdit(base.description if base else "")
+        set_tip(self.description, tr("Quelques mots pour dire ce que réunit cette collection"))
         self.description.setFixedHeight(74)
         self.description.setTabChangesFocus(True)
         root.addWidget(self.description)
@@ -787,8 +796,11 @@ class CollectionDialog(QDialog):
         foot = QHBoxLayout()
         self.count = hint_label("")
         foot.addWidget(self.count, 1)
-        cancel = make_button(tr("Annuler"))
-        self.ok = make_button(tr("Enregistrer") if base is not None and base.id else tr("Publier la collection"), "primary")
+        cancel = make_button(tr("Annuler"), tooltip=tr("Fermer sans rien changer"))
+        self.ok = make_button(
+            tr("Enregistrer") if base is not None and base.id else tr("Publier la collection"), "primary",
+            tooltip=tr("Mettre cette collection dans le Workshop communautaire, pour tous les joueurs"),
+        )
         for button in (cancel, self.ok):
             button.setAutoDefault(False)
             foot.addWidget(button)

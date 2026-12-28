@@ -79,7 +79,7 @@ class PackActions(QObject):
                 self.publishWanted.emit(dialog)
             elif dialog.code:
                 self._run_dialog(CodeDialog(dialog.title.text().strip(), dialog.code, self._host))
-                self.said.emit("ok", tr("Code copié. Votre ami le collera avec « J'ai un code », dans « Mes modifications »."))
+                self.said.emit("ok", tr("Code copié. Votre ami le collera avec « J'ai un code », dans « Envoyer et recevoir »."))
             elif dialog.saved is not None:
                 self.said.emit(
                     "ok", tr("Fichier enregistré : {0}. Envoyez-le à vos amis, ils l'ouvriront avec Shinri Addon Manager.", dialog.saved),

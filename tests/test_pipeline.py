@@ -552,7 +552,7 @@ def test_reinstall_replaces_files_and_keeps_user_additions(steam, store, make_pi
         "lua/new.lua": b"nouveau",
         "lua/ma_config.cfg": "réglages perso".encode(),
     }
-    assert any("conservés" in m for m in reporter.messages("info"))
+    assert any("1 fichier que vous aviez ajouté dans le dossier de l'addon a été conservé" in m for m in reporter.messages("info"))
     record = store.get("51")
     assert record.installed_at == first_date and record.file_count == 2
     assert dict(store.read_manifest("51")) == {"lua/a.lua": 9, "lua/new.lua": 7}
@@ -707,7 +707,7 @@ def test_uninstall_ignores_traversal_entries_in_tampered_manifest(steam, store, 
     victim.write_text("garder")
     manifest = store.read_manifest("66")
     store.write_manifest("66", store.get("66").install_dir, manifest + [("../../cfg_important.cfg", 6)])
-    with pytest.raises(UninstallError, match="n'ont pas pu être supprimés"):
+    with pytest.raises(UninstallError, match="1 fichier n'a pas pu être supprimé"):
         pipeline.uninstall("66")
     assert victim.read_text() == "garder"
     assert store.get("66") is not None  # l'enregistrement est conservé pour pouvoir réessayer

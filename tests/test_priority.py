@@ -59,7 +59,7 @@ def test_prefix_helpers():
     assert prefixed(7, "x") == "!007_x" and split_name(prefixed(7, "!500_x")) == (7, "!500_x")
     assert next_rank(["a", "b"]) == 500 and next_rank(["!500_a", "!498_b", "c"]) == 497 and next_rank(["!000_a"]) is None
     assert join_names(["a"]) == "« a »" and join_names(["a", "b"]) == "« a » et « b »"
-    assert join_names(["a", "b", "c", "d"]) == "« a », « b » et 2 autre(s)"
+    assert join_names(["a", "b", "c", "d"]) == "« a », « b » et 2 autres"
 
 
 # --------------------------------------------------------------------------- détection des conflits

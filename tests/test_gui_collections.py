@@ -62,7 +62,7 @@ def test_whole_collection_then_only_what_is_missing(qapp, pack, web, ready_windo
     assert folders(pack) == ["abime_104", "kaito_101"]
     assert dialogs.asked_already == [] and dialogs.offered_pages == []  # aucune question, aucune page ouverte d'office
     assert tab._checks() == {"102": False, "103": True}
-    assert "2 installé(s)" in banner.label.text() and "S'abonner à tout" in banner.label.text()
+    assert "2 installés" in banner.label.text() and "S'abonner à tout" in banner.label.text()
 
     set_checked(tab, "102", True)
     assert tab.btn_install.text() == "Installer les 2 restants"
@@ -88,7 +88,7 @@ def test_install_button_shows_the_list_first(qapp, pack, web, ready_window, dial
     assert pump(qapp, lambda: not ctx.busy)
     assert folders(pack) == ["kaito_101", "miu_co_102"]
     text = tab.result_banner.label.text()
-    assert "1 en erreur" in text and "Échec — Abîmé" in text and "1 pas téléchargé(s) par Steam" in text
+    assert "1 en erreur" in text and "Échec — Abîmé" in text and "1 pas téléchargé par Steam" in text
     assert tab._checks() == {"103": True, "104": True}
 
 
@@ -131,7 +131,7 @@ def test_toggle_all(qapp, pack, web, ready_window, dialogs, opened):
     assert tab.btn_check_all.text() == "Tout décocher"
     tab.btn_check_all.click()
     assert not any(tab._checks().values()) and not tab.btn_install.isEnabled()
-    assert tab.btn_check_all.text() == "Tout cocher" and tab.selection_label.text() == "0 sur 4 sélectionné(s)"
+    assert tab.btn_check_all.text() == "Tout cocher" and tab.selection_label.text() == "0 sur 4 sélectionné"
     tab.btn_check_all.click()
     assert all(tab._checks().values()) and tab.btn_install.isEnabled()
 

@@ -21,14 +21,16 @@ from .community_api import (
 from .context import AppContext
 from .game import GameWatcher
 from .links import open_workshop_pages
-from .navigation import page_header
+from .navigation import Guide, page_header
 from .pack_dialogs import CollectionDialog, ExportDialog, Heading
 from .pack_jobs import Parcel, Received, cover, encoded, installed_packs
 from .packs import PackActions
 from .replace_widgets import JobBar
 from .resource_list import icon_of
-from .theme import COLORS, picture_icon, set_property
-from .widgets import Banner, FlowLayout, Segments, Thumb, clear_layout, format_date, hint_label, make_button, scroll_area, section_label, text_label
+from .theme import COLORS, picture_icon, search_icon, set_property
+from .widgets import (
+    Banner, FlowLayout, Segments, Thumb, clear_layout, format_date, hint_label, make_button, scroll_area, section_label, set_tip, text_label,
+)
 from .workers import LatestTask, start_background
 
 log = logging.getLogger("sam.gui")
@@ -64,6 +66,14 @@ def _lines(label: QLabel, count: int) -> QLabel:
     label.setFixedHeight(count * metrics.lineSpacing() + 4)
     label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
     return label
+
+
+_SHEET_TIPS = {
+    "ajouter": tr("Mettre ce pack de côté, pour le réunir avec d'autres dans une collection"),
+    "modifier": tr("Changer le titre, la description, les images ou le contenu de votre publication"),
+    "retirer": tr("Supprimer votre publication. Ceux qui l'ont déjà installée la gardent."),
+    "signaler": tr("Prévenir la personne qui gère le Workshop communautaire si ce pack pose problème"),
+}
 
 
 class PackCard(QFrame):
@@ -156,7 +166,7 @@ class SheetDialog(QDialog):
         if card.collection:
             column.addWidget(section_label(tr("{0} packs dans cette collection", len(sheet.members))))
             if sheet.lost:
-                column.addWidget(hint_label(tr("{0} pack(s) de cette collection ont été retirés depuis par leur auteur.", sheet.lost)))
+                column.addWidget(hint_label(tr("{0} pack{0||s} de cette collection {0|a été retiré|ont été retirés} depuis par {0|son|leur} auteur.", sheet.lost)))
             for one in sheet.members:
                 row = QHBoxLayout()
                 row.setSpacing(12)
@@ -165,7 +175,7 @@ class SheetDialog(QDialog):
                 texts.addWidget(text_label(one.title, "headline"))
                 texts.addWidget(hint_label(" · ".join(t for t in (tr("Par {0}", one.author), one.contents) if t)))
                 row.addLayout(texts, 1)
-                see = make_button(tr("Voir la fiche"), "small")
+                see = make_button(tr("Voir la fiche"), "small", tooltip=tr("Voir ce que contient ce pack, et l'installer"))
                 see.clicked.connect(lambda _on=False, wid=one.id: self._see(wid))
                 self.members[one.id] = see
                 row.addWidget(see)
@@ -175,7 +185,7 @@ class SheetDialog(QDialog):
             for need in sheet.dependencies[:12]:
                 row = QHBoxLayout()
                 row.addWidget(text_label(need.title), 1)
-                page = make_button(tr("Page Workshop"), "link")
+                page = make_button(tr("Page Workshop"), "link", tooltip=tr("Ouvrir la page Steam de cet addon, dans votre navigateur"))
                 page.clicked.connect(lambda _on=False, wid=need.id: open_workshop_pages([wid]))
                 row.addWidget(page)
                 column.addLayout(row)
@@ -185,7 +195,7 @@ class SheetDialog(QDialog):
         if groups:
             column.addWidget(section_label(tr("Contenu")))
         for group, titles in groups.items():
-            shown = ", ".join(titles[:12]) + (tr(" et {0} autre(s)", len(titles) - 12) if len(titles) > 12 else "")
+            shown = ", ".join(titles[:12]) + (tr(" et {0} autre{0||s}", len(titles) - 12) if len(titles) > 12 else "")
             column.addWidget(text_label(group, "headline"))
             column.addWidget(hint_label(shown))
         column.addStretch(1)
@@ -201,10 +211,10 @@ class SheetDialog(QDialog):
         else:
             actions += [("signaler", tr("Signaler"), "flat")]
         for name, label, variant in actions:
-            self.buttons[name] = make_button(label, variant)
+            self.buttons[name] = make_button(label, variant, tooltip=_SHEET_TIPS[name])
             foot.addWidget(self.buttons[name])
         foot.addStretch(1)
-        close = make_button(tr("Fermer"))
+        close = make_button(tr("Fermer"), tooltip=tr("Revenir à la liste"))
         close.clicked.connect(self.reject)
         foot.addWidget(close)
         if card.collection:
@@ -213,7 +223,7 @@ class SheetDialog(QDialog):
             label = tr("Installer la mise à jour") if installed < card.version else tr("Réinstaller")
         else:
             label = tr("Installer")
-        self.buttons["installer"] = make_button(label, "primary")
+        self.buttons["installer"] = make_button(label, "primary", tooltip=tr("Télécharger, puis voir tout ce qui va changer avant de l'appliquer"))
         foot.addWidget(self.buttons["installer"])
         for name, button in self.buttons.items():
             button.clicked.connect(lambda _on=False, name=name: self._choose(name))
@@ -238,17 +248,20 @@ class ReportDialog(QDialog):
         root.setSpacing(10)
         root.addWidget(text_label(tr("Signaler « {0} »", title), "title"))
         self.reason = QComboBox()
+        set_tip(self.reason, tr("Pourquoi ce pack pose problème"))
         for key, label in REASONS.items():
             self.reason.addItem(label, key)
         root.addWidget(self.reason)
         self.note = QPlainTextEdit()
+        set_tip(self.note, tr("Quelques mots pour aider à comprendre le problème"))
         self.note.setPlaceholderText(tr("Précisez si vous le souhaitez."))
         self.note.setFixedHeight(90)
         root.addWidget(self.note)
         root.addWidget(hint_label(tr("L'administrateur du Workshop communautaire recevra votre signalement. L'auteur ne saura pas qu'il vient de vous.")))
         row = QHBoxLayout()
         row.addStretch(1)
-        cancel, send = make_button(tr("Annuler")), make_button(tr("Envoyer"), "primary")
+        cancel = make_button(tr("Annuler"), tooltip=tr("Fermer sans rien envoyer"))
+        send = make_button(tr("Envoyer"), "primary", tooltip=tr("Envoyer ce signalement à la personne qui gère le Workshop communautaire"))
         cancel.clicked.connect(self.reject)
         send.clicked.connect(self.accept)
         row.addWidget(cancel)
@@ -275,13 +288,16 @@ class KeyDialog(QDialog):
             )
         ))
         self.edit = QLineEdit(author_key(ctx.data_dir))
+        set_tip(self.edit, tr("Votre clé d'auteur. Gardez-la secrète : elle permet de modifier vos publications."))
         self.edit.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
         self.edit.setPlaceholderText(tr("Elle sera créée à votre première publication."))
         root.addWidget(self.edit)
         self.banner = Banner()
         root.addWidget(self.banner)
         row = QHBoxLayout()
-        copy, keep, close = make_button(tr("Copier")), make_button(tr("Utiliser cette clé")), make_button(tr("Fermer"), "primary")
+        copy = make_button(tr("Copier"), tooltip=tr("Copier votre clé, pour la garder en lieu sûr"))
+        keep = make_button(tr("Utiliser cette clé"), tooltip=tr("Retrouver vos publications avec une clé copiée depuis un autre PC"))
+        close = make_button(tr("Fermer"), "primary", tooltip=tr("Fermer cette fenêtre"))
         copy.setEnabled(bool(self.edit.text()))
         copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(self.edit.text()))
         keep.clicked.connect(self._save)
@@ -327,12 +343,18 @@ class CommunityTab(QWidget):
         top = QHBoxLayout()
         header, _note = page_header(tr("Workshop communautaire"), tr("Les packs et les collections partagés par les joueurs de Shinri Trial."))
         top.addLayout(header, 1)
-        self.btn_key = make_button(tr("Ma clé d'auteur"), "flat")
-        self.btn_collect = make_button(tr("Créer une collection"))
-        self.btn_publish = make_button(tr("Publier"), "accent")
-        for button in (self.btn_key, self.btn_collect, self.btn_publish):
-            top.addWidget(button, 0, Qt.AlignmentFlag.AlignBottom)
+        self.btn_key = make_button(tr("Ma clé d'auteur"), "flat", tooltip=tr("Ce qui prouve que vos publications sont à vous. À copier si vous changez de PC."))
+        self.btn_collect = make_button(tr("Créer une collection"), tooltip=tr("Réunir plusieurs packs du Workshop communautaire en une seule publication"))
+        self.btn_publish = make_button(tr("Publier"), "accent", tooltip=tr("Publier un pack fait avec vos modifications, pour tous les joueurs"))
+        self.guide = Guide(self.ctx, "communaute", [
+            (tr("Parcourez"), tr("Filtrez par catégorie ou par personnage, puis cliquez sur un pack pour voir ce qu'il contient.")),
+            (tr("Installez"), tr("Vous verrez tout ce qui va changer avant de l'accepter, et pourrez le retirer ensuite.")),
+            (tr("Publiez"), tr("Partagez vos propres modifications avec tous les joueurs, si vous en avez le droit.")),
+        ])
+        for button in (self.guide.button, self.btn_key, self.btn_collect, self.btn_publish):
+            top.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
         root.addLayout(top)
+        root.addWidget(self.guide)
         self.banner = Banner()
         root.addWidget(self.banner)
         self.bar = JobBar(self.ctx)
@@ -344,10 +366,10 @@ class CommunityTab(QWidget):
         self.closed_text = text_label("", "title")
         self.closed_text.setAlignment(Qt.AlignmentFlag.AlignCenter)
         column.addWidget(self.closed_text)
-        hint = hint_label(tr("En attendant, vous pouvez échanger des packs entre amis depuis « Mes modifications »."))
+        hint = hint_label(tr("En attendant, vous pouvez échanger des packs entre amis depuis « Envoyer et recevoir »."))
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         column.addWidget(hint)
-        self.retry = make_button(tr("Réessayer"))
+        self.retry = make_button(tr("Réessayer"), tooltip=tr("Essayer à nouveau de joindre le Workshop communautaire"))
         column.addWidget(self.retry, 0, Qt.AlignmentFlag.AlignHCenter)
         column.addStretch(2)
         self.views.addWidget(closed)
@@ -358,16 +380,19 @@ class CommunityTab(QWidget):
         line = QHBoxLayout()
         line.setSpacing(8)
         self.search = QLineEdit()
+        set_tip(self.search, tr("Tapez une partie du titre d'un pack ou du nom de son auteur"))
         self.search.setPlaceholderText(tr("Chercher un pack, un auteur…"))
         self.search.setClearButtonEnabled(True)
-        self.search.addAction(picture_icon("chercher", COLORS["dim"], 16), QLineEdit.ActionPosition.LeadingPosition)
+        search_icon(self.search)
         self.kind = QComboBox()
+        set_tip(self.kind, tr("Ne montrer qu'une sorte de pack"))
         self.kind.addItem(tr("Toutes catégories"), "")
         self.kind.addItem(tr("Collections seulement"), "collection")
         self.kind.insertSeparator(2)
         for key in CATEGORIES:
             self.kind.addItem(category(key), key)
         self.person = QComboBox()
+        set_tip(self.person, tr("Ne montrer que les packs d'un personnage"))
         self.person.addItem(tr("Tous personnages"), "")
         self.person.setMaxVisibleItems(18)
         for box in (self.kind, self.person):  # la recherche garde assez de place, même sur une petite fenêtre
@@ -375,7 +400,7 @@ class CommunityTab(QWidget):
             box.setFixedWidth(172)
         self.person.view().setMinimumWidth(230)
         self.kind.view().setMinimumWidth(230)
-        self.order = Segments([tr("Récents"), tr("Populaires"), tr("Mes publications")])
+        self.order = Segments([tr("Récents"), tr("Populaires"), tr("Mes publications")], [tr("Les derniers packs publiés d'abord"), tr("Les packs les plus installés d'abord"), tr("Seulement les vôtres : pour les mettre à jour ou les retirer")])
         line.addWidget(self.search, 1)
         line.addWidget(self.kind)
         line.addWidget(self.person)
@@ -387,13 +412,19 @@ class CommunityTab(QWidget):
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty.setMinimumHeight(90)
         body.addWidget(self.empty)
+        self.again = make_button(tr("Réessayer"), tooltip=tr("Essayer à nouveau de joindre le Workshop communautaire"))
+        self.again.hide()
+        body.addWidget(self.again, 0, Qt.AlignmentFlag.AlignHCenter)
         body.addWidget(scroll_area(self._canvas), 1)
         pages = QHBoxLayout()
-        self.previous, self.next = make_button(tr("Page précédente"), "small"), make_button(tr("Page suivante"), "small")
+        self.previous = make_button(tr("Page précédente"), "small", tooltip=tr("Revenir aux packs d'avant"))
+        self.next = make_button(tr("Page suivante"), "small", tooltip=tr("Voir d'autres packs"))
         pages.addStretch(1)
         pages.addWidget(self.previous)
         pages.addWidget(self.next)
         pages.addStretch(1)
+        for button in (self.previous, self.next):  # il faut d'abord savoir s'il y a d'autres pages
+            button.hide()
         body.addLayout(pages)
         self.views.addWidget(browse)
         root.addWidget(self.views, 1)
@@ -413,7 +444,8 @@ class CommunityTab(QWidget):
         self.order.changed.connect(lambda _i: self.refresh())
         self.previous.clicked.connect(lambda: self._turn(-1))
         self.next.clicked.connect(lambda: self._turn(1))
-        self.retry.clicked.connect(self._find_place)
+        for button in (self.retry, self.again):
+            button.clicked.connect(self._find_place)
         self.btn_publish.clicked.connect(lambda: self.packs.share(publishing=True))
         self.btn_collect.clicked.connect(lambda: self.collect())
         self.btn_key.clicked.connect(lambda: self._run_dialog(KeyDialog(self.ctx, self)))
@@ -500,6 +532,7 @@ class CommunityTab(QWidget):
             self.search.text().strip(), "" if collections else kind, self.person.currentData() or "", order == 1, self._number, order == 2,
             "collection" if collections else "",
         )))
+        self.again.hide()
         if not self.cards:
             self._say(tr("Recherche des packs…"))
 
@@ -538,6 +571,9 @@ class CommunityTab(QWidget):
         self.cards = {}
         self._page = Page()
         self._say(message)
+        self.again.show()
+        for button in (self.previous, self.next):
+            button.hide()
 
     # ------------------------------------------------------------------ fiche
 

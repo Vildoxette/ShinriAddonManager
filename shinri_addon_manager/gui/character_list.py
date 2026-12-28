@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 from ..core.characters import Character
 from ..i18n import tr
 from .theme import COLORS
-from .widgets import hint_label
+from .widgets import hint_label, set_tip
 
 ID, TITLE, MARK, PICTURE, PENDING = (Qt.ItemDataRole.UserRole + n for n in range(5))
 _ROW, _HEADING, _ICON = 48, 30, 36
@@ -103,6 +103,7 @@ class CharacterList(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
         self.search = QLineEdit()
+        set_tip(self.search, tr("Tapez une partie du nom ou du talent d'un personnage"))
         self.search.setPlaceholderText(tr("Chercher un personnage…"))
         self.search.setClearButtonEnabled(True)
         self.list = QListWidget()
@@ -141,8 +142,11 @@ class CharacterList(QWidget):
             self.list.addItem(item)
         self.list.blockSignals(False)
         self._filter(self.search.text())
-        if selected is not None:
-            self.select(selected.id)
+        kept = next((item for item in self._items() if selected is not None and item.data(ID) == selected.id), None)
+        if kept is not None:  # sans toucher à la recherche en cours, même si elle ne montre pas ce personnage
+            self.list.setCurrentItem(kept)
+            if not kept.isHidden():
+                self.list.scrollToItem(kept, QListWidget.ScrollHint.PositionAtCenter)
 
     def _items(self) -> list[QListWidgetItem]:
         return [item for n in range(self.list.count()) if (item := self.list.item(n)).data(ID)]

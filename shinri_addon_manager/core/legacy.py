@@ -20,7 +20,7 @@ from pathlib import Path
 from ..constants import GMA_MAGIC, MAX_DECOMPRESSED_BYTES
 from ..i18n import tr
 from .errors import DecompressionError, InvalidGmaError, OperationCancelled, SamError
-from .gma import GmaHeader, parse_gma_header, read_gma
+from .gma import GmaHeader, parse_gma_header, parse_gma_table, read_gma
 from .reporter import CancelToken
 from .safefs import ProgressFn, ensure_free_space, human_size, rename_with_retry
 from .sevenzip import extract_legacy_with_7zip
@@ -112,8 +112,8 @@ def _python_decompress(
     if leftover > 0:
         warnings.append(
             tr(
-                "{0} octet(s) après la fin des données utiles ont été ignorés "
-                "(équivalent de l'avertissement de 7-Zip : sans gravité si le GMA obtenu est valide).",
+                "{0} octet{0||s} après la fin des données utiles {0|a été ignoré|ont été ignorés} (équivalent de "
+                "l'avertissement de 7-Zip : sans gravité si le GMA obtenu est valide).",
                 leftover,
             )
         )
@@ -217,3 +217,24 @@ def peek_legacy_header(src: str | Path, limit: int = 256 * 1024) -> GmaHeader | 
     except (OSError, lzma.LZMAError, InvalidGmaError):
         return None
     return None
+
+
+def peek_legacy_table(src: str | Path, limit: int = 32 * 1024 * 1024) -> tuple[GmaHeader, list[str]]:
+    """(en-tête, noms des fichiers) d'un addon Legacy, en ne décompressant que son début. Lève SamError."""
+    kind, data = sniff_kind(src), b""
+    try:
+        with open(src, "rb") as handle:
+            if kind == "gma":
+                return parse_gma_table(handle.read(limit))
+            unpack = lzma.LZMADecompressor(format=lzma.FORMAT_XZ if kind == "xz" else lzma.FORMAT_ALONE)
+            step = 1 << 18
+            while True:
+                data += unpack.decompress(handle.read(step) if unpack.needs_input else b"", max_length=4 * step)
+                try:
+                    return parse_gma_table(data)
+                except InvalidGmaError:
+                    if unpack.eof or len(data) > limit or handle.tell() >= Path(src).stat().st_size and unpack.needs_input:
+                        raise
+                step = min(step * 2, 1 << 22)
+    except (OSError, lzma.LZMAError, EOFError) as exc:
+        raise DecompressionError(tr("Données LZMA invalides : {0}", exc)) from exc

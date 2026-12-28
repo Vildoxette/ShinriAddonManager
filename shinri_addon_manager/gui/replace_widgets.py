@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any, Callable, Iterable
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLineEdit, QProgressBar, QVBoxLayout, QWidget
+from PySide6.QtGui import QResizeEvent
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLineEdit, QProgressBar, QVBoxLayout, QWidget
 
 from ..core.errors import SamError
+from ..core.library import Holds
 from ..core.models import Issue
 from ..core.pipeline import AddonPipeline
+from ..core.replacements import Origin
 from ..core.workshop_id import extract_workshop_id
 from ..i18n import tr
 from .context import AppContext
@@ -17,11 +21,24 @@ from .game import GameWatcher
 from .links import open_workshop_pages
 from .replace_jobs import Opened, Workshop, open_addon_job
 from .theme import set_property
-from .widgets import Banner, hint_label, make_button, section_label, text_label
+from .widgets import Banner, hint_label, make_button, section_label, set_tip, text_label
 from .workers import Job, JobWorker, start_job
 
 DOWNLOAD_CHECK_MS = 3000
 SEE_IN_GAME = tr("Lancez ou relancez Shinri Trial pour le voir. Le logiciel ne peut pas vérifier l'affichage en jeu.")
+
+
+def origins_text(origins: list[Origin], *, short: bool = False) -> str:
+    """« 24 images de « Cissia » (Workshop) et 1 de « surprise.png » (votre PC) ». ``short`` : sans les nombres."""
+    counts = Counter(o.describe() for o in origins)
+    parts = [where if short else tr("{0} image{1} de {2}", n, 's' if n > 1 else '', where) for where, n in counts.most_common(3)]
+    rest = len(counts) - len(parts)
+    return ", ".join(parts) + (tr(" et {0} autre{0||s} provenance{0||s}", rest) if rest else "")
+
+
+def versions_text(count: int) -> str:
+    """« 2 versions » d'une même ressource (UHD, autre langue…). « » s'il n'y en a qu'une."""
+    return tr("{0} versions", count) if count > 1 else ""
 
 
 class JobBar(QWidget):
@@ -38,7 +55,7 @@ class JobBar(QWidget):
         self.progress.setRange(0, 1000)
         self.progress.setTextVisible(False)
         self.label = hint_label("", wrap=False)
-        self.cancel = make_button(tr("Annuler"), "small")
+        self.cancel = make_button(tr("Annuler"), "small", tooltip=tr("Arrêter l'opération en cours. Rien n'est laissé à moitié fait dans le jeu."))
         self.cancel.clicked.connect(self.stop)
         layout.addWidget(self.progress, 2)
         layout.addWidget(self.label, 3)
@@ -86,6 +103,9 @@ class JobBar(QWidget):
             self.label.setText(tr("Annulation en cours..."))
 
 
+_ROOM_TO_TYPE = 190  # largeur du champ au moins, à côté de ses boutons
+
+
 class AddonLink(QWidget):
     """Champ « lien Workshop » : ouvre l'addon, ou aide à le télécharger s'il n'est pas encore là."""
 
@@ -93,10 +113,11 @@ class AddonLink(QWidget):
     opened = Signal(object)  # OpenedAddon
 
     def __init__(
-        self, ctx: AppContext, game: GameWatcher, bar: JobBar, label: str, parent: QWidget | None = None
+        self, ctx: AppContext, game: GameWatcher, bar: JobBar, label: str, want: Holds | None = None, parent: QWidget | None = None
     ) -> None:
+        """``want`` : ce que l'on cherche dans l'addon, pour la liste de ceux qui sont déjà téléchargés."""
         super().__init__(parent)
-        self._ctx, self._game, self._bar = ctx, game, bar
+        self._ctx, self._game, self._bar, self._want = ctx, game, bar, want
         self._waiting = ""  # ID de l'addon que Steam doit encore télécharger
         self._queued = False  # à analyser dès que les fichiers du jeu seront lus
         layout = QVBoxLayout(self)
@@ -104,27 +125,43 @@ class AddonLink(QWidget):
         layout.setSpacing(8)
         if label:
             layout.addWidget(section_label(label))
-        row = QHBoxLayout()
-        row.setSpacing(10)
+        self._row = QGridLayout()
+        self._row.setHorizontalSpacing(10)
+        self._row.setVerticalSpacing(8)
+        self._row.setColumnStretch(0, 1)
         self.edit = QLineEdit()
+        set_tip(self.edit, tr("Le lien de la page Steam de l'addon, ou son numéro. Vous devez y être abonné."))
         self.edit.setPlaceholderText("https://steamcommunity.com/sharedfiles/filedetails/?id=…")
         self.edit.setClearButtonEnabled(True)
         self.edit.setMinimumWidth(120)
-        self.button = make_button(tr("Analyser"))
-        row.addWidget(self.edit, 1)
-        row.addWidget(self.button)
-        layout.addLayout(row)
+        self.button = make_button(tr("Analyser"), tooltip=tr("Regarder ce que contient cet addon. Rien ne change encore dans le jeu."))
+        self.library = make_button(tr("Déjà téléchargés…"), "accent", tooltip=tr("Choisir parmi les addons que Steam a déjà téléchargés, sans chercher de lien"))
+        self._row.addWidget(self.edit, 0, 0)
+        self._row.addWidget(self.button, 0, 1)
+        self._row.addWidget(self.library, 0, 2)
+        layout.addLayout(self._row)
         self.banner = Banner()
         layout.addWidget(self.banner)
         self._timer = QTimer(self)
         self._timer.setInterval(DOWNLOAD_CHECK_MS)
         self._timer.timeout.connect(self._check_download)
         self.button.clicked.connect(self.analyze)
+        self.library.clicked.connect(self.browse)
         self.edit.returnPressed.connect(self.analyze)
         self.edit.textEdited.connect(lambda _text: self._stop_waiting())
-        ctx.busyChanged.connect(self.button.setDisabled)  # pas de lambda : elle survivrait à la fenêtre qui contient ce champ
+        for button in (self.button, self.library):
+            ctx.busyChanged.connect(button.setDisabled)  # pas de lambda : elle survivrait à la fenêtre qui contient ce champ
         game.loaded.connect(self._on_game_loaded)
         game.failed.connect(self._on_game_failed)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
+        """Dans une colonne étroite, « Déjà téléchargés… » passe sous le champ, pour y laisser de la place."""
+        super().resizeEvent(event)
+        needed = _ROOM_TO_TYPE + self.button.sizeHint().width() + self.library.sizeHint().width() + 2 * self._row.horizontalSpacing()
+        below = event.size().width() < needed
+        if below != (self._row.itemAtPosition(1, 0) is not None):
+            self._row.removeWidget(self.library)
+            self._row.addWidget(self.library, *((1, 0, 1, 2) if below else (0, 2)), Qt.AlignmentFlag.AlignLeft)
 
     def _say(self, tone: str, text: str, *buttons: object) -> None:
         self.banner.show_message(tone, text, *buttons)  # type: ignore[arg-type]
@@ -135,6 +172,15 @@ class AddonLink(QWidget):
         self.banner.hide()
 
     # ------------------------------------------------------------------ analyse
+
+    def browse(self) -> None:
+        """« Déjà téléchargés… » : choisir dans la liste, puis analyser aussitôt."""
+        from .library_dialog import choose_addons  # il se sert lui-même de cette page
+
+        found = choose_addons(self._ctx, self._want, self) if not self._ctx.busy else []
+        if found:
+            self.edit.setText(found[0])
+            self.analyze()
 
     def analyze(self) -> None:
         if self._ctx.busy:
@@ -221,7 +267,7 @@ class Recap(QFrame):
         self.extra.hide()
         self._on_extra: Callable[[], None] | None = None
         self.extra.clicked.connect(lambda: self._on_extra() if self._on_extra is not None else None)
-        self.button = make_button(tr("Remplacer"), "primary")
+        self.button = make_button(tr("Remplacer"), "primary", tooltip=tr("Mettre ces changements dans le jeu. Vous pourrez toujours revenir à l'original."))
         self.button.clicked.connect(self.confirmed)
         top = QHBoxLayout()  # le texte garde toute la largeur : le cadre reste bas, même sur une petite fenêtre
         top.setSpacing(16)
@@ -273,5 +319,5 @@ class Recap(QFrame):
         """Propose en plus une correction en un clic."""
         self._on_extra = action
         self.extra.setText(text)
-        self.extra.setToolTip(tooltip)
+        set_tip(self.extra, tooltip)
         self.extra.show()

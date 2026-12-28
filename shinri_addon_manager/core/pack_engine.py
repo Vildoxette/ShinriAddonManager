@@ -10,19 +10,21 @@ from typing import Any, Callable, Iterable
 from ..i18n import tr
 from .accessories import automatic, dump_choices, load_choices
 from .characters import Character, Outfit
+from .content import Content
 from .errors import InstallError, SamError
-from .folder_swap import FolderSwap, Payload, payload_size
+from .folder_swap import FolderSwap, Payload
 from .images import lighter
 from .kept_images import KeptImages, suffix_of
 from .overlay import OverlayEngine
-from .overrides import RECORD_FILE as RESOURCES_FILE, ResourceChange, ResourceEngine, ResourceRecord, folder_of
-from .pack_store import InstalledPack, PackStore, Snapshot, State, write_state
+from .overrides import ResourceChange, ResourceEngine, ResourceRecord, folder_of
+from .pack_store import Folder, InstalledPack, PackStore, Snapshot, State, as_folder, put_folder, write_state
 from .packs import MODEL, RESOURCE, SPRITE, Dependency, OpenedPack, Pack, PackItem, PackSource, PackWriter
 from .placement import Framing
 from .priority import join_names
 from .replacements import (
-    RECORD_FILE, Layer, Origin, Replacement, ReplacementEngine, SpriteChange, folder_name, without,
+    Layer, Origin, Replacement, ReplacementEngine, SpriteChange, folder_name, without,
 )
+from .reserve import Reserve
 from .resource_builder import Fit, ResourceBuilder, ResourceOrder, ResourceSource
 from .resources import Resource, ResourceIndex, is_picture, is_sound
 from .sprite_builder import SpriteBuilder, SpriteSource
@@ -49,6 +51,11 @@ def _picture(writer: PackWriter, data: bytes, *, flat: bool = False) -> str:
 def _own(change: SpriteChange | ResourceChange) -> bool:
     """Image ou son du joueur, ou image d'un addon qu'il a détourée : elle n'existe que sur son PC."""
     return not (change.origin.workshop_id and change.origin.detail) or bool(change.raw)
+
+
+def shareable(change: ResourceChange) -> bool:
+    """Un objet 3D est fait de dizaines de fichiers : on n'envoie que la référence de son addon, donc pas ceux du PC du joueur."""
+    return not change.parts or bool(change.origin.workshop_id and change.origin.detail)
 
 
 def _worth_keeping(change: ResourceChange) -> bool:
@@ -106,14 +113,6 @@ class Review:
         return self.opened.pack
 
 
-@dataclass
-class _Folder:
-    """Dossier tel qu'il sera."""
-
-    record: Replacement | ResourceRecord
-    files: dict[str, Payload]
-
-
 class PackEngine(OverlayEngine):
     def __init__(
         self, characters: ReplacementEngine, index: ResourceIndex, store: PackStore, kept: KeptImages, *, opener: Opener,
@@ -123,6 +122,7 @@ class PackEngine(OverlayEngine):
         super().__init__(characters.addons_dir, characters.reporter, characters.cancel, titles=characters._titles)
         self.characters, self.index, self.store, self.kept = characters, index, store, kept
         self.resources = ResourceEngine(characters.addons_dir, characters.reporter, characters.cancel)
+        self.reserve = Reserve(store.folder.parent)
         self._opener, self._downloaded = opener, downloaded
         self._addons: dict[str, OpenedAddon] = {}
 
@@ -144,7 +144,7 @@ class PackEngine(OverlayEngine):
         for same in models.values():
             found.append(self._model_to_export(same))
         for resources in self.resources.active():
-            found += [self._resource_to_export(resources, change) for change in resources.changes]
+            found += [self._resource_to_export(resources, change) for change in resources.changes if shareable(change)]
         return sorted(found, key=lambda e: (e.key[0] == RESOURCE, e.group.casefold(), e.key[0] != MODEL))
 
     def _common_name(self, record: Replacement) -> str:
@@ -207,7 +207,7 @@ class PackEngine(OverlayEngine):
                 source = PackSource(origin.label, origin.workshop_id, origin.detail)
                 return PackItem(
                     RESOURCE, source, path=change.path, framing=change.framing, fit=change.fit, gain=change.gain,
-                    edit=replace(change.edit, volume=0.0),
+                    edit=replace(change.edit, volume=0.0), size=change.size,
                 )
             data = self.kept.read(change.kept) if change.kept and resource.picture else None  # un son : tel qu'on l'entend en jeu
             if data is not None:
@@ -330,7 +330,7 @@ class PackEngine(OverlayEngine):
         before = dict(final)
         new = self._prepare(opened, items, final, now)
         for name in new:
-            before.setdefault(name, _as_folder(_state(now, name)))
+            before.setdefault(name, now.folder(name))
         self.reporter.progress(0.93, tr("Mise en place..."))
         draft = self.store.draft(pack.id)
         swap = FolderSwap(self.addons_dir, self.cancel)
@@ -340,7 +340,7 @@ class PackEngine(OverlayEngine):
                     paths = {rel: payload for rel, payload in folder.files.items() if isinstance(payload, Path)}
                     write_state(draft, folder.record, paths)
             for name, folder in (final | new).items():
-                self._put(swap, now, name, folder)
+                put_folder(swap, now, name, folder)
             kept = swap.commit()
         except OSError as exc:
             swap.abort()
@@ -353,6 +353,7 @@ class PackEngine(OverlayEngine):
         self.store.commit(InstalledPack(
             pack.id, pack.title, pack.author, now_iso(), published, version, collection=collection[0], collection_title=collection[1],
         ))
+        self.reserve.forget_packs([pack.id])
         self._report_kept(kept)
         message = tr("Pack « {0} » appliqué : {1} élément{2}.", pack.title, len(items), 's' if len(items) > 1 else '')
         self.reporter.progress(1.0, tr("Terminé"))
@@ -360,10 +361,10 @@ class PackEngine(OverlayEngine):
         return message
 
     def _prepare(
-        self, opened: OpenedPack, items: list[PackItem], final: dict[str, _Folder | None], now: Snapshot
-    ) -> dict[str, _Folder | None]:
+        self, opened: OpenedPack, items: list[PackItem], final: dict[str, Folder | None], now: Snapshot
+    ) -> dict[str, Folder | None]:
         """Dossiers tels qu'ils seront avec ces éléments."""
-        new: dict[str, _Folder | None] = {}
+        new: dict[str, Folder | None] = {}
         for item in (i for i in items if i.kind == MODEL):
             new |= self._models(opened, item)
         groups: dict[tuple[str, str], list[PackItem]] = {}
@@ -383,7 +384,7 @@ class PackEngine(OverlayEngine):
             raise InstallError(tr("{0} n'existe pas dans votre version du jeu.", item.character_name or item.character))
         return character, outfits
 
-    def _models(self, opened: OpenedPack, item: PackItem) -> dict[str, _Folder | None]:
+    def _models(self, opened: OpenedPack, item: PackItem) -> dict[str, Folder | None]:
         character, outfits = self._target(item)
         addon = self._addon(item.source.workshop_id)
         info = addon.models.get(item.source.detail)
@@ -391,10 +392,10 @@ class PackEngine(OverlayEngine):
             raise InstallError(tr("Le modèle « {0} » n'existe plus dans l'addon « {1} ».", item.source.label, addon.title))
         plan = self.characters.plan_model(addon, info, character, outfits, load_choices(item.accessories))
         plan.origin = replace(plan.origin, pack=opened.pack.title)
-        found: dict[str, _Folder | None] = {}
+        found: dict[str, Folder | None] = {}
         for outfit in plan.outfits:
             record = plan.record(outfit, opened.pack.id)
-            found[record.folder] = _Folder(record, plan.files[outfit.id])
+            found[record.folder] = Folder(record, plan.files[outfit.id])
         return found
 
     def _sprite(self, opened: OpenedPack, source: PackSource, slot: Slot, item: PackItem) -> SpriteSource:
@@ -412,8 +413,8 @@ class PackEngine(OverlayEngine):
         return SpriteSource((addon.content, source.detail), origin, slot.kind if item.framing is None else kind, relief)
 
     def _sprites(
-        self, opened: OpenedPack, items: list[PackItem], final: dict[str, _Folder | None], now: Snapshot
-    ) -> dict[str, _Folder | None]:
+        self, opened: OpenedPack, items: list[PackItem], final: dict[str, Folder | None], now: Snapshot
+    ) -> dict[str, Folder | None]:
         character, (outfit, *_others) = self._target(items[0])
         choices: dict[Slot, SpriteSource] = {}
         icons: dict[Slot, SpriteSource] = {}
@@ -429,7 +430,7 @@ class PackEngine(OverlayEngine):
             if item.framing is not None:
                 framings[slot] = item.framing
         name = folder_name(character, outfit, Layer.SPRITES)
-        base = final[name] if name in final else _as_folder(_state(now, name))
+        base = final[name] if name in final else now.folder(name)
         old = base.record.sprites if base is not None else []
         locked = {c.slot for c in old if c.slot.kind == "ct_spriteico" and not c.follows}
         builder = SpriteBuilder(self.catalog.game, self.catalog.characters, outfit, self.reporter, self.cancel)
@@ -443,55 +444,48 @@ class PackEngine(OverlayEngine):
             Layer.SPRITES, character.id, character.name, outfit.id, outfit.name, now_iso(),
             sprites=sorted(stay + changes, key=lambda c: c.slot.order), folder=name,
         )
-        return {name: _Folder(record, whole)}
+        return {name: Folder(record, whole)}
 
     def _mark(self, change: SpriteChange, source: SpriteSource | None, pack_id: str) -> SpriteChange:
         kept = self.kept.save(source.read()) if source is not None and change.framing is not None else ""
         return replace(change, pack=pack_id, kept=kept, origin=replace(change.origin))
 
     def _resources(
-        self, opened: OpenedPack, items: list[PackItem], final: dict[str, _Folder | None], now: Snapshot
-    ) -> dict[str, _Folder | None]:
+        self, opened: OpenedPack, items: list[PackItem], final: dict[str, Folder | None], now: Snapshot
+    ) -> dict[str, Folder | None]:
         orders = []
         for item in items:
             source, pack = item.source, opened.pack
             origin = Origin(source.label, source.workshop_id, source.detail, pack.title)
+            extra: tuple[Content, ...] = ()
             if source.file:
                 data: Any = (opened.content, source.file)
             else:
                 addon = self._addon(source.workshop_id)
+                extra = tuple(addon.extra)
                 if source.detail not in addon.content:
                     raise InstallError(tr("« {0} » n'existe plus dans l'addon « {1} ».", source.detail, addon.title))
                 data = (addon.content, source.detail)
             fit = Fit(item.fit) if item.fit in {f.value for f in Fit} else Fit.AUTO
-            made = ResourceSource(data, origin)
+            made = ResourceSource(data, origin, extra)
             if fit is Fit.AS_IS and made.suffix != Resource.of(item.path).suffix:
                 fit = Fit.AUTO
             gain = item.gain if is_sound(item.path) else None
-            orders.append(ResourceOrder(item.path, made, fit, item.framing, pack=pack.id, gain=gain, edit=item.edit))
+            orders.append(ResourceOrder(item.path, made, fit, item.framing, pack=pack.id, gain=gain, edit=item.edit, size=item.size))
         changes, files = ResourceBuilder(self.index, self.reporter, self.cancel).build(orders)
-        found: dict[str, _Folder | None] = {}
+        found: dict[str, Folder | None] = {}
         for name in dict.fromkeys(folder_of(c.path) for c in changes):
             mine = [
                 replace(c, applied_at=now_iso(), kept=self.kept.save(o.source.read()) if _worth_keeping(c) else "")
                 for c, o in zip(changes, orders) if folder_of(c.path) == name
             ]
-            base = final[name] if name in final else _as_folder(_state(now, name))
+            base = final[name] if name in final else now.folder(name)
             paths = {c.path for c in mine}
             stay = [c for c in (base.record.changes if base is not None else []) if c.path not in paths]
-            whole = {c.path: base.files[c.path] for c in stay if base is not None and c.path in base.files}
+            whole = {rel: base.files[rel] for c in stay for rel in c.files if base is not None and rel in base.files}
             record = ResourceRecord(name, sorted(stay + mine, key=lambda c: c.path))
-            found[name] = _Folder(record, whole | {path: files[path] for path in paths})
+            found[name] = Folder(record, whole | {rel: files[rel] for c in mine for rel in c.files})
         return found
-
-    def _put(self, swap: FolderSwap, now: Snapshot, name: str, folder: _Folder | None) -> None:
-        current = _state(now, name)
-        swap.replace(name, current.record.managed if current is not None else ())
-        if folder is None or not folder.files:
-            return
-        folder.record.files = sorted((rel, payload_size(payload)) for rel, payload in folder.files.items())
-        file = RECORD_FILE if isinstance(folder.record, Replacement) else RESOURCES_FILE
-        swap.add(name, {**folder.files, file: folder.record.to_bytes()})
 
     # ------------------------------------------------------------------ retirer
 
@@ -505,12 +499,13 @@ class PackEngine(OverlayEngine):
         swap = FolderSwap(self.addons_dir, self.cancel)
         try:
             for name, folder in self._without(pack_id, now).items():
-                self._put(swap, now, name, folder)
+                put_folder(swap, now, name, folder)
             kept = swap.commit()
         except BaseException:
             swap.abort()
             raise
         self.store.forget(pack_id)
+        self.reserve.forget_packs([pack_id])
         self._report_kept(kept)
         message = tr("Pack « {0} » retiré : votre configuration précédente est de retour.", pack.title)
         self._say("success", message)
@@ -529,12 +524,12 @@ class PackEngine(OverlayEngine):
             pack_id = owner
         return None
 
-    def _without(self, pack_id: str, now: Snapshot) -> dict[str, _Folder | None]:
+    def _without(self, pack_id: str, now: Snapshot) -> dict[str, Folder | None]:
         """Dossiers où ce pack a laissé quelque chose, tels qu'ils seraient sans lui."""
-        found: dict[str, _Folder | None] = {}
+        found: dict[str, Folder | None] = {}
         for name, state in now.models.items():
             if state.record.pack == pack_id:
-                found[name] = _as_folder(self._previous(pack_id, lambda s, name=name: s.model(name)))
+                found[name] = as_folder(self._previous(pack_id, lambda s, name=name: s.model(name)))
         for name, state in now.sprites.items():
             mine = [c for c in state.record.sprites if c.pack == pack_id]
             if mine:
@@ -545,7 +540,7 @@ class PackEngine(OverlayEngine):
                 found[name] = self._resources_without(pack_id, name, state, mine)
         return found
 
-    def _sprites_without(self, pack_id: str, name: str, state: State, mine: list[SpriteChange]) -> _Folder | None:
+    def _sprites_without(self, pack_id: str, name: str, state: State, mine: list[SpriteChange]) -> Folder | None:
         stay = [c for c in state.record.sprites if c.pack != pack_id]
         files: dict[str, Payload] = dict(state.files(rel for c in stay for rel in c.files))
         taken = {c.slot for c in stay}
@@ -557,28 +552,18 @@ class PackEngine(OverlayEngine):
                 files |= old[1].files(old[0].files)
         stay = [c for c in stay if c.path in files]
         record = replace(state.record, sprites=sorted(stay, key=lambda c: c.slot.order), applied_at=now_iso(), files=[])
-        return _Folder(record, files) if stay else None
+        return Folder(record, files) if stay else None
 
-    def _resources_without(self, pack_id: str, name: str, state: State, mine: list[ResourceChange]) -> _Folder | None:
+    def _resources_without(self, pack_id: str, name: str, state: State, mine: list[ResourceChange]) -> Folder | None:
         stay = [c for c in state.record.changes if c.pack != pack_id]
-        files: dict[str, Payload] = dict(state.files(c.path for c in stay))
+        files: dict[str, Payload] = dict(state.files(rel for c in stay for rel in c.files))
         for change in mine:
             old = self._previous(pack_id, lambda s, path=change.path: s.resource(path))
             if old is not None:
                 stay.append(old[0])
-                files |= old[1].files([old[0].path])
+                files |= old[1].files(old[0].files)
         stay = sorted((c for c in stay if c.path in files), key=lambda c: c.path)
-        return _Folder(ResourceRecord(name, stay), files) if stay else None
-
-
-def _state(now: Snapshot, name: str) -> State | None:
-    return now.models.get(name) or now.sprites.get(name) or now.resources.get(name)
-
-
-def _as_folder(state: State | None) -> _Folder | None:
-    if state is None:
-        return None
-    return _Folder(state.record, dict(state.files(rel for rel, _size in state.record.files)))
+        return Folder(ResourceRecord(name, stay), files) if stay else None
 
 
 def _described(origin: Origin, pack: str, pack_id: str) -> str:

@@ -93,19 +93,7 @@ def open_addon(
     progress.begin("open", tr("Lecture de l'addon..."))
     content = _open(pipeline, look, work_root, progress)
     addon = OpenedAddon(workshop_id, look.title or content.title or tr("Addon {0}", workshop_id), content)
-    for need in pipeline.requirements_of([look]):
-        if need.state is Availability.BASE_GAME:
-            continue
-        try:
-            other = pipeline.lookup(need.addon.workshop_id)
-            if other.source is None:
-                addon.lacking.append(need.addon.name)
-            else:
-                addon.extra.append(_open(pipeline, other, work_root, None))
-        except (SamError, OSError) as exc:
-            pipeline.cancel.raise_if_cancelled()
-            log.warning("Addon requis illisible : %s (%s)", need.addon.workshop_id, exc)
-    pipeline.cancel.raise_if_cancelled()
+    addon.extra, addon.lacking = _required(pipeline, look, work_root)
     progress.begin("models", tr("Analyse des modèles et des images..."))
     official = {
         outfit.model: character.name if outfit.is_base else f"{character.name} ({outfit.name})"
@@ -114,8 +102,35 @@ def open_addon(
     addon.models = analyze_models(content, pipeline.cancel.raise_if_cancelled, official)
     addon.images = find_images(content, characters)
     say.progress(1.0, tr("Analyse terminée."))
-    say.success(tr("« {0} » : {1} playermodel(s), {2} sprite(s) de procès reconnu(s).", addon.title, len(addon.models.usable), addon.sprites))
+    say.success(tr("« {0} » : {1} playermodel{1||s}, {2} sprite{2||s} de procès reconnu{2||s}.", addon.title, len(addon.models.usable), addon.sprites))
     return addon
+
+
+def _required(pipeline: "AddonPipeline", look: "LookupResult", work_root: Path) -> tuple[list[Content], list[str]]:
+    """Addons dont celui-ci a besoin, et le nom de ceux que Steam n'a pas encore téléchargés."""
+    found, lacking = [], []
+    for need in pipeline.requirements_of([look]):
+        if need.state is Availability.BASE_GAME:
+            continue
+        try:
+            other = pipeline.lookup(need.addon.workshop_id)
+            if other.source is None:
+                lacking.append(need.addon.name)
+            else:
+                found.append(_open(pipeline, other, work_root, None))
+        except (SamError, OSError) as exc:
+            pipeline.cancel.raise_if_cancelled()
+            log.warning("Addon requis illisible : %s (%s)", need.addon.workshop_id, exc)
+    pipeline.cancel.raise_if_cancelled()
+    return found, lacking
+
+
+def addon_contents(pipeline: "AddonPipeline", workshop_id: str, work_root: Path) -> list[Content]:
+    """Fichiers de cet addon, puis de ceux dont il a besoin, sans les analyser. Lève AddonNotFound s'il n'est plus sur ce PC."""
+    look = pipeline.lookup(workshop_id)
+    if look.source is None:
+        raise AddonNotFound(look.message)
+    return [_open(pipeline, look, work_root, None), *_required(pipeline, look, work_root)[0]]
 
 
 def _lower_first(text: str) -> str:

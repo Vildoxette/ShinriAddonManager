@@ -19,6 +19,7 @@ from PySide6.QtWidgets import QWidget
 from ..core.images import HEAD_MARGIN, head_box, opaque_box
 from ..i18n import tr
 from .theme import COLORS
+from .widgets import set_tip
 
 NEUTRAL, LIGHT, DARK = "neutral", "light", "dark"
 _BACKDROPS = {NEUTRAL: ("#7f838b", "#878b94"), LIGHT: ("#eceef1", "#f6f7f9"), DARK: ("#1a1d24", "#20242d")}
@@ -175,7 +176,7 @@ class PairView(QWidget):
         self._tall, self._height, self._faces = True, 260, False
         self._hover = False
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip(tr("Cliquez pour agrandir et comparer"))
+        set_tip(self, tr("Cliquez pour agrandir et comparer"))
         self._resize()
 
     @property

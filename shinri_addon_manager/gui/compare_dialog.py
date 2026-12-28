@@ -15,7 +15,7 @@ from .context import AppContext
 from .pictures import DARK, LIGHT, NEUTRAL, Shown, SyncView
 from .sprite_cards import State
 from .theme import set_property
-from .widgets import Segments, hint_label, make_button, section_label
+from .widgets import Segments, hint_label, make_button, section_label, set_tip
 from .workers import Job, LatestTask
 
 
@@ -76,14 +76,16 @@ class CompareDialog(QDialog):
         self.next = make_button(tr("Suivante  ›"), tooltip=tr("Flèche droite du clavier"))
         self.names = QComboBox()
         self.names.setMinimumWidth(230)
+        set_tip(self.names, tr("Aller directement à une autre image"))
         self.names.setMaxVisibleItems(30)
         self.count = hint_label("", wrap=False)
         self.badge = QLabel()
         self.badge.setProperty("role", "badge")
         self.include = QCheckBox()
-        self.undo = make_button("")
+        set_tip(self.include, tr("Décochez pour laisser l'image d'origine à cet endroit"))
+        self.undo = make_button("", tooltip=tr("Oublier ce changement et revenir à l'image d'avant"))
         self.adjust = make_button(tr("Ajuster le cadrage"), tooltip=tr("Taille et place du personnage en jeu"))
-        self.pick = make_button("", "accent")
+        self.pick = make_button("", "accent", tooltip=tr("Prendre une autre image pour cet emplacement"))
         for widget in (self.previous, self.names, self.next, self.count, self.badge):
             head.addWidget(widget)
         head.addStretch(1)
@@ -100,16 +102,16 @@ class CompareDialog(QDialog):
         root.addWidget(self.view, 1)
         tools = QHBoxLayout()
         tools.setSpacing(12)
-        self.frames = Segments([tr("Personnage entier"), tr("Visage")])
+        self.frames = Segments([tr("Personnage entier"), tr("Visage")], [tr("Voir le personnage de la tête aux pieds"), tr("Voir le visage de près : idéal pour comparer deux expressions")])
         self.smaller, self.bigger = make_button("−", "small", tooltip=tr("Réduire")), make_button("+", "small", tooltip=tr("Agrandir"))
-        self.backdrops = Segments([tr("Fond neutre"), tr("Clair"), tr("Sombre")])
+        self.backdrops = Segments([tr("Fond neutre"), tr("Clair"), tr("Sombre")], [tr("Fond gris, pour bien voir les bords"), tr("Fond clair, pour repérer ce qui dépasse en sombre"), tr("Fond sombre, comme pendant un procès")])
         self.window_box = QCheckBox(tr("Montrer ce que le jeu découpe"))
         self.window_box.setChecked(True)
-        self.window_box.setToolTip(tr("Pendant une interruption, le jeu ne montre qu'une bande en biais de cette image"))
+        set_tip(self.window_box, tr("Pendant une interruption, le jeu ne montre qu'une bande en biais de cette image"))
         for widget in (self.frames, self.smaller, self.bigger, self.backdrops):
             tools.addWidget(widget)
         tools.addStretch(1)
-        close = make_button(tr("Fermer"))
+        close = make_button(tr("Fermer"), tooltip=tr("Revenir à la page du personnage"))
         tools.addWidget(close)
         root.addLayout(tools)
         foot = QHBoxLayout()

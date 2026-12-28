@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
 
-from .folder_swap import _link_or_copy
+from .folder_swap import FolderSwap, Payload, _link_or_copy, payload_size
 from .overrides import RECORD_FILE as RESOURCES_FILE, ResourceChange, ResourceRecord, active_resources
 from .replacements import RECORD_FILE, Layer, Replacement, SpriteChange, active_replacements
 from .safefs import atomic_write_text, long_path
@@ -60,6 +60,20 @@ class State:
 
 
 @dataclass
+class Folder:
+    """Dossier de remplacement tel qu'il sera."""
+
+    record: Replacement | ResourceRecord
+    files: dict[str, Payload]
+
+
+def as_folder(state: State | None) -> Folder | None:
+    if state is None:
+        return None
+    return Folder(state.record, dict(state.files(rel for rel, _size in state.record.files)))
+
+
+@dataclass
 class Snapshot:
     """État des dossiers de remplacement, à un moment donné."""
 
@@ -75,6 +89,10 @@ class Snapshot:
         for resources in active_resources(root) if root.is_dir() else ():
             found.resources[resources.folder] = State(resources, root / resources.folder)
         return found
+
+    def folder(self, name: str) -> Folder | None:
+        """Ce dossier, prêt à être repris tel quel ou complété."""
+        return as_folder(self.models.get(name) or self.sprites.get(name) or self.resources.get(name))
 
     def model(self, folder: str) -> State | None:
         return self.models.get(folder)
@@ -176,6 +194,23 @@ class PackStore:
                 shutil.rmtree(long_path(self.folder / old.id), ignore_errors=True)
 
 
+def _list_files(record: Replacement | ResourceRecord, sizes: dict[str, int]) -> None:
+    """Met à jour la liste des fichiers. Ceux d'un modèle qui ont disparu y restent : on doit pouvoir le signaler."""
+    lost = record.files if isinstance(record, Replacement) and record.layer is Layer.MODEL else []
+    record.files = sorted((dict(lost) | sizes).items())
+
+
+def put_folder(swap: FolderSwap, now: Snapshot, name: str, folder: Folder | None) -> None:
+    """Prépare ce dossier à la place de celui qui s'y trouve. None, ou vide : il disparaît."""
+    current = now.folder(name)
+    swap.replace(name, current.record.managed if current is not None else ())
+    if folder is None or not folder.files:
+        return
+    _list_files(folder.record, {rel: payload_size(payload) for rel, payload in folder.files.items()})
+    file = RECORD_FILE if isinstance(folder.record, Replacement) else RESOURCES_FILE
+    swap.add(name, {**folder.files, file: folder.record.to_bytes()})
+
+
 def write_state(root: Path, record: Replacement | ResourceRecord, files: dict[str, Path]) -> None:
     """Copie d'un dossier de remplacement, dans l'état d'avant."""
     folder = root / record.folder
@@ -183,7 +218,7 @@ def write_state(root: Path, record: Replacement | ResourceRecord, files: dict[st
         target = folder.joinpath(*name.split("/"))
         target.parent.mkdir(parents=True, exist_ok=True)
         _link_or_copy(source, target)
-    record.files = sorted((name, path.stat().st_size) for name, path in files.items())
+    _list_files(record, {name: path.stat().st_size for name, path in files.items()})
     folder.mkdir(parents=True, exist_ok=True)
     name = RECORD_FILE if isinstance(record, Replacement) else RESOURCES_FILE
     (folder / name).write_bytes(record.to_bytes())

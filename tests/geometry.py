@@ -51,7 +51,7 @@ def dress(mdl: bytes, wardrobe: Wardrobe, checksum: int, levels: int = 1, seed: 
                     struct.pack_into("<i4f", row, 0, flex, 0.0, 0.5, 1.0, 1.0)
                     struct.pack_into("<ii", row, 20, 2 + flex, 60 * (2 - flex) + 16 * (2 if flex else 0))
                     out += row
-                out += bytes(range(16 * 5))
+                out += b"".join(struct.pack("<HBB3e3h", n % 3, 255, 0, 0.0, 0.0, 0.5 + n / 8, n, 2, 3) for n in range(5))
         eyes_at = len(out) - at
         if index == 0:
             eye = bytearray(172)

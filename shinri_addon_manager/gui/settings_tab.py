@@ -10,11 +10,11 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPlainTextEdit,
-    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -31,9 +31,10 @@ from .about import show_licences
 from .context import AppContext
 from .language import LanguageSettings
 from .navigation import page_header
+from .text_size import TextSizeSettings
 from .theme import COLORS
 from .updates import Updater
-from .widgets import Banner, hint_label, make_button, rule, section_label, text_label
+from .widgets import Banner, FlowLayout, hint_label, make_button, scroll_area, section_label, set_tip, text_label
 from .workers import detect_job, start_job
 
 # (clé du paramètre, titre, type de sélecteur, exemple, clé de l'environnement)
@@ -72,7 +73,9 @@ FIELDS = [
 class SettingsTab(QWidget):
     updateRequested = Signal()
     languageChosen = Signal(str)
+    textSizeChosen = Signal(int)
     restartWanted = Signal()
+    problemReported = Signal()
 
     def __init__(self, ctx: AppContext, updater: Updater, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -86,70 +89,109 @@ class SettingsTab(QWidget):
 
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        outer.addWidget(scroll)
+        outer.setContentsMargins(22, 16, 16, 0)
+        outer.setSpacing(10)
+        header, _note = page_header(tr("Paramètres"), tr("La langue, la taille du texte, les mises à jour, et les dossiers dont le logiciel a besoin."))
+        outer.addLayout(header)
+        self.message = Banner()
+        outer.addWidget(self.message)
         content = QWidget()
-        scroll.setWidget(content)
         root = QVBoxLayout(content)
-        root.setContentsMargins(22, 16, 22, 14)
-        root.setSpacing(8)
-        header, _note = page_header(tr("Paramètres"))
-        root.addLayout(header)
-        root.addSpacing(6)
+        root.setContentsMargins(0, 0, 6, 14)
+        root.setSpacing(12)
+        self.area = scroll_area(content)
+        outer.addWidget(self.area, 1)
+
+        card = self._card(root)
         self.language = LanguageSettings(self.ctx)
         self.language.chosen.connect(self.languageChosen)
         self.language.restart.clicked.connect(self.restartWanted)
-        root.addWidget(self.language)
-        root.addSpacing(6)
-        root.addWidget(rule())
-        self._build_updates(root)
-        root.addSpacing(6)
-        root.addWidget(rule())
-        self._build_cutout(root)
-        root.addSpacing(6)
-        root.addWidget(rule())
-        root.addWidget(section_label(tr("Emplacements des fichiers")))
+        card.addWidget(self.language)
+        self.text_size = TextSizeSettings(self.ctx)
+        self.text_size.chosen.connect(self.textSizeChosen)
+        self.text_size.restart.clicked.connect(self.restartWanted)
+        card.addSpacing(6)
+        card.addWidget(self.text_size)
+        self._build_updates(self._card(root, tr("Mises à jour du logiciel")))
+        self._build_paths(self._card(
+            root, tr("Dossiers de Steam et du jeu"),
+            tr(
+                "Ces chemins sont détectés automatiquement (registre Windows et bibliothèques Steam, y compris sur "
+                "d'autres disques). Modifiez-les seulement si la détection échoue : ils sont enregistrés pour les "
+                "prochaines utilisations."
+            ),
+        ))
+        self._build_install(self._card(root, tr("Installation des addons")))
+        self._build_cutout(self._card(root, tr("Suppression du fond des images")))
+        self._build_data(self._card(root, tr("Données et dépannage")))
+        root.addStretch(1)
 
-        root.addWidget(
-            hint_label(
-                tr(
-                    "Ces chemins sont détectés automatiquement (registre Windows et bibliothèques Steam, y compris sur "
-                    "d'autres disques). Modifiez-les seulement si la détection échoue : ils sont enregistrés pour les "
-                    "prochaines utilisations."
-                )
-            )
-        )
-        self.message = Banner()
-        root.addWidget(self.message)
+        self.btn_detect.clicked.connect(self.on_detect)
+        self.btn_save.clicked.connect(self.on_save)
+        self.btn_open_data.clicked.connect(lambda: self._open_path(self.ctx.data_dir))
+        self.btn_open_log.clicked.connect(self._open_log)
+        self.btn_problem.clicked.connect(self.problemReported)
+        self.btn_licences.clicked.connect(lambda: show_licences(self))
 
+    @staticmethod
+    def _card(root: QVBoxLayout, title: str = "", note: str = "") -> QVBoxLayout:
+        """Une rubrique de la page."""
+        frame = QFrame()
+        frame.setProperty("role", "card")
+        column = QVBoxLayout(frame)
+        column.setContentsMargins(18, 14, 18, 16)
+        column.setSpacing(8)
+        if title:
+            column.addWidget(text_label(title, "title"))
+        if note:
+            column.addWidget(hint_label(note))
+        root.addWidget(frame)
+        return column
+
+    def _build_paths(self, card: QVBoxLayout) -> None:
         for key, title, kind, example, _env in FIELDS:
-            root.addSpacing(6)
-            root.addWidget(section_label(title))
+            card.addSpacing(2)
+            card.addWidget(section_label(title))
             row = QHBoxLayout()
             row.setSpacing(8)
             edit = QLineEdit()
             edit.setPlaceholderText(tr("Non défini"))
-            browse = make_button(tr("Parcourir…"))
+            set_tip(edit, f"{title}\n{example}")
+            browse = make_button(tr("Parcourir…"), tooltip=tr("Choisir ce dossier ou ce programme vous-même"))
             mark = QLabel("")
             mark.setFixedWidth(20)
             mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
             row.addWidget(edit, 1)
             row.addWidget(browse)
             row.addWidget(mark)
-            root.addLayout(row)
-            root.addWidget(hint_label(example))
+            card.addLayout(row)
             self.edits[key] = edit
             self.marks[key] = mark
             edit.textChanged.connect(self._validate)
             browse.clicked.connect(lambda _checked=False, k=key, kd=kind, t=title: self._browse(k, kd, t))
+        card.addSpacing(4)
+        buttons = QHBoxLayout()
+        buttons.setSpacing(10)
+        self.btn_detect = make_button(tr("Détecter automatiquement"), tooltip=tr("Chercher Steam, Garry's Mod et Shinri Trial sur tous vos disques"))
+        self.btn_save = make_button(tr("Enregistrer"), "primary", tooltip=tr("Garder ces emplacements"))
+        buttons.addWidget(self.btn_detect)
+        buttons.addWidget(self.btn_save)
+        buttons.addStretch(1)
+        card.addLayout(buttons)
+        card.addWidget(section_label(tr("Résultat de la détection")))
+        self.detection_view = QPlainTextEdit()
+        set_tip(self.detection_view, tr("Ce que la dernière recherche a trouvé"))
+        self.detection_view.setObjectName("detectionView")
+        self.detection_view.setReadOnly(True)
+        self.detection_view.setFixedHeight(120)
+        self.detection_view.setPlaceholderText(tr("Cliquez sur « Détecter automatiquement » pour lancer la recherche."))
+        card.addWidget(self.detection_view)
 
-        root.addSpacing(10)
+    def _build_install(self, card: QVBoxLayout) -> None:
         self.chk_requirements = QCheckBox(tr("Installer aussi les addons requis (recommandé)"))
-        root.addWidget(self.chk_requirements)
-        root.addWidget(
+        set_tip(self.chk_requirements, tr("Certains addons ont besoin d'un autre pour fonctionner : le logiciel l'installe avec eux"))
+        card.addWidget(self.chk_requirements)
+        card.addWidget(
             hint_label(
                 tr(
                     "Le logiciel lit la liste « Éléments requis » sur la page Steam publique de l'addon, comme le ferait votre "
@@ -158,10 +200,11 @@ class SettingsTab(QWidget):
                 )
             )
         )
-        root.addSpacing(6)
+        card.addSpacing(2)
         self.chk_fallback = QCheckBox(tr("Si gmad.exe échoue, utiliser l'extraction de secours intégrée (recommandé)"))
-        root.addWidget(self.chk_fallback)
-        root.addWidget(
+        set_tip(self.chk_fallback, tr("Une deuxième façon d'ouvrir un addon, quand l'outil de Garry's Mod n'y arrive pas"))
+        card.addWidget(self.chk_fallback)
+        card.addWidget(
             hint_label(
                 tr(
                     "gmad.exe reste l'outil utilisé en priorité. La méthode de secours ne s'applique que si son résultat est "
@@ -169,64 +212,46 @@ class SettingsTab(QWidget):
                 )
             )
         )
-        root.addSpacing(8)
-        buttons = QHBoxLayout()
-        buttons.setSpacing(10)
-        self.btn_detect = make_button(tr("Détecter automatiquement"))
-        self.btn_save = make_button(tr("Enregistrer"), "primary")
-        buttons.addWidget(self.btn_detect)
-        buttons.addWidget(self.btn_save)
-        buttons.addStretch(1)
-        root.addLayout(buttons)
 
-        root.addSpacing(6)
-        root.addWidget(section_label(tr("Résultat de la détection")))
-        self.detection_view = QPlainTextEdit()
-        self.detection_view.setObjectName("detectionView")
-        self.detection_view.setReadOnly(True)
-        self.detection_view.setFixedHeight(150)
-        self.detection_view.setPlaceholderText(tr("Cliquez sur « Détecter automatiquement » pour lancer la recherche."))
-        root.addWidget(self.detection_view)
-
-        root.addSpacing(6)
-        root.addWidget(rule())
-        root.addWidget(section_label(tr("{0} — version {1}", APP_NAME, APP_VERSION)))
+    def _build_data(self, card: QVBoxLayout) -> None:
+        self.data_label = hint_label(tr("Dossier des données, de l'historique et des journaux : {0}", self.ctx.data_dir))
+        self.data_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        card.addWidget(self.data_label)
+        buttons = QWidget()
+        row = FlowLayout(buttons, 10)
+        self.btn_open_data = make_button(
+            tr("Ouvrir le dossier des données"),
+            tooltip=tr("Ouvrir le dossier où le logiciel garde ses réglages, son historique et vos modifications désactivées"),
+        )
+        self.btn_open_log = make_button(tr("Ouvrir le journal"), tooltip=tr("Ouvrir le journal technique, où le logiciel note ce qu'il fait"))
+        self.btn_problem = make_button(tr("Signaler un problème"), "accent", tooltip=tr("Prépare un message à coller sur Discord, avec ce qu'il faut pour vous aider"))
+        self.btn_licences = make_button(tr("Licences"), "flat", tooltip=tr("Licences du logiciel et des bibliothèques qu'il utilise"))
+        for button in (self.btn_problem, self.btn_open_data, self.btn_open_log, self.btn_licences):
+            row.addWidget(button)
+        card.addWidget(buttons)
         community = QHBoxLayout()
         community.setSpacing(8)
         self.community_edit = QLineEdit()
+        set_tip(self.community_edit, tr("À laisser vide, sauf pour essayer un autre serveur"))
         self.community_edit.setPlaceholderText(tr("Laissez vide pour utiliser l'adresse officielle"))
+        self.community_edit.editingFinished.connect(self._on_community)
         community.addWidget(hint_label(tr("Workshop communautaire : adresse d'essai"), wrap=False))
         community.addWidget(self.community_edit, 1)
-        root.addLayout(community)
-        self.community_edit.editingFinished.connect(self._on_community)
-        self.data_label = hint_label(tr("Dossier des données, de l'historique et des journaux : {0}", self.ctx.data_dir))
-        self.data_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        root.addWidget(self.data_label)
-        data_row = QHBoxLayout()
-        data_row.setSpacing(10)
-        self.btn_open_data = make_button(tr("Ouvrir le dossier des données"))
-        self.btn_open_log = make_button(tr("Ouvrir le journal"))
-        self.btn_licences = make_button(tr("Licences"), "flat")
-        data_row.addWidget(self.btn_open_data)
-        data_row.addWidget(self.btn_open_log)
-        data_row.addWidget(self.btn_licences)
-        data_row.addStretch(1)
-        root.addLayout(data_row)
-        root.addStretch(1)
+        card.addLayout(community)
+        card.addWidget(hint_label(tr("{0} — version {1}", APP_NAME, APP_VERSION)))
 
-        self.btn_detect.clicked.connect(self.on_detect)
-        self.btn_save.clicked.connect(self.on_save)
-        self.btn_open_data.clicked.connect(lambda: self._open_path(self.ctx.data_dir))
-        self.btn_open_log.clicked.connect(self._open_log)
-        self.btn_licences.clicked.connect(lambda: show_licences(self))
+    def show_paths(self) -> None:
+        """Fait défiler jusqu'aux dossiers : il en manque un."""
+        self.area.widget().layout().activate()
+        self.area.ensureWidgetVisible(self.btn_save, 0, 40)
+        self.area.ensureWidgetVisible(self.edits["workshop_dir"], 0, 60)
 
     def _build_cutout(self, root: QVBoxLayout) -> None:
         """Modèle facultatif, bien plus sûr que celui livré avec le logiciel."""
-        root.addWidget(section_label(tr("Suppression du fond des images")))
         row = QHBoxLayout()
         row.setSpacing(14)
         self.precise_state = hint_label("")
-        self.btn_precise = make_button("")
+        self.btn_precise = make_button("", tooltip=tr("Un outil facultatif, qui reconnaît bien mieux les personnages sur un décor"))
         row.addWidget(self.btn_precise)
         row.addWidget(self.precise_state, 1)
         root.addLayout(row)
@@ -256,19 +281,20 @@ class SettingsTab(QWidget):
 
     def _build_updates(self, root: QVBoxLayout) -> None:
         """Version installée, recherche d'une nouvelle version, et préférences (enregistrées tout de suite)."""
-        root.addWidget(section_label(tr("Mises à jour du logiciel")))
         row = QHBoxLayout()
         row.setSpacing(14)
         kind = {Form.INSTALLED: tr(" (installée)"), Form.PORTABLE: tr(" (portable)")}.get(self.updater.form, "")
         self.version_label = text_label(tr("Version {0}{1}", APP_VERSION, kind), "headline", wrap=False)
-        self.btn_update = make_button(tr("Rechercher une mise à jour"))
+        self.btn_update = make_button(tr("Rechercher une mise à jour"), tooltip=tr("Demander à GitHub s'il existe une version plus récente"))
         self.update_state = hint_label("")
         row.addWidget(self.version_label)
         row.addWidget(self.btn_update)
         row.addWidget(self.update_state, 1)
         root.addLayout(row)
         self.chk_updates = QCheckBox(tr("Rechercher une mise à jour au démarrage, une fois par jour"))
+        set_tip(self.chk_updates, tr("Vous serez prévenu en bas à gauche. Rien ne s'installe sans votre accord."))
         self.chk_tests = QCheckBox(tr("Recevoir aussi les versions d'essai, avant leur sortie pour tout le monde"))
+        set_tip(self.chk_tests, tr("Pour les curieux : ces versions peuvent encore avoir des défauts"))
         root.addWidget(self.chk_updates)
         root.addWidget(self.chk_tests)
         self.repository_row = QWidget()  # caché dès que le logiciel connaît son adresse de publication
@@ -276,6 +302,7 @@ class SettingsTab(QWidget):
         line.setContentsMargins(0, 0, 0, 0)
         line.setSpacing(8)
         self.repository_edit = QLineEdit()
+        set_tip(self.repository_edit, tr("Le compte et le nom du dépôt GitHub où sont publiées les versions"))
         self.repository_edit.setPlaceholderText("votre-compte/ShinriAddonManager")
         line.addWidget(hint_label(tr("Adresse GitHub des mises à jour"), wrap=False))
         line.addWidget(self.repository_edit, 1)

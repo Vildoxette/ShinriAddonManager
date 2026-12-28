@@ -23,6 +23,7 @@ from ..i18n import tr
 from .content import Content, normalize
 from .errors import SamError, UnsafePathError
 from .placement import Framing
+from .resize import known_size
 from .safefs import atomic_write_bytes, validate_entry_path
 from .sound_edit import SoundEdit
 from .store import now_iso
@@ -91,6 +92,7 @@ class PackItem:
     composed: bool = False  # image déjà cadrée pour le jeu
     accessories: tuple[tuple, ...] = ()  # modèle : accessoires réglés à la main (groupe, variante, dans l'inventaire)
     edit: SoundEdit = SoundEdit()  # son : morceaux gardés et fondus. Son volume est dans ``gain``
+    size: float = 0.0  # objet 3D : sa taille par rapport à l'original. 0 : celle que son auteur lui a donnée
 
     @property
     def key(self) -> tuple[str, ...]:
@@ -112,6 +114,7 @@ class PackItem:
         data |= {"gain": round(self.gain, 2)} if self.gain else {}
         data |= {"edit": self.edit.to_json()} if self.edit.shaped else {}
         data |= {"accessories": [list(choice) for choice in self.accessories]} if self.accessories else {}
+        data |= {"size": round(self.size, 4)} if self.size else {}
         return data | ({"composed": True} if self.composed else {})
 
     @classmethod
@@ -126,7 +129,7 @@ class PackItem:
             str(data.get("slot") or ""), normalize(str(data.get("path") or "")), icon, Framing.load(data.get("framing")),
             str(data.get("fit") or ""), float(data.get("gain") or 0.0), bool(data.get("composed")),
             tuple((int(index), int(start), bool(linked)) for index, start, linked in data.get("accessories") or ()),
-            SoundEdit.load(data.get("edit")),
+            SoundEdit.load(data.get("edit")), known_size(data.get("size")),
         )
         if kind == RESOURCE and not item.path or kind != RESOURCE and not (item.character and item.outfits):
             raise ValueError("cible")

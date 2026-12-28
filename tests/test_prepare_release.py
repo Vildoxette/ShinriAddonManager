@@ -142,3 +142,24 @@ def test_unreachable_repository_is_explained(monkeypatch, failure, expected):
     monkeypatch.setattr(tool.urllib.request, "urlopen", fail)
     with pytest.raises(tool.Stop, match=expected):
         tool.published("moi/logiciel")
+
+
+def test_github_builds_the_code_as_it_is(code, monkeypatch, capsys):
+    """« --fabriquer » : ni question, ni accès à Internet, ni changement de numéro."""
+    built = []
+    monkeypatch.setattr(tool, "build", lambda python, makensis, version: built.append((python, version)) or code.parent / "pret")
+    monkeypatch.setattr(tool, "published", lambda repository: pytest.fail("rien à demander à GitHub"))
+    monkeypatch.setattr(tool.sys, "argv", ["preparer_version.py", "--fabriquer"])
+    before = code.read_text("utf-8")
+    assert tool.main() == 0 and built == [(Path(tool.sys.executable), (1, 5, 0))]
+    assert code.read_text("utf-8") == before and "ShinriAddonManager-Setup.exe" in capsys.readouterr().out
+    monkeypatch.setattr(tool, "find_makensis", lambda: None)
+    assert tool.main() == 1 and "NSIS est introuvable" in capsys.readouterr().out
+
+
+def test_the_recipe_for_github_matches_the_project():
+    """Le fichier lu par GitHub n'est essayé que là-bas : on vérifie au moins qu'il parle bien de ce projet."""
+    recipe = (ROOT / ".github" / "workflows" / "installateur.yml").read_text("utf-8")
+    assert "tools/preparer_version.py --fabriquer" in recipe and "requirements-dev.txt" in recipe and "\t" not in recipe
+    assert (ROOT / "requirements-dev.txt").is_file() and "dist/Version *" in recipe
+    assert "contents: write" not in recipe  # il ne peut rien publier ni changer dans le dépôt

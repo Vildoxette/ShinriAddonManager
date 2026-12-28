@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QDialog, QHBoxLayout, QPlainTextEdit, QVBoxLayout,
 from ..core.share_code import ONE_MESSAGE, find
 from ..i18n import tr
 from .theme import set_property
-from .widgets import Banner, hint_label, make_button, text_label
+from .widgets import Banner, hint_label, make_button, set_tip, text_label
 
 
 class CodeDialog(QDialog):
@@ -25,7 +25,7 @@ class CodeDialog(QDialog):
         root.setSpacing(12)
         root.addWidget(text_label(tr("Le code de « {0} » est copié", title), "page"))
         root.addWidget(text_label(
-            tr("Collez-le où vous voulez (Discord, Steam, un e-mail…). Votre ami n'aura qu'à cliquer sur « J'ai un code » dans « Mes modifications ».")
+            tr("Collez-le où vous voulez (Discord, Steam, un e-mail…). Votre ami n'aura qu'à cliquer sur « J'ai un code » dans « Envoyer et recevoir ».")
         ))
         self.view = QPlainTextEdit(code)
         self.view.setObjectName("inputBox")
@@ -44,8 +44,8 @@ class CodeDialog(QDialog):
             )
         root.addWidget(hint_label(tr("Rien n'est envoyé sur Internet : le code contient tout, et il reste valable tant que les addons sont sur Steam.")))
         foot = QHBoxLayout()
-        self.copy = make_button(tr("Copier à nouveau"))
-        close = make_button(tr("Fermer"), "primary")
+        self.copy = make_button(tr("Copier à nouveau"), tooltip=tr("Copier le code entier, prêt à être collé dans un message"))
+        close = make_button(tr("Fermer"), "primary", tooltip=tr("Fermer cette fenêtre. Le code reste copié."))
         foot.addWidget(self.copy)
         foot.addStretch(1)
         foot.addWidget(close)
@@ -75,15 +75,16 @@ class CodeEntry(QDialog):
         self.note = text_label("")
         root.addWidget(self.note)
         self.edit = QPlainTextEdit()
+        set_tip(self.edit, tr("Collez ici le code reçu, en entier : il commence par SHINRI1"))
         self.edit.setObjectName("inputBox")
         self.edit.setPlaceholderText(tr("SHINRI1…"))
         self.edit.setTabChangesFocus(True)
         root.addWidget(self.edit, 1)
         root.addWidget(hint_label(tr("Vous verrez ce qu'il contient avant de changer quoi que ce soit.")))
         foot = QHBoxLayout()
-        paste = make_button(tr("Coller"))
-        cancel = make_button(tr("Annuler"))
-        self.ok = make_button(tr("Voir le contenu"), "primary")
+        paste = make_button(tr("Coller"), tooltip=tr("Coller ce que vous venez de copier"))
+        cancel = make_button(tr("Annuler"), tooltip=tr("Fermer sans rien changer"))
+        self.ok = make_button(tr("Voir le contenu"), "primary", tooltip=tr("Voir ce que contient ce code. Rien n'est appliqué sans votre accord."))
         foot.addWidget(paste)
         foot.addStretch(1)
         foot.addWidget(cancel)

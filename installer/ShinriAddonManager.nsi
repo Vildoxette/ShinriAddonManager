@@ -114,9 +114,9 @@ VIProductVersion "${VERSION}.0"
   "Pack ${APP}" \
   "Пак ${APP}"
 !insertmacro Text EraseToo \
-  "Also erase the settings, the list of addons installed by the software and the state from before your packs?$\r$\n$\r$\nThe addons and replacements in Shinri Trial stay in place in any case." \
-  "Effacer aussi les réglages, la liste des addons installés par le logiciel et l'état d'avant vos packs ?$\r$\n$\r$\nLes addons et les remplacements présents dans Shinri Trial restent en place dans tous les cas." \
-  "Стереть также настройки, список установленных программой аддонов и состояние до ваших паков?$\r$\n$\r$\nАддоны и замены в Shinri Trial в любом случае останутся на месте."
+  "Also erase the settings, the list of addons installed by the software, the changes you turned off and the state from before your packs?$\r$\n$\r$\nThe addons and replacements in Shinri Trial stay in place in any case." \
+  "Effacer aussi les réglages, la liste des addons installés par le logiciel, vos modifications désactivées et l'état d'avant vos packs ?$\r$\n$\r$\nLes addons et les remplacements présents dans Shinri Trial restent en place dans tous les cas." \
+  "Стереть также настройки, список установленных программой аддонов, выключенные изменения и состояние до ваших паков?$\r$\n$\r$\nАддоны и замены в Shinri Trial в любом случае останутся на месте."
 
 ; « /MAJ=1.5.0 » : lancé par le logiciel lui-même, qui se ferme et veut être mis à jour puis relancé. L'argument est la
 ; version remplacée. Il n'y a alors ni page d'accueil ni page de fin : seule la progression s'affiche.
@@ -299,11 +299,15 @@ Section "Uninstall"
     Delete "$LOCALAPPDATA\${ID}\installed.json"
     Delete "$LOCALAPPDATA\${ID}\app.lock"
     Delete "$LOCALAPPDATA\${ID}\steam_pages.json"
+    Delete "$LOCALAPPDATA\${ID}\ambiance.json"
+    Delete "$LOCALAPPDATA\${ID}\bibliotheque.json"
     RMDir /r "$LOCALAPPDATA\${ID}\manifests"
     RMDir /r "$LOCALAPPDATA\${ID}\logs"
     RMDir /r "$LOCALAPPDATA\${ID}\apercus"
     RMDir /r "$LOCALAPPDATA\${ID}\maj"
     RMDir /r "$LOCALAPPDATA\${ID}\images"
+    RMDir /r "$LOCALAPPDATA\${ID}\reserve"
+    RMDir /r "$LOCALAPPDATA\${ID}\corbeille"
     RMDir /r "$LOCALAPPDATA\${ID}\packs"
     RMDir /r "$LOCALAPPDATA\${ID}\packs_travail"
     RMDir /r "$LOCALAPPDATA\${ID}\detourage"

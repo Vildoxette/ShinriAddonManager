@@ -9,65 +9,50 @@ from __future__ import annotations
 
 from string import Template
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPalette, QPixmap
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QLineEdit, QPushButton, QToolTip, QWidget
 
 from ..i18n import tr
 from ..resources import resource_path
+from .palette import ORIGINAL, Look, colors_of
 
-COLORS = {
-    "ink": "#120d0f",  # fond de la fenêtre
-    "side": "#0c0809",  # navigation
-    "panel": "#1b1417",  # tableaux, journal, cartes
-    "raised": "#271c20",  # champs de saisie, boutons survolés
-    "line": "#3d2b31",  # filets
-    "line_soft": "#2c2025",
-    "select": "#431721",  # sélection : teinte pleine (évite les transparences qui se cumulent)
-    "text": "#f6efee",
-    "dim": "#ab999c",
-    "dim_off": "#75646a",
-    "accent": "#d91f36",
-    "accent_hover": "#f03a51",
-    "accent_press": "#b0152a",
-    "on_accent": "#ffffff",
-    "accent_text": "#ff6a7b",  # cramoisi assez clair pour du texte
-    "amber": "#f7a83e",  # modifications en attente
-    "link": "#ffb95e",
-    "ok": "#5fce92",
-    "ok_soft": "#3a664f",  # contour des cartes actives
-    "err": "#ff6f6f",
-    "warn": "#f0d060",
-    "info": "#8fb8de",
-}
+COLORS = dict(ORIGINAL)  # celles du moment : lues à chaque dessin, elles changent avec ``apply_look``
+
+
+class _Signals(QObject):
+    changed = Signal()  # le joueur a choisi d'autres couleurs
+
+
+signals = _Signals()
 
 MONO_FAMILIES = '"Cascadia Mono", "Consolas", "DejaVu Sans Mono", monospace'
 TITLE_FAMILY = "Montserrat ExtraBold"  # livrée avec le logiciel (licence libre OFL)
 UI_FAMILIES = '"Segoe UI Variable Text", "Segoe UI", "Noto Sans", "DejaVu Sans", sans-serif'
 
-# état d'un addon → (libellé, couleur, symbole)
+# état d'un addon → (libellé, clé dans COLORS, symbole)
 STATE_STYLES: dict[str, tuple[str, str, str]] = {
-    "pending": (tr("En attente"), COLORS["dim"], "○"),
-    "working": (tr("En cours…"), COLORS["amber"], "●"),
-    "available": (tr("Disponible"), COLORS["info"], "●"),
-    "installed": (tr("Installé"), COLORS["ok"], "✓"),
-    "updated": (tr("Réinstallé"), COLORS["ok"], "✓"),
-    "already_installed": (tr("Déjà installé"), COLORS["ok"], "✓"),
-    "skipped": (tr("Ignoré (déjà installé)"), COLORS["dim"], "–"),
-    "not_needed": (tr("Non installé"), COLORS["dim"], "–"),
-    "base_game": (tr("Fourni avec le jeu"), COLORS["dim"], "–"),
-    "not_found": (tr("Pas téléchargé par Steam"), COLORS["warn"], "!"),
-    "error": (tr("Erreur"), COLORS["err"], "✕"),
-    "cancelled": (tr("Annulé"), COLORS["dim"], "–"),
+    "pending": (tr("En attente"), "dim", "○"),
+    "working": (tr("En cours…"), "amber", "●"),
+    "available": (tr("Disponible"), "info", "●"),
+    "installed": (tr("Installé"), "ok", "✓"),
+    "updated": (tr("Réinstallé"), "ok", "✓"),
+    "already_installed": (tr("Déjà installé"), "ok", "✓"),
+    "skipped": (tr("Ignoré (déjà installé)"), "dim", "–"),
+    "not_needed": (tr("Non installé"), "dim", "–"),
+    "base_game": (tr("Fourni avec le jeu"), "dim", "–"),
+    "not_found": (tr("Pas téléchargé par Steam"), "warn", "!"),
+    "error": (tr("Erreur"), "err", "✕"),
+    "cancelled": (tr("Annulé"), "dim", "–"),
 }
 
 LOG_STYLES: dict[str, tuple[str, str]] = {
-    # niveau → (couleur, préfixe)
-    "info": (COLORS["dim"], "  "),
-    "step": (COLORS["amber"], "▸ "),
-    "success": (COLORS["ok"], "✓ "),
-    "warning": (COLORS["warn"], "⚠ "),
-    "error": (COLORS["err"], "✕ "),
+    # niveau → (clé dans COLORS, préfixe)
+    "info": ("dim", "  "),
+    "step": ("amber", "▸ "),
+    "success": ("ok", "✓ "),
+    "warning": ("warn", "⚠ "),
+    "error": ("err", "✕ "),
 }
 
 _QSS = Template(
@@ -75,7 +60,7 @@ _QSS = Template(
 QWidget { font-family: $ui; font-size: 13px; color: $text; }
 QMainWindow, QDialog, QMessageBox { background: $ink; }
 QLabel { background: transparent; }
-QToolTip { background: $raised; color: $text; border: 1px solid $line; padding: 5px 8px; }
+QToolTip { background: $raised; color: $text; border: 1px solid $line; padding: 5px 8px; font-family: $ui; font-size: 12px; }
 
 QLabel#appTitle { font-family: "$title"; font-style: italic; font-size: 17px; }
 QLabel[role="page"] { font-family: "$title"; font-style: italic; font-size: 22px; }
@@ -86,6 +71,15 @@ QLabel[role="hint"] { color: $dim; font-size: 12px; }
 
 QWidget#side { background: $side; border-right: 1px solid $line_soft; }
 QWidget#side QLabel[role="hint"] { font-size: 11px; }
+QLabel#navHeading { color: $dim_off; font-size: 11px; font-weight: 600; padding: 0 0 2px 18px; }
+QFrame[role="guide"] { background: $panel; border: 1px solid $line; border-radius: 8px; }
+QLabel#guideStep { background: $select; color: $accent_text; border-radius: 12px; font-weight: 700; }
+QLabel[role="step"] { font-weight: 600; }
+QPushButton[variant="track"] { border: none; background: transparent; padding: 2px 0; font-size: 12px; font-weight: 600; text-align: left; }
+QPushButton[variant="track"]:hover { color: $accent_text; background: transparent; }
+QPushButton[variant="round"] { border: none; border-radius: 15px; padding: 0; min-width: 30px; max-width: 30px; min-height: 30px; max-height: 30px; }
+QPushButton[variant="round"]:hover { background: $raised; }
+QPushButton[variant="round"]:checked { background: $select; }
 QPushButton[variant="play"] { border-radius: 22px; padding: 0; font-size: 16px; border-color: $line; background: $raised; }
 QPushButton[variant="play"]:hover { border-color: $accent; }
 QPushButton[variant="play"]:disabled { background: transparent; }
@@ -168,9 +162,13 @@ QListView, QListWidget, QTreeWidget { background: $panel; border: 1px solid $lin
 QListView:focus, QListWidget:focus, QTreeWidget:focus { border-color: $dim_off; }
 QTreeWidget::item { padding: 5px 4px; border-radius: 5px; }
 QTreeWidget::item:selected { background: $select; color: $text; }
+QTreeWidget::branch:selected { background: $select; }
 QTreeWidget::indicator, QListView::indicator { width: 16px; height: 16px; border-radius: 4px; border: 1px solid $dim_off; background: $raised; }
 QTreeWidget::indicator:checked, QListView::indicator:checked { background: $accent; border-color: $accent; image: url("$check"); }
 QTreeWidget::indicator:indeterminate { background: $select; border-color: $accent; }
+QListWidget[role="menu"] { background: transparent; border: none; }
+QListWidget[role="menu"]::item { padding: 7px 6px; border-radius: 6px; }
+QListWidget[role="menu"]::item:selected { background: $select; color: $text; }
 QScrollArea { background: transparent; border: none; }
 QWidget[role="canvas"] { background: transparent; }
 
@@ -185,8 +183,14 @@ QFrame[role="recap"] { background: $panel; border: 1px solid $line; border-top: 
 QFrame[role="recap"][tone="ok"] { border-top-color: $ok; }
 QLabel[role="title"] { font-size: 17px; font-weight: 600; }
 QLabel[role="headline"] { font-size: 14px; font-weight: 600; }
+QLabel[role="credit"] { font-size: 14px; font-weight: 600; color: $link; }
+QLabel#brandFirst, QLabel#brandSecond { font-family: "$title"; font-style: italic; font-size: 15px; }
+QLabel#brandSecond { color: $accent_text; }
+QLabel[role="off"] { font-size: 14px; font-weight: 600; color: $dim; }
 QLabel[role="warning"] { color: $warn; font-size: 12px; }
+QLabel[role="news"] { color: $info; font-size: 12px; }
 QLabel[role="thumb"] { background: $ink; border: 1px solid $line_soft; border-radius: 6px; color: $dim_off; }
+QLabel[role="thumb"][ground="middle"] { background: #625d67; }
 
 QPushButton[variant="segment"] { border: 1px solid $line; border-radius: 0; padding: 7px 18px; color: $dim; }
 QPushButton[variant="segment"][place="first"] { border-top-left-radius: 6px; border-bottom-left-radius: 6px; }
@@ -249,7 +253,19 @@ def build_palette() -> QPalette:
     return palette
 
 
-def apply_theme(app: QApplication) -> None:
+def apply_look(app: QApplication, look: Look) -> None:
+    """Change les couleurs, tout de suite et partout. Les états (réussite, erreur…) gardent les leurs."""
+    wanted = colors_of(look)
+    if wanted == COLORS:
+        return
+    COLORS.update(wanted)
+    app.setPalette(build_palette())
+    app.setStyleSheet(build_stylesheet())
+    signals.changed.emit()
+
+
+def apply_theme(app: QApplication, look: Look = Look()) -> None:
+    COLORS.update(colors_of(look))
     app.setStyle("Fusion")
     QFontDatabase.addApplicationFont(str(resource_path("assets/titres.ttf")))
     try:  # Qt ≥ 6.8 : barre de titre sombre sous Windows 11
@@ -260,6 +276,7 @@ def apply_theme(app: QApplication) -> None:
     font = QFont(app.font())
     font.setPixelSize(13)
     app.setFont(font)
+    QToolTip.setFont(font)  # Windows a une police à part pour les infobulles
     app.setStyleSheet(build_stylesheet())
 
 
@@ -283,8 +300,8 @@ def title_font(size: int) -> QFont:
     return font
 
 
-def picture_icon(name: str, color: str = COLORS["text"], size: int = 20) -> QPixmap:
-    """Icône blanche de ``assets/icones``, teintée."""
+def picture_icon(name: str, color: str = "", size: int = 20) -> QPixmap:
+    """Icône blanche de ``assets/icones``, teintée. « » : comme le texte."""
     ratio = 2
     pixmap = QPixmap(str(resource_path(f"assets/icones/{name}.png")))
     if pixmap.isNull():
@@ -294,10 +311,42 @@ def picture_icon(name: str, color: str = COLORS["text"], size: int = 20) -> QPix
     )
     painter = QPainter(pixmap)
     painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
-    painter.fillRect(pixmap.rect(), QColor(color))
+    painter.fillRect(pixmap.rect(), QColor(color or COLORS["text"]))
     painter.end()
     pixmap.setDevicePixelRatio(ratio)
     return pixmap
+
+
+class _Tint(QObject):
+    def __init__(self, target: QObject, name: str, key: str, size: int) -> None:
+        super().__init__(target)
+        self._target, self._name, self._key, self._size = target, name, key, size
+        signals.changed.connect(self.paint)
+        self.paint()
+
+    def paint(self) -> None:
+        picture = picture_icon(self._name, COLORS[self._key], self._size)
+        if isinstance(self._target, QPushButton):  # Qt colle le texte à l'icône : on lui laisse un peu d'air
+            wide = self._size + (6 if self._target.text() else 0)
+            spaced = QPixmap(wide * 2, self._size * 2)
+            spaced.setDevicePixelRatio(2)
+            spaced.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(spaced)
+            painter.drawPixmap(0, 0, picture)
+            painter.end()
+            picture = spaced
+            self._target.setIconSize(QSize(wide, self._size))
+        self._target.setIcon(QIcon(picture))  # type: ignore[attr-defined]
+
+
+def set_icon(target: QObject, name: str, key: str = "accent_text", size: int = 18) -> None:
+    """Icône d'un bouton ou d'une action, qui suit les couleurs choisies par le joueur. ``key`` : couleur, dans ``COLORS``."""
+    _Tint(target, name, key, size)
+
+
+def search_icon(edit: QLineEdit) -> None:
+    """Loupe au début d'un champ de recherche."""
+    set_icon(edit.addAction(QIcon(), QLineEdit.ActionPosition.LeadingPosition), "chercher", "dim", 16)
 
 
 def dot_icon(color: str, size: int = 10) -> QIcon:

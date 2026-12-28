@@ -23,7 +23,7 @@ from ..i18n import decimal, tr
 from .context import AppContext
 from .net import download, fetch_pages
 from .theme import COLORS, set_property
-from .widgets import hint_label, make_button, text_label
+from .widgets import hint_label, make_button, set_tip, text_label
 from .workers import Job, JobWorker, LatestTask, start_job
 
 log = logging.getLogger("sam.updates")
@@ -171,9 +171,9 @@ class UpdateDialog(QDialog):
         for widget in (self.headline, self.details, self.notes, self.warning, self.progress, self.step):
             root.addWidget(widget)
         buttons = QHBoxLayout()
-        self.page_button = make_button(tr("Ouvrir la page de téléchargement"), "flat")
-        self.close_button = make_button(tr("Fermer"))
-        self.install_button = make_button(tr("Mettre à jour et redémarrer"), "primary")
+        self.page_button = make_button(tr("Ouvrir la page de téléchargement"), "flat", tooltip=tr("Ouvrir la page GitHub du logiciel, pour télécharger cette version vous-même"))
+        self.close_button = make_button(tr("Fermer"), tooltip=tr("Garder la version actuelle pour l'instant"))
+        self.install_button = make_button(tr("Mettre à jour et redémarrer"), "primary", tooltip=tr("Télécharger, vérifier puis installer la nouvelle version. Vos réglages et vos modifications sont conservés."))
         buttons.addWidget(self.page_button)
         buttons.addStretch(1)
         buttons.addWidget(self.close_button)
@@ -306,4 +306,4 @@ class UpdateBadge(QWidget):
         set_property(self.button, "variant", "accent" if found else "link")
         self.version.setText(tr("Version {0}", APP_VERSION) + (tr(" · à jour") if self._updater.state == "latest" else ""))
         self.version.setStyleSheet(f"color: {COLORS['ok']};" if self._updater.state == "latest" else "")
-        self.button.setToolTip(tr("Installer la nouvelle version de {0}", APP_NAME) if found else tr("Demander à GitHub s'il existe une version plus récente"))
+        set_tip(self.button, tr("Installer la nouvelle version de {0}", APP_NAME) if found else tr("Demander à GitHub s'il existe une version plus récente"))

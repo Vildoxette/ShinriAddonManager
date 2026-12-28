@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QStackedLayout, QVBoxLayout, QWidget
 
+from ..core.library import Holds
 from ..core.replacements import Origin
 from ..core.sprite_builder import SpriteSource, icon_of
 from ..core.sprites import (
@@ -21,7 +22,7 @@ from .compare_dialog import CompareDialog, Pair
 from .photos import Photo
 from .replace_widgets import AddonLink
 from .sprite_cards import CardArea, Draft, PairCard
-from .widgets import Banner, hint_label, make_button, section_label, text_label
+from .widgets import Banner, hint_label, make_button, section_label, set_tip, text_label
 from .workers import Job
 
 if TYPE_CHECKING:
@@ -29,7 +30,7 @@ if TYPE_CHECKING:
 
 START = (
     tr(
-        "Collez le lien d'un pack de sprites, puis cliquez sur « Analyser ».\n"
+        "Collez le lien d'un pack de sprites, ou cliquez sur « Déjà téléchargés… ».\n"
         "Chaque image s'affichera à côté de celle qu'elle remplace."
     )
 )
@@ -60,7 +61,7 @@ class ImportPage(QWidget):
         root.setSpacing(10)
         self.title = text_label("", "headline")
         root.addWidget(self.title)
-        self.link = AddonLink(panel.ctx, panel.game, panel.bar, "")
+        self.link = AddonLink(panel.ctx, panel.game, panel.bar, "", Holds.SPRITES)
         self.link.started.connect(self._forget_addon)
         self.link.opened.connect(self.use_addon)
         root.addWidget(self.link)
@@ -68,6 +69,7 @@ class ImportPage(QWidget):
         row = QHBoxLayout(self.set_row)
         row.setContentsMargins(0, 0, 0, 0)
         self.set_combo = QComboBox()
+        set_tip(self.set_combo, tr("Cet addon contient plusieurs personnages ou tenues : choisissez ses images ici"))
         row.addWidget(section_label(tr("Images du pack à utiliser")))
         row.addWidget(self.set_combo, 1)
         root.addWidget(self.set_row)
@@ -77,13 +79,14 @@ class ImportPage(QWidget):
         tools = QHBoxLayout(self.tools)
         tools.setContentsMargins(0, 0, 0, 0)
         tools.setSpacing(16)
-        self.all_button = make_button(tr("Tout inclure"), "link")
-        self.none_button = make_button(tr("Ne rien inclure"), "link")
-        self.fill_button = make_button("", "link")
-        self.models_button = make_button("", "link")
-        self.decor_button = make_button(tr("Garder le décor de certaines images…"), "link")
+        self.all_button = make_button(tr("Tout inclure"), "link", tooltip=tr("Cocher toutes les images"))
+        self.none_button = make_button(tr("Ne rien inclure"), "link", tooltip=tr("Repartir de zéro, pour ne cocher que ce que vous voulez"))
+        self.fill_button = make_button("", "link", tooltip=tr("Compléter les emplacements vides avec les images qui restent dans le pack"))
+        self.models_button = make_button("", "link", tooltip=tr("Passer au modèle 3D, avec ceux de ce même addon"))
+        self.decor_button = make_button(tr("Garder le décor de certaines images…"), "link", tooltip=tr("Choisir les images dont le décor doit rester"))
         self.decor_button.clicked.connect(panel.choose_kept)
-        self.remove_box = QCheckBox(tr("Supprimer automatiquement le fond des images"))
+        self.remove_box = QCheckBox(tr("Supprimer le fond des images"))
+        set_tip(self.remove_box, tr("Le logiciel ne garde que le personnage, comme sur les images du jeu"))
         self.remove_box.setChecked(panel.ctx.settings.remove_background)
         for widget in (self.remove_box, self.decor_button, self.all_button, self.none_button, self.fill_button, self.models_button):
             tools.addWidget(widget)
@@ -105,8 +108,8 @@ class ImportPage(QWidget):
         footer = QHBoxLayout()
         footer.setSpacing(12)
         self.summary = hint_label("")
-        self.cancel_button = make_button(tr("Annuler"))
-        self.prepare_button = make_button("", "primary")
+        self.cancel_button = make_button(tr("Annuler"), tooltip=tr("Revenir au personnage sans rien changer"))
+        self.prepare_button = make_button("", "primary", tooltip=tr("Mettre ces images en attente. Vous les appliquerez ensuite, toutes ensemble."))
         footer.addWidget(self.summary, 1)
         footer.addWidget(self.cancel_button)
         footer.addWidget(self.prepare_button)
@@ -361,7 +364,7 @@ class ImportPage(QWidget):
             )
         models = len(self.addon.models.usable) if self.addon is not None and not self._from_pc else 0
         self.models_button.setVisible(bool(models))
-        self.models_button.setText(tr("Ce pack contient aussi {0} playermodel(s) : en utiliser un", models))
+        self.models_button.setText(tr("Ce pack contient aussi {0} playermodel{0||s} : {0|l'utiliser|en utiliser un}", models))
         if not self.pool:
             self.summary.setText("")
         elif loose == 1:

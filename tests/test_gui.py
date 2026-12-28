@@ -27,6 +27,7 @@ from shinri_addon_manager.gui.install_tab import InstallTab  # noqa: E402
 from shinri_addon_manager.gui.main_window import MainWindow  # noqa: E402
 from shinri_addon_manager.gui.theme import apply_theme  # noqa: E402
 
+from . import explained  # noqa: E402
 from .helpers import SAMPLE_FILES  # noqa: E402
 
 pytestmark = pytest.mark.gui
@@ -42,6 +43,7 @@ def qapp():
 def work(app) -> None:
     """Laisse Qt travailler, et effacer pour de bon les fenêtres fermées : ce qui s'en sert encore se voit aussitôt."""
     app.processEvents()
+    explained.visit(app)
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
 
 
@@ -144,7 +146,7 @@ def test_no_listener_outlives_its_window():
 def test_a_window_can_close_while_it_works(qapp, ready_window):
     """Fermer une fenêtre pendant une lecture effaçait un thread en marche : tout le logiciel s'arrêtait net."""
     ctx = ready_window.ctx
-    assert pump(qapp, lambda: not ctx.workers and not ctx.busy)
+    assert pump(qapp, lambda: not ctx.workers and not ctx.busy and not any(t.running for t in ready_window.findChildren(workers.LatestTask)))
     for start in ("lecture", "tâche"):
         owner, gate, seen = QObject(), threading.Event(), []
 
@@ -173,11 +175,11 @@ def test_window_structure_and_ready_environment(ready_window):
     window = ready_window
     assert window.windowTitle() == "Shinri Addon Manager"
     assert [window.tabs.tabText(i) for i in range(window.tabs.count())] == [
-        "Accueil", "Installer un addon", "Personnages", "Ressources", "Workshop communautaire", "Mes modifications", "Mes addons",
-        "Paramètres",
+        "Accueil", "Personnages", "Sons, images, objets", "Installer un addon", "Mes addons", "Mes modifications", "Envoyer et recevoir",
+        "Workshop communautaire", "Personnaliser", "Paramètres",
     ]
     assert not window.install_tab.config_banner.isVisible()
-    assert all("trouvé" in b.toolTip() for b in window.pills.values())
+    assert window.state.text() == "Steam et le jeu sont prêts" and window.state.toolTip().count("✓") == 3
     assert window.install_tab.btn_install.text() == "Installer dans Shinri Trial"
     assert window.install_tab.btn_search.text() == "Rechercher l'addon"
 
@@ -256,7 +258,7 @@ def test_batch_install_statuses_and_independence(qapp, ready_window, steam, dial
     assert "Installé" in states["31"] and "Erreur" in states["32"]
     assert "Pas téléchargé" in states["404"] and "Installé" in states["33"]
     assert tab.table.rowCount() == 5 and "Erreur" in tab.table.item(4, 3).text()  # ligne invalide visible
-    assert "2 installé(s)" in tab.result_banner.label.text() and "1 pas téléchargé(s) par Steam" in tab.result_banner.label.text()
+    assert "2 installés" in tab.result_banner.label.text() and "1 pas téléchargé par Steam" in tab.result_banner.label.text()
     assert dialogs.offered_pages == [["404"]]
     assert sorted(p.name for p in steam.addons.iterdir()) == ["bon_31", "legacy_33"]
     assert tab.table.item(1, 3).toolTip()  # message d'erreur compréhensible en infobulle
@@ -311,7 +313,7 @@ def test_missing_configuration_blocks_actions_with_explanation(qapp, ready_windo
     qapp.processEvents()
     assert not window.install_tab.config_banner.isHidden()
     assert "gmad.exe" in window.install_tab.config_banner.label.text()
-    assert not window.pills["gmad"].toolTip().startswith("gmad.exe trouvé")
+    assert window.state.text() == "À régler : gmad.exe" and window.state.toolTip().count("✕") == 1 and window.home_tab.state.isVisibleTo(window.home_tab)
     window.install_tab.input.setPlainText("51")
     window.install_tab.btn_install.click()
     qapp.processEvents()
@@ -411,7 +413,7 @@ def test_my_addons_tab_lists_and_uninstalls_safely(qapp, ready_window, steam, di
     dialogs.confirm_answer = True
     tab.btn_uninstall.click()
     assert pump(qapp, lambda: not window.ctx.busy and tab.table.rowCount() == 0)
-    assert "1 addon(s) désinstallé(s)" in tab.status_label.text()
+    assert "1 addon désinstallé" in tab.status_label.text()
     assert sorted(p.name for p in installed.rglob("*") if p.is_file()) == ["mes_reglages.cfg"]
     assert (manual / "x.lua").read_text() == "manuel"
     assert tab.stack.currentIndex() == 0  # état vide
@@ -571,14 +573,14 @@ def test_my_addons_shows_conflict_and_toggles_priority(qapp, ready_window, steam
     assert pump(qapp, lambda: "Masqué par gmpublisher" in tab.table.item(0, COL_STATUS).text())
     assert tab.table.item(0, COL_PRIORITY).text() == "Normale"
     assert "icone_0.png" in tab.table.item(0, COL_STATUS).toolTip()
-    assert tab.banner.isVisible() and "« Old icons » est masqué par « gmpublisher » : 6 fichier(s)" in tab.banner.label.text()
+    assert tab.banner.isVisible() and "« Old icons » est masqué par « gmpublisher » : 6 fichiers" in tab.banner.label.text()
 
     tab.table.selectRow(0)
     assert tab.btn_priority.isEnabled() and tab.btn_priority.text() == "Rendre prioritaire"
-    assert "de « gmpublisher » à la place de ceux de « Old icons » (6 fichier(s))" in tab.detail_label.text()
+    assert "de « gmpublisher » à la place de ceux de « Old icons » (6 fichiers)" in tab.detail_label.text()
     tab.btn_priority.click()
     assert pump(qapp, lambda: not window.ctx.busy and tab.table.item(0, COL_PRIORITY).text() == "★  Prioritaire")
-    assert pump(qapp, lambda: "« Old icons » passe devant « gmpublisher » pour 6 fichier(s)." in tab.detail_label.text())
+    assert pump(qapp, lambda: "« Old icons » passe devant « gmpublisher » pour 6 fichiers." in tab.detail_label.text())
     assert "✓" in tab.table.item(0, COL_STATUS).text() and not tab.banner.isVisible()
     assert "relancez-le" in tab.status_label.text()
 
@@ -612,12 +614,12 @@ def test_batch_install_points_to_my_addons_when_some_are_masked(qapp, ready_wind
     window = ready_window
     install_via_ui(qapp, window, "73\n74")
     banner = window.install_tab.result_banner
-    assert "2 installé(s)" in banner.label.text() and "« Icones » sont masqués par « aaa »" in banner.label.text()
+    assert "2 installés" in banner.label.text() and "« Icones » sont masqués par « aaa »" in banner.label.text()
     assert banner.action.text() == "Rendre prioritaire"  # un seul addon concerné : on règle le problème sur place
     steam.add_gma("75", {k: v[::-1] + b"z" for k, v in ICONS.items()}, title="Icones bis")
     window.install_tab._clear()
     install_via_ui(qapp, window, "73\n75")
-    assert "2 addon(s) sont masqués" in banner.label.text()
+    assert "2 addons sont masqués" in banner.label.text()
     banner.action.click()
     assert window.tabs.currentWidget() is window.addons_tab
 

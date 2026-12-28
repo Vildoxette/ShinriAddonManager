@@ -11,7 +11,7 @@ import logging
 from pathlib import Path
 from typing import Callable, Iterable
 
-from ..i18n import tr
+from ..i18n import counted, tr
 from .models import Issue
 from .priority import folders_in_mount_order, is_replacement, join_names, mount_key
 from .reporter import CancelToken, Reporter
@@ -67,6 +67,14 @@ class OverlayEngine:
     def _say(self, level: str, message: str) -> None:
         self.reporter.log(level, message)
         log.info(message)
+
+
+def kept_line(count: int) -> list[str]:
+    """Ce qui est remplacé par autre chose n'est pas perdu : autant le dire avant."""
+    return [counted(
+        count, "Ce réglage restera dans « Mes modifications », désactivé : vous pourrez y revenir.",
+        "{0} de ces réglages resteront dans « Mes modifications », désactivés : vous pourrez y revenir.",
+    )] if count else []
 
 
 def rivals_line(names: list[str], what: str) -> list[str]:

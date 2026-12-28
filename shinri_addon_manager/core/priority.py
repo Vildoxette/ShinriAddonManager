@@ -276,4 +276,4 @@ def identify_folders(
 def join_names(names: list[str], limit: int = 2) -> str:
     """« a », « b » et 3 autre(s)."""
     quoted = [tr("« {0} »", name) for name in names[:limit]]
-    return listed(quoted) if len(names) <= limit else tr("{0} et {1} autre(s)", ", ".join(quoted), len(names) - limit)
+    return listed(quoted) if len(names) <= limit else tr("{0} et {1} autre{1||s}", ", ".join(quoted), len(names) - limit)

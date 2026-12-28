@@ -10,6 +10,7 @@ import re
 from typing import Iterable
 
 from ..i18n import phrase, tr
+from .item_names import NAMES, item_title, retold
 
 # Début du nom (mots séparés par des espaces) → titre. Le plus long l'emporte ; la suite du nom est conservée.
 _PHRASES = {
@@ -44,6 +45,36 @@ _PHRASES = {
     "presents repeat": phrase("Mobile : rappel"),
     "presents final": phrase("Mobile : dernière annonce"),
     "quest": phrase("Mission"),
+    # île Jabberwock
+    "broadcast new island": phrase("Annonce : nouvelle île"),
+    "bunker open": phrase("Bunker : ouverture"),
+    "code done": phrase("Code : trouvé"),
+    "elevator start": phrase("Ascenseur : début"),
+    "elevator done": phrase("Ascenseur : terminé"),
+    "granary start": phrase("Grenier : début"),
+    "granary done": phrase("Grenier : terminé"),
+    "gamestart": phrase("Annonce : début de partie"),
+    "happyend start": phrase("Fin heureuse : début"),
+    "happyend win": phrase("Fin heureuse : réussie"),
+    "happyend fail": phrase("Fin heureuse : ratée"),
+    "win two": phrase("Victoire à deux"),
+    # véhicules
+    "caddy throttle": phrase("Voiturette : moteur"),
+    "forklift idle": phrase("Chariot élévateur : ralenti"),
+    "forklift high": phrase("Chariot élévateur : moteur"),
+    "scooter horn": phrase("Scooter : klaxon"),
+    "tractor 01 horn": phrase("Tracteur : klaxon"),
+    "tractor 01 ignition start": phrase("Tracteur : démarrage"),
+    "tractor 01 idle": phrase("Tracteur : ralenti"),
+    "tractor 01 low": phrase("Tracteur : bas régime"),
+    "tractor 01 high": phrase("Tracteur : haut régime"),
+    "tractor 01 throttle": phrase("Tracteur : accélération"),
+    "tractor idle": phrase("Tracteur : ralenti"),
+    "tractor low": phrase("Tracteur : bas régime"),
+    "tractor high": phrase("Tracteur : haut régime"),
+    "tractor throttle": phrase("Tracteur : accélération"),
+    "tractor stop": phrase("Tracteur : arrêt"),
+    "shut down": phrase("Moteur : arrêt"),
     "event roulette deathless": phrase("Roulette : aucun mort"),
     "event roulette deaths": phrase("Roulette : des morts"),
     "event roulette explanation": phrase("Roulette : règles"),
@@ -150,8 +181,13 @@ _PHRASES = {
 }
 _ORDERED = sorted(_PHRASES, key=len, reverse=True)
 
+# Début du nom d'un objet que l'on tient : le jeu en a un modèle pour soi, et un pour les autres.
+_HELD = {"v": phrase("Dans vos mains"), "c": phrase("Dans vos mains"), "w": phrase("Vu par les autres")}
+
+_ITEM_ICONS = "materials/dro/icons/semi_real"
+
 # Mots de remplissage au début des noms de fichiers du jeu.
-_NOISE = {"dro", "st", "sfx", "sounds", "sound", "voice", "ui"}
+_NOISE = {"dro", "st", "sfx", "sounds", "sound", "voice", "ui", "jb"}
 
 _PLACES = {
     "sound/dro/bgm": phrase("Musiques"),
@@ -159,10 +195,14 @@ _PLACES = {
     "sound/dro/voice/en/autogames": phrase("Partie (voix anglaise)"),
     "sound/dro/voice/en/class_trial": phrase("Procès (voix anglaise)"),
     "sound/dro/voice/en/roulette": phrase("Roulette (voix anglaise)"),
+    "sound/dro/voice/en/jabberwock": phrase("Île Jabberwock (voix anglaise)"),
     "sound/dro/voice/en": phrase("Voix anglaise"),
     "sound/dro/voice/autogames": phrase("Partie"),
     "sound/dro/voice/class_trial": phrase("Procès"),
     "sound/dro/voice/roulette": phrase("Roulette"),
+    "sound/dro/voice/jabberwock": phrase("Île Jabberwock"),
+    "sound/dro/vehicles": phrase("Véhicules"),
+    "sound/glide": phrase("Véhicules"),
     "sound/dro/voice": phrase("Voix"),
     "sound/body_announcement": phrase("Découverte d'un corps"),
     "sound/dro/class_trial": phrase("Procès"),
@@ -209,8 +249,28 @@ _PLACES = {
     "materials/decals": phrase("Traces au sol et aux murs"),
     "materials/effects": phrase("Effets"),
     "materials/particle": phrase("Particules"),
+    "materials/dro/dr2/models": phrase("Île Jabberwock"),
+    "materials/dro/dr2": phrase("Île Jabberwock"),
+    "materials/dro/models/vehicles": phrase("Véhicules"),
+    "materials/glide": phrase("Véhicules"),
     "materials/dro/models": phrase("Modèles 3D"),
     "materials/models": phrase("Modèles 3D"),
+    "models/dro/dr2": phrase("Île Jabberwock"),
+    "models/dro/dr2/entities": phrase("Île Jabberwock"),
+    "models/dro/vehicles": phrase("Véhicules"),
+    "models/dro/weapons": phrase("Armes et objets en main"),
+    "models/weapons": phrase("Armes et objets en main"),
+    "models/weapons/tfa_nmrih": phrase("Armes et objets en main"),
+    "models/hcteam/weapons": phrase("Armes et objets en main"),
+    "models/dro/other/trial": phrase("Procès"),
+    "models/dro/items": phrase("Objets"),
+    "models/dro/props_items": phrase("Objets"),
+    "models/dro/props_event": phrase("Événements"),
+    "models/dro/props": phrase("Décor"),
+    "models/dro/props/furniture": phrase("Décor"),
+    "models/dro/furniture": phrase("Décor"),
+    "models/drp_props": phrase("Décor"),
+    "models/dro": "Shinri Trial",
 }
 _PLACES_ORDERED = sorted(_PLACES, key=len, reverse=True)
 
@@ -218,7 +278,16 @@ _PLACES_ORDERED = sorted(_PLACES, key=len, reverse=True)
 def describe(path: str) -> tuple[str, str]:
     """(titre, rubrique) de ce fichier du jeu."""
     folder, _, name = path.rpartition("/")
-    words = [w for w in re.split(r"[_\-\s]+", re.sub(r"(?<=[a-z])(?=\d)", " ", name.rsplit(".", 1)[0])) if w]
+    stem, solid = name.rsplit(".", 1)[0], name.endswith(".mdl")
+    words = _words(stem)
+    held = _HELD.get(words[0]) if solid and len(words) > 1 else None
+    if held is not None:
+        words.pop(0)
+    where = tr(held) if held is not None else _place(folder)
+    if (solid or folder.startswith(_ITEM_ICONS)) and (title := item_title(words)):
+        return title, where
+    if not solid:  # « breaktime3 » ; mais « m16a4 » est un seul mot
+        words = _words(re.sub(r"(?<=[a-z])(?=\d)", " ", stem))
     while len(words) > 1 and (words[0] in _NOISE or words[0] == "monokuma" and words[1] != "notification"):
         words.pop(0)
     text = " ".join(words)
@@ -228,7 +297,11 @@ def describe(path: str) -> tuple[str, str]:
             rest = [str(int(w)) if w.isdigit() else w for w in text[len(known) :].split()]
             title = f"{tr(_PHRASES[known])} {'.'.join(rest) if all(w.isdigit() for w in rest) else ' '.join(rest)}".strip()
             break
-    return title or text[:1].upper() + text[1:], _place(folder)
+    return title or text[:1].upper() + text[1:], where
+
+
+def _words(name: str) -> list[str]:
+    return [word for word in re.split(r"[_\-\s]+", name) if word]
 
 
 def _place(folder: str) -> str:
@@ -243,7 +316,11 @@ def _place(folder: str) -> str:
 def reread(text: str) -> str:
     """Titre français (« Annonce : temps libre 3 (Partie) ») écrit par un autre joueur, dans la langue de celui-ci."""
     title, place = _split(text)
-    return (_again(title, _PHRASES.values()) or title) + (f" ({_again(place, _PLACES.values()) or place})" if place else "")
+    title = _again(title, (*_PHRASES.values(), *NAMES.values())) or title
+    name, states = _split(title)
+    if states:
+        title = f"{name} ({retold(states)})"
+    return title + (f" ({_again(place, (*_PLACES.values(), *_HELD.values())) or retold(place)})" if place else "")
 
 
 def _split(text: str) -> tuple[str, str]:

@@ -10,7 +10,7 @@ from ..core.sounds import Sound, duration, outline
 from ..i18n import tr
 from .player import SoundPlayer
 from .theme import COLORS
-from .widgets import hint_label, text_label
+from .widgets import hint_label, set_tip, text_label
 
 _POINTS = 240
 LEFT, RIGHT = 0, 1
@@ -23,7 +23,7 @@ class WaveView(QWidget):
 
     def __init__(self, colour: str, parent: QWidget | None = None, *, height: int = 64) -> None:
         super().__init__(parent)
-        self._colour = QColor(colour)
+        self._key = colour  # clé dans COLORS : elle suit les couleurs choisies par le joueur
         self._shape: list[float] = []
         self._seconds = 0.0
         self.span = 0.0  # durée représentée par toute la largeur
@@ -65,13 +65,14 @@ class WaveView(QWidget):
         top = [QPointF(length * i / _POINTS, middle - max(0.6, level * half)) for i, level in enumerate(self._shape)]
         bottom = [QPointF(point.x(), 2 * middle - point.y()) for point in reversed(top)]
         whole = QPolygonF(top + bottom)
-        painter.setBrush(QColor(self._colour).darker(190) if self.position is not None else self._colour)
+        colour = QColor(COLORS[self._key])
+        painter.setBrush(colour.darker(190) if self.position is not None else colour)
         painter.drawPolygon(whole)
         if self.position is not None:
             at = length * min(1.0, self.position / self._seconds)
             painter.save()
             painter.setClipRect(QRectF(0, 0, at, self.height()))
-            painter.setBrush(self._colour)
+            painter.setBrush(colour)
             painter.drawPolygon(whole)
             painter.restore()
             painter.fillRect(QRectF(at - 0.75, 2, 1.5, self.height() - 4), QColor(COLORS["text"]))
@@ -91,12 +92,12 @@ class SoundPair(QWidget):
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(4)
         self.names, self.notes, self.waves, self.buttons = [], [], [], []
-        for side, (name, colour) in enumerate(zip(self._defaults, (COLORS["dim"], COLORS["accent"]))):
+        for side, (name, colour) in enumerate(zip(self._defaults, ("dim", "accent"))):
             title, note = text_label(name, "headline", wrap=False), hint_label("", wrap=False)
             button = QPushButton("▶")
             button.setProperty("variant", "play")
             button.setFixedSize(44, 44)
-            button.setToolTip(tr("Écouter : {0}", name.lower()))
+            set_tip(button, tr("Écouter : {0}", name.lower()))
             wave = WaveView(colour, height=height)
             button.clicked.connect(lambda _on=False, side=side: self.toggle(side))
             wave.clicked.connect(lambda at, side=side: self.listen(side, at))
@@ -117,7 +118,7 @@ class SoundPair(QWidget):
         self.volume.setRange(0, 100)
         self.volume.setValue(round(100 * player.volume))
         self.volume.setFixedWidth(150)
-        self.volume.setToolTip(tr("Volume de l'écoute dans le logiciel. Il ne change rien en jeu."))
+        set_tip(self.volume, tr("Volume de l'écoute dans le logiciel. Il ne change rien en jeu."))
         row.addWidget(hint_label(tr("Volume d'écoute"), wrap=False))
         row.addWidget(self.volume)
         self.tip = hint_label("")

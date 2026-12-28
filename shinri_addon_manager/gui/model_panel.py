@@ -5,11 +5,10 @@ from __future__ import annotations
 from collections import Counter
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QResizeEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
-    QFrame,
     QHBoxLayout,
     QHeaderView,
     QStackedLayout,
@@ -21,26 +20,33 @@ from PySide6.QtWidgets import (
 
 from ..core.accessories import Choice
 from ..core.characters import Character, Outfit
+from ..core.environment import normalize_addons_dir
+from ..core.library import Holds
 from ..core.models import ModelInfo, ModelKind
 from ..core.replacements import ModelPlan, Replacement
+from ..core.reserve import Saved, Target
 from ..core.workshop_addon import OpenedAddon
 from ..i18n import counted, phrase, tr
 from .accessories_dialog import AccessoriesDialog
 from .context import AppContext
+from .figure_view import FigureView, figure_in_place, figure_of_addon, figure_of_game
 from .game import GameWatcher
+from .model_care import ModelCare
 from .replace_jobs import PlanResult, Workshop, apply_model_job, plan_model_job
 from .replace_widgets import SEE_IN_GAME, AddonLink, JobBar, Recap
-from .theme import COLORS, set_property
-from .widgets import Banner, FlowLayout, clear_layout, format_date, hint_label, make_button, section_label, text_label
+from .switch import Row, RowButton, SwitchActions, SwitchCard
+from .theme import COLORS
+from .widgets import Banner, FlowLayout, Segments, clear_layout, hint_label, make_button, section_label, set_tip
 from .workers import LatestTask
 
 START = (
     tr(
-        "Collez le lien d'un playermodel de Garry's Mod, puis cliquez sur « Analyser ».\n"
+        "Collez le lien d'un playermodel de Garry's Mod, ou cliquez sur « Déjà téléchargés… ».\n"
         "Ses modèles s'afficheront ici : vous choisirez celui que vous voulez."
     )
 )
 MAX_OTHERS = 200  # accessoires affichés en grisé : inutile d'en lister des milliers
+NEW, NOW = 0, 1  # modèle montré en 3D
 _COUNTED = {
     ModelKind.ARMS: (phrase("1 modèle de bras"), phrase("{0} modèles de bras")),
     ModelKind.NPC: (phrase("1 personnage non-joueur"), phrase("{0} personnages non-joueurs")),
@@ -49,78 +55,47 @@ _COUNTED = {
 }
 
 
-class CurrentModel(QFrame):
-    """Le modèle déjà en place pour ce personnage : il ne disparaît pas de la page quand on ferme le logiciel."""
-
-    reopen = Signal(object)  # Replacement : revoir les modèles de son addon
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setProperty("role", "card")
-        set_property(self, "tone", "on")
-        self._rows = QVBoxLayout(self)
-        self._rows.setContentsMargins(16, 12, 16, 12)
-        self._rows.setSpacing(10)
-        self.models: list[Replacement] = []
-        self.hide()
-
-    def show_models(self, models: list[Replacement]) -> None:
-        self.models = models
-        clear_layout(self._rows)
-        self.setVisible(bool(models))
-        same: dict[tuple[str, object], list[Replacement]] = {}
-        for replacement in models:
-            same.setdefault((replacement.model, replacement.origin), []).append(replacement)
-        for group in same.values():
-            self._rows.addLayout(self._row(group))
-
-    def _row(self, group: list[Replacement]) -> QHBoxLayout:
-        first = group[0]
-        row, texts = QHBoxLayout(), QVBoxLayout()
-        row.setSpacing(12)
-        texts.setSpacing(2)
-        badge = text_label(tr("●  Modèle en place"), "badge")
-        badge.setProperty("tone", "on")
-        texts.addWidget(badge)
-        texts.addWidget(text_label(first.model, "headline"))
-        texts.addWidget(hint_label(tr("{0} · {1} · depuis le {2}", first.origin.describe(), ", ".join(r.outfit for r in group), format_date(first.applied_at))))
-        row.addLayout(texts, 1)
-        if first.origin.workshop_id:
-            again = make_button(tr("Voir les modèles de cet addon"), "small", tooltip=tr("Pour choisir un autre modèle ou d'autres tenues, sans recoller le lien"))
-            again.setObjectName("reopen")
-            again.clicked.connect(lambda: self.reopen.emit(first))
-            row.addWidget(again, 0, Qt.AlignmentFlag.AlignVCenter)
-        return row
-
-
 class ModelPanel(QWidget):
     applied = Signal(object)  # Character
     spritesOffered = Signal(object)  # OpenedAddon : ses sprites peuvent servir dans l'autre vue
 
     def __init__(self, ctx: AppContext, game: GameWatcher, bar: JobBar, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.ctx, self._bar = ctx, bar
+        self.ctx, self._bar, self._game = ctx, bar, game
         self._character: Character | None = None
         self._addon: OpenedAddon | None = None
         self._plan: ModelPlan | None = None
         self._choices: dict[int, Choice] | None = None  # accessoires réglés par le joueur ; None : choix automatiques
         self._done = False  # le choix affiché vient d'être appliqué
         self._wanted = ""  # modèle à sélectionner dès que son addon sera ouvert
+        self._placed: list[Replacement] = []  # modèles en place pour ce personnage
         self._planner = LatestTask(ctx, self, delay=60)
         self._planner.done.connect(self._on_planned)
         self._build(game)
         ctx.busyChanged.connect(self._refresh_button)
         ctx.replacementsChanged.connect(self._update_plan)
+        game.loaded.connect(self._show_figure)
         self._update_plan()
 
     def _build(self, game: GameWatcher) -> None:
-        root = QVBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
+        whole = QVBoxLayout(self)
+        whole.setContentsMargins(0, 0, 0, 0)
+        whole.setSpacing(10)
+        columns = QHBoxLayout()
+        columns.setSpacing(14)
+        whole.addLayout(columns, 1)
+        root = QVBoxLayout()
         root.setSpacing(10)
-        self.current = CurrentModel()
-        self.current.reopen.connect(self._reopen)
+        columns.addLayout(root, 1)
+        columns.addWidget(self._build_figure())
+        self.current_label = section_label(tr("Vos modèles pour ce personnage"))
+        self.current_label.hide()
+        root.addWidget(self.current_label)
+        self.switches = SwitchActions(self.ctx, self, self._bar)
+        self.care = ModelCare(self.ctx, self, self._bar)
+        self.current = SwitchCard(self.switches)
         root.addWidget(self.current)
-        self.link = AddonLink(self.ctx, game, self._bar, tr("Lien Workshop du playermodel"))
+        self.link = AddonLink(self.ctx, game, self._bar, tr("Lien Workshop du playermodel"), Holds.PEOPLE)
         self.link.started.connect(self._forget_addon)
         self.link.opened.connect(self.use_addon)
         root.addWidget(self.link)
@@ -150,7 +125,7 @@ class ModelPanel(QWidget):
         self._stack.addWidget(self.empty)
         self._stack.addWidget(self.table)
         root.addWidget(host, 1)
-        self.sprites_button = make_button("", "link")
+        self.sprites_button = make_button("", "link", tooltip=tr("Passer aux sprites de procès, avec les images de ce même addon"))
         self.sprites_button.hide()
         root.addWidget(self.sprites_button)
 
@@ -163,13 +138,53 @@ class ModelPanel(QWidget):
         self._outfits_host.hide()
 
         self.banner = Banner()
-        root.addWidget(self.banner)
+        whole.addWidget(self.banner)
         self.recap = Recap()
-        root.addWidget(self.recap)
+        whole.addWidget(self.recap)
 
         self.table.itemSelectionChanged.connect(self._on_model)
         self.sprites_button.clicked.connect(lambda: self.spritesOffered.emit(self._addon))
         self.recap.confirmed.connect(self.apply)
+
+    # ------------------------------------------------------------------ aperçu en 3D
+
+    def _build_figure(self) -> QWidget:
+        """À droite, sur toute la hauteur : le personnage, avant et après."""
+        self.figure_side = QWidget()
+        column = QVBoxLayout(self.figure_side)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(6)
+        self.sight = Segments([tr("Nouveau"), tr("En jeu")], [tr("Le modèle que vous avez choisi dans la liste"), tr("Ce que l'on voit dans le jeu pour le moment")])
+        self.sight.changed.connect(lambda _index: self._show_figure())
+        column.addWidget(self.sight)
+        self.figure = FigureView(self.ctx)
+        column.addWidget(self.figure, 1)
+        self.figure_name = hint_label("")
+        self.figure_name.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        column.addWidget(self.figure_name)
+        return self.figure_side
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self.figure_side.setFixedWidth(max(190, min(360, round(self.width() * 0.34))))
+
+    def _show_figure(self) -> None:
+        """Le modèle choisi ; sinon celui que l'on voit en jeu."""
+        info, character, catalog = self.model, self._character, self._game.catalog
+        self.sight.setVisible(info is not None and character is not None)
+        self.figure_side.setVisible(info is not None or character is not None)
+        if catalog is None or (info is None and character is None):
+            self.figure.show_figure(None)
+        elif info is not None and self._addon is not None and (character is None or self.sight.current == NEW):
+            choices = self._plan.choices if self._plan is not None and self._plan.model is info else self._choices
+            self.figure.show_figure(figure_of_addon(self._addon, info, catalog.game), choices)
+            self.figure_name.setText(info.name)
+        elif self._placed and (addons := normalize_addons_dir(self.ctx.settings.shinri_addons_dir)) is not None:
+            self.figure.show_figure(figure_in_place(self._placed[0], addons, catalog.game))
+            self.figure_name.setText(tr("En jeu : {0}", self._placed[0].model))
+        elif character is not None:
+            self.figure.show_figure(figure_of_game(character.base.model, catalog.game))
+            self.figure_name.setText(tr("Modèle d'origine"))
 
     # ------------------------------------------------------------------ choix
 
@@ -181,6 +196,7 @@ class ModelPanel(QWidget):
         outfits = character.outfits if character is not None else ()
         for outfit in outfits:
             box = QCheckBox(outfit.name)
+            set_tip(box, tr("Cochez pour que cette tenue prenne aussi le nouveau modèle"))
             box.setProperty("outfit", outfit.id)
             box.setChecked(True)
             box.toggled.connect(self._on_choice)
@@ -189,12 +205,30 @@ class ModelPanel(QWidget):
         self._outfits_host.setVisible(len(outfits) > 1)
         self._on_choice()
 
-    def set_current(self, models: list[Replacement]) -> None:
-        """Modèles en place pour ce personnage, lus dans le dossier du jeu."""
-        if models != self.current.models:
-            self.current.show_models(models)
-            if self._addon is None and not self._done:
-                self._update_plan()
+    def set_current(self, models: list[Replacement], saved: list[Saved]) -> None:
+        """Modèles de ce personnage : ceux du jeu, et ceux que le joueur a désactivés. Ils ne disparaissent pas de la page quand
+        on ferme le logiciel."""
+        same: dict[tuple[str, object], list[Replacement]] = {}
+        for replacement in models:
+            same.setdefault((replacement.model, replacement.origin), []).append(replacement)
+        self._placed = list(models)
+        rows = [self._row_of(group, Target(tuple(r.folder for r in group)), group[0].applied_at) for group in same.values()]
+        self.current.show_rows(rows + [self._row_of(one.models, one.id, one.saved_at) for one in saved])
+        self.current_label.setVisible(bool(self.current.rows))
+        if self._addon is None and not self._done:
+            self._update_plan()
+        self._show_figure()
+
+    def _row_of(self, group: list[Replacement], key: Target | str, date: str) -> Row:
+        first, buttons = group[0], []
+        if isinstance(key, Target):
+            buttons += self.care.buttons(group)
+            if first.origin.workshop_id:
+                buttons.append(RowButton(
+                    tr("Voir les modèles de cet addon"), tr("Pour choisir un autre modèle ou d'autres tenues, sans recoller le lien"), "extra",
+                    lambda: self._reopen(first),
+                ))
+        return Row(first.model, [first.origin.describe(), ", ".join(r.outfit for r in group)], key, date, buttons)
 
     def _reopen(self, replacement: Replacement) -> None:
         if not self.ctx.busy:
@@ -232,7 +266,7 @@ class ModelPanel(QWidget):
         self.table.blockSignals(False)
         self._stack.setCurrentIndex(1 if addon.models.models else 0)
         self.models_label.setText(tr("Modèle à utiliser — « {0} »", addon.title))
-        self.sprites_button.setText(tr("Cet addon contient aussi {0} sprite(s) de procès : les utiliser", addon.sprites))
+        self.sprites_button.setText(tr("Cet addon contient aussi {0} sprite{0||s} de procès : {0|l'utiliser|les utiliser}", addon.sprites))
         self.sprites_button.setVisible(bool(addon.sprites))
         if not usable:
             self.empty.setText(tr("Cet addon ne contient aucun modèle 3D."))
@@ -285,7 +319,9 @@ class ModelPanel(QWidget):
     def _on_choice(self) -> None:
         self._done = False
         self.banner.hide()
+        self.sight.mark(NEW)  # ce que l'on vient de choisir
         self._update_plan()
+        self._show_figure()
 
     def _update_plan(self) -> None:
         self._plan = None
@@ -294,10 +330,9 @@ class ModelPanel(QWidget):
         if self._done:
             return  # le bilan reste affiché jusqu'au prochain choix
         if self._addon is None:
-            names = list(dict.fromkeys(r.model for r in self.current.models))
             self.recap.show_hint(
-                tr("« {0} » est en place. Pour en changer, collez le lien d'un autre playermodel.", names[0]) if names
-                else tr("Commencez par le lien du playermodel que vous voulez voir en jeu.")
+                tr("« {0} » est en place. Pour en changer, choisissez un autre addon.", self._placed[0].model) if self._placed
+                else tr("Commencez par choisir l'addon du playermodel que vous voulez voir en jeu.")
             )
         elif info is None:
             usable = bool(self._addon.models.usable)
@@ -314,6 +349,7 @@ class ModelPanel(QWidget):
             self.recap.show_hint(result.error)
             return
         self._plan = plan = result.plan
+        self._show_figure()
         title = tr("Modification en attente : {0}{1}", plan.headline[0].lower(), plan.headline[1:])
         self.recap.show_plan(title, plan.details(), plan.issues, tr("Appliquer les changements"))
         if plan.accessories:
@@ -322,7 +358,10 @@ class ModelPanel(QWidget):
 
     def _accessories_dialog(self, plan: ModelPlan) -> AccessoriesDialog:
         outfits = [(o.name, plan.switches.get(o.id, [])) for o in plan.outfits]
-        return AccessoriesDialog(plan.model.name, plan.character.name, plan.accessories, outfits, plan.choices, parent=self.window())
+        return AccessoriesDialog(
+            plan.model.name, plan.character.name, plan.accessories, outfits, plan.choices, parent=self.window(), ctx=self.ctx,
+            figure=figure_of_addon(self._addon, plan.model, self._game.catalog.game) if self._addon is not None and self._game.catalog else None,
+        )
 
     def choose_accessories(self) -> None:
         if self._plan is None or self.ctx.busy:
@@ -345,6 +384,7 @@ class ModelPanel(QWidget):
 
     def _on_applied(self, plan: ModelPlan, _done: list[Replacement]) -> None:
         self._done = True
+        self.sight.mark(NOW)
         self.recap.show_done(tr("Actif : {0} utilise maintenant « {1} »", plan.character.name, plan.model.name), SEE_IN_GAME)
         self.ctx.replacementsChanged.emit()
         self.applied.emit(plan.character)

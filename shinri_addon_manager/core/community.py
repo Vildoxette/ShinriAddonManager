@@ -24,7 +24,7 @@ MAX_SIZE = 80 * 1024 * 1024
 MAX_MEMBERS = 60  # packs d'une collection
 
 _CHARACTER = {"modele": phrase("Modèle 3D"), "sprites": phrase("Expressions de procès"), "interruption": phrase("Visuel d'interruption")}
-CATEGORIES = (*_CHARACTER, *(kind.value for kind in Kind))
+CATEGORIES = (*_CHARACTER, *(kind.value for kind in Kind if kind is not Kind.PROPS))  # celles que le serveur connaît
 REASONS = {
     "illegal": tr("Contenu illégal"), "choquant": tr("Contenu choquant"), "droits": tr("Utilise une création sans autorisation"),
     "tromperie": tr("Ne correspond pas à sa description"), "ne_marche_pas": tr("Ne fonctionne pas"), "autre": tr("Autre raison"),
@@ -110,7 +110,7 @@ class Card:
         """« Chihiro Fujisaki · Expressions de procès, Voix de Monokuma ». Pour une collection : « Collection de 4 packs »."""
         if self.collection:
             return tr("Collection de {0} packs", self.count)
-        people = ", ".join(map(shown_person, self.characters[:2])) + (tr(" et {0} autre(s)", len(self.characters) - 2) if len(self.characters) > 2 else "")
+        people = ", ".join(map(shown_person, self.characters[:2])) + (tr(" et {0} autre{0||s}", len(self.characters) - 2) if len(self.characters) > 2 else "")
         kinds = ", ".join(category(k) for k in self.kinds[:3]) + ("…" if len(self.kinds) > 3 else "")
         return " · ".join(t for t in (people, kinds) if t)
 
@@ -206,7 +206,8 @@ def _described(pack: Pack, size: int, sha256: str, previews: int) -> dict[str, A
             kind = "interruption" if slot is not None and slot.kind == "ct_argue" else "sprites"
             title = slot.label if slot is not None else item.slot
         else:
-            kind, resource = kind_of(item.path).value, Resource.of(item.path)
+            kind, resource = kind_of(item.path), Resource.of(item.path)
+            kind = (Kind.ITEMS if kind is Kind.PROPS else kind).value  # le serveur n'a qu'une rubrique pour les objets
             title = f"{resource.title} ({resource.place})" if resource.place else resource.title
         kinds.append(kind)
         people += [item.character_name] if item.character_name else []

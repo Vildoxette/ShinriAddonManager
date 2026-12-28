@@ -7,7 +7,7 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QTimer, Signal
 
 from ..core.config import Settings, SettingsStore
 from ..core.game_files import Catalog
@@ -47,6 +47,10 @@ class AppContext(QObject):
         self.pages = SteamPages(store.data_dir / "steam_pages.json", fetch or fetch_pages)
         self.catalog: tuple[object, Catalog] | None = None  # personnages et fichiers du jeu, lus par GameWatcher
         self._segmenter: Segmenter | None = None
+        self._later = QTimer(self)
+        self._later.setSingleShot(True)
+        self._later.setInterval(400)
+        self._later.timeout.connect(self._save_settings)
 
     @property
     def data_dir(self) -> Path:
@@ -91,10 +95,23 @@ class AppContext(QObject):
         """Copie indépendante, confiée au thread de travail (l'interface peut modifier les originaux)."""
         return copy.deepcopy(self.settings)
 
-    def remember(self, **preferences: object) -> None:
-        """Retient des préférences sans relancer les vérifications liées aux chemins."""
+    def remember(self, *, soon: bool = False, **preferences: object) -> None:
+        """Retient des préférences sans relancer les vérifications liées aux chemins. ``soon`` : pour un curseur qu'on déplace,
+        le fichier n'est écrit qu'une fois le geste terminé."""
         for name, value in preferences.items():
             setattr(self.settings, name, value)
+        if soon:
+            self._later.start()
+        else:
+            self._save_settings()
+
+    def flush(self) -> None:
+        """Écrit ce qui attendait encore (fermeture du logiciel)."""
+        if self._later.isActive():
+            self._save_settings()
+
+    def _save_settings(self) -> None:
+        self._later.stop()
         try:
             self.settings_store.save(self.settings)
         except OSError as exc:  # confort seulement : l'application continue avec le réglage choisi

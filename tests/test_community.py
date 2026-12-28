@@ -230,6 +230,11 @@ def test_interruptions(screen, server, published):
     tab.refresh()
     screen.settle()
     assert "Connexion" in tab.empty.text() and not tab.cards
+    assert tab.again.isVisible() and not tab.previous.isVisible() and not tab.next.isVisible()
+    server.offline = False
+    tab.again.click()
+    screen.settle()
+    assert published in tab.cards and not tab.again.isVisible() and not tab.empty.isVisible()
 
 
 # --------------------------------------------------------------------------- partager un élément, ou une collection
@@ -389,7 +394,7 @@ def test_compose_a_collection_from_published_packs(screen, server, collected):
     screen.answers = [lambda dialog: sheets.append((len(dialog.members), [x.text() for x in dialog.findChildren(QLabel)])) or False]
     tab.open(made.id)
     screen.settle()
-    assert sheets[0][0] == 1 and any("1 pack(s) de cette collection ont été retirés" in text for text in sheets[0][1])
+    assert sheets[0][0] == 1 and any("1 pack de cette collection a été retiré" in text for text in sheets[0][1])
 
 
 @pytest.mark.skipif(bool(REAL), reason="réglage du serveur")

@@ -24,11 +24,13 @@ from shinri_addon_manager.core.priority import is_replacement  # noqa: E402
 from shinri_addon_manager.core.replacements import Origin  # noqa: E402
 from shinri_addon_manager.core.reporter import CancelToken  # noqa: E402
 from shinri_addon_manager.core.resource_builder import Fit, ResourceBuilder, ResourceOrder, ResourceSource  # noqa: E402
+from shinri_addon_manager.core.resource_names import describe, reread  # noqa: E402
 from shinri_addon_manager.core.resources import Kind, build_index, kind_of  # noqa: E402
 from shinri_addon_manager.core.sounds import convert, duration, matching_gain, read_sound, resampled, without_tags  # noqa: E402
 from shinri_addon_manager.core.vtf import decode_file, read_info  # noqa: E402
 
 from . import gamekit as kit  # noqa: E402
+from .test_i18n import speaking  # noqa: E402
 
 MINE = Origin("mon fichier")
 
@@ -74,6 +76,59 @@ def test_index_lists_real_files_by_category(game):
     assert kind_of("materials/models/danganronpa/monokuma/body.vtf") is Kind.TEXTURES  # une image n'est jamais une voix
     assert kind_of("sound/dro/st_monokuma_rire.mp3") is Kind.VOICE
     assert not any("spawnicons" in p or p.endswith("_n.vtf") or "sprites/characters" in p for p in kinds)
+
+
+JABBERWOCK = {
+    "sound/dro/voice/jabberwock/st_monokuma_jb_broadcast_new_island.mp3": (Kind.VOICE, "Annonce : nouvelle île", "Île Jabberwock"),
+    "sound/dro/voice/en/jabberwock/st_monokuma_jb_happyend_win.mp3": (Kind.VOICE, "Fin heureuse : réussie", "Île Jabberwock (voix anglaise)"),
+    "sound/dro/vehicles/tractor01_horn.wav": (Kind.SOUND, "Tracteur : klaxon", "Véhicules"),
+    "sound/dro/vehicles/streams/scooter/throttle_1.wav": (Kind.SOUND, "Throttle 1", "Véhicules › streams › scooter"),
+    "sound/glide/horns/car_horn_light_1.wav": (Kind.SOUND, "Car horn light 1", "Véhicules › horns"),
+    "materials/dro/dr2/models/entities/echokey_diffuse.vtf": (Kind.ITEMS, "Echokey diffuse", "Île Jabberwock › entities"),
+    "materials/dro/models/vehicles/golfcar/golfcar_paint.vtf": (Kind.TEXTURES, "Golfcar paint", "Véhicules › golfcar"),
+    "materials/dro/dr2/beach/sand_01.vtf": (Kind.TEXTURES, "Sand 01", "Île Jabberwock › beach"),
+    "materials/carte_inconnue/mur.vtf": (Kind.TEXTURES, "Mur", "carte inconnue"),  # dossier d'une carte à venir
+    "materials/carte_inconnue/panneau.png": (Kind.OTHER, "Panneau", "carte inconnue"),
+}
+
+
+ITEMS = {
+    "materials/dro/icons/semi_real/weapon_axe_2_bloody.vtf": ("Hache 2 (sang)", "Icônes des objets"),
+    "materials/dro/icons/semi_real/equip_gloves_3_broken_tar.png": ("Gants 3 (déchiré, goudron)", "Icônes des objets"),
+    "materials/dro/icons/semi_real/evidence_10.vtf": ("Indice 10", "Icônes des objets"),
+    "materials/dro/icons/semi_real/weapon_new_thing_4.vtf": ("Weapon new thing 4", "Icônes des objets"),  # objet à venir
+    "models/weapons/tfa_nmrih/v_me_axe_fire.mdl": ("Hache d'incendie", "Dans vos mains"),
+    "models/weapons/tfa_nmrih/w_fa_m16a4_carryhandle.mdl": ("M16A4 (poignée)", "Vu par les autres"),
+    "models/dro/dr2/entities/echokey.mdl": ("Clé d'écho", "Île Jabberwock"),
+    "models/dro/items/key_02/key_02.mdl": ("Clé 2", "Objets › key 02"),
+    "models/dro/props/f4_cryopod.mdl": ("F4 cryopod", "Décor"),
+    "sound/dro/other/axe_hit.wav": ("Axe hit", "Divers"),  # ces noms ne valent que pour les objets eux-mêmes
+}
+
+
+@pytest.mark.parametrize("path, expected", ITEMS.items())
+def test_items_have_the_names_of_the_game(path, expected):
+    assert describe(path) == expected
+    with speaking("en"):
+        wanted = describe(path)
+        assert reread(f"{expected[0]} ({expected[1]})") == f"{wanted[0]} ({wanted[1]})"
+
+
+def test_names_in_other_languages():
+    with speaking("en"):
+        assert describe("materials/dro/icons/semi_real/weapon_axe_2_bloody.vtf") == ("Axe 2 (blood)", "Item icons")
+    with speaking("ru"):
+        assert describe("models/weapons/tfa_nmrih/w_me_fubar.mdl")[0] == "Монтировка-гвоздодёр"
+
+
+def test_what_the_island_update_brought_is_sorted_and_named(game):
+    plane = "sound/glide/helicopters/rotor.wav"  # « Glide » contient aussi des hélicoptères, que le jeu n'utilise pas
+    game.steam.add_gma("3865021663", {path: b"x" for path in (*JABBERWOCK, plane)}, title="Islands Map Content @ ST")
+    index = build_index(load_catalog([game.steam.workshop], game.addons.parent)[1], game.addons.parent)
+    for path, expected in JABBERWOCK.items():
+        found = index.get(path)
+        assert found is not None and (found.kind, found.title, found.place) == expected
+    assert index.get(plane) is None and [r.path for r in index.find("jabberwock annonce")] == [next(iter(JABBERWOCK))]
 
 
 def test_search(game):

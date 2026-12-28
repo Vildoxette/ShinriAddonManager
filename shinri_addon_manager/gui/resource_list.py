@@ -4,21 +4,22 @@ from __future__ import annotations
 
 from typing import Callable
 
-from PySide6.QtCore import QAbstractListModel, QModelIndex, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QImage, QMouseEvent, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QListView, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QWidget
+from PySide6.QtCore import QAbstractListModel, QModelIndex, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QImage, QMouseEvent, QPainter, QPen, QPolygonF, QResizeEvent
+from PySide6.QtWidgets import QListView, QListWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QWidget
 
 from ..core.resources import Kind, Resource
 from ..i18n import tr
 from .pictures import NEUTRAL, fill_pane
 from .theme import COLORS, picture_icon
 
-ROW, TILE = 56, 122
+ROW, TILE = 56, 110  # TILE : largeur ordinaire d'une vignette, ajustée pour en mettre au moins deux côte à côte
+KEPT = 300  # vignettes gardées en mémoire : au-delà, celles que l'on n'a pas vues depuis le plus longtemps s'en vont
 _LABEL = 36
-STATES = {"wait": (tr("En attente"), COLORS["amber"]), "on": (tr("Actif"), COLORS["ok"])}
+STATES = {"wait": (tr("En attente"), "amber"), "on": (tr("Actif"), "ok")}  # libellé, clé dans COLORS
 _ICONS = {
     Kind.MUSIC: "musiques", Kind.VOICE: "voix", Kind.SOUND: "sons", Kind.HUD: "hud", Kind.TRIAL: "proces", Kind.ITEMS: "objets",
-    Kind.MENUS: "menus", Kind.EMOTES: "emotes", Kind.EFFECTS: "effets", Kind.TEXTURES: "textures", Kind.OTHER: "autres",
+    Kind.PROPS: "modeles", Kind.MENUS: "menus", Kind.EMOTES: "emotes", Kind.EFFECTS: "effets", Kind.TEXTURES: "textures", Kind.OTHER: "autres",
 }
 
 
@@ -26,12 +27,26 @@ def icon_of(kind: Kind) -> str:
     return _ICONS[kind]
 
 
+class KindList(QListWidget):
+    """Les rubriques. Quand la hauteur manque, elles se resserrent : toutes restent visibles sans défiler."""
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self.spread()
+
+    def spread(self) -> None:
+        if self.count():
+            height = max(30, min(40, self.height() // self.count()))
+            for row in range(self.count()):
+                self.item(row).setSizeHint(QSize(0, height))
+
+
 class ResourceModel(QAbstractListModel):
     def __init__(self, state: Callable[[str], str], parent: QWidget | None = None) -> None:
         """``state`` : chemin → « wait », « on » ou « »."""
         super().__init__(parent)
         self.rows: list[Resource] = []
-        self.images: dict[str, QImage] = {}
+        self.images: dict[str, QImage] = {}  # de la moins à la plus récemment vue
         self.state = state
         self.playing = ""
 
@@ -51,6 +66,19 @@ class ResourceModel(QAbstractListModel):
         self.rows = rows
         self.endResetModel()
 
+    def image(self, path: str) -> QImage | None:
+        """Vignette de cette ressource, si elle est prête."""
+        found = self.images.pop(path, None)
+        if found is not None:
+            self.images[path] = found
+        return found
+
+    def keep(self, path: str, image: QImage) -> None:
+        self.images.pop(path, None)
+        self.images[path] = image
+        while len(self.images) > KEPT:
+            del self.images[next(iter(self.images))]
+
     def row_of(self, path: str) -> int:
         return next((row for row, resource in enumerate(self.rows) if resource.path == path), -1)
 
@@ -68,7 +96,8 @@ class _Painter(QStyledItemDelegate):
         self._view = view
 
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:  # noqa: N802
-        return QSize(TILE + 16, TILE + _LABEL + 16) if self._view.tiles else QSize(200, ROW)
+        side = self._view.tile
+        return QSize(side + 16, side + _LABEL + 16) if self._view.tiles else QSize(200, ROW)
 
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
         painter.save()
@@ -85,8 +114,8 @@ class _Painter(QStyledItemDelegate):
         painter.restore()
 
     def _picture(self, painter: QPainter, frame: QRectF, resource: Resource) -> None:
-        image = self._view.resources.images.get(resource.path)
-        if resource.picture:
+        image = self._view.resources.image(resource.path)
+        if resource.drawn:
             painter.save()
             fill_pane(painter, frame, NEUTRAL)
             painter.restore()
@@ -94,7 +123,7 @@ class _Painter(QStyledItemDelegate):
             zoom = min(frame.width() / image.width(), frame.height() / image.height(), 2.0)
             width, height = image.width() * zoom, image.height() * zoom
             painter.drawImage(QRectF(frame.center().x() - width / 2, frame.center().y() - height / 2, width, height), image)
-        elif resource.picture and image is None:
+        elif resource.drawn and image is None:
             painter.setPen(QColor(COLORS["dim"]))
             painter.drawText(frame, Qt.AlignmentFlag.AlignCenter, "…")
         elif not resource.sound:
@@ -105,7 +134,7 @@ class _Painter(QStyledItemDelegate):
         state = self._view.resources.state(resource.path)
         if state not in STATES:
             return 0.0
-        text, color = STATES[state]
+        text, color = STATES[state][0], COLORS[STATES[state][1]]
         font = QFont(option.font)
         font.setPixelSize(11)
         font.setBold(True)
@@ -124,7 +153,8 @@ class _Painter(QStyledItemDelegate):
         return width
 
     def _tile(self, painter: QPainter, option: QStyleOptionViewItem, resource: Resource, area: QRectF, chosen: bool) -> None:
-        frame = QRectF(area.center().x() - TILE / 2, area.top() + 4, TILE, TILE)
+        side = self._view.tile
+        frame = QRectF(area.center().x() - side / 2, area.top() + 4, side, side)
         self._picture(painter, frame, resource)
         painter.setPen(QPen(QColor(COLORS["accent_hover"] if chosen else COLORS["line"]), 2 if chosen else 1))
         painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -179,6 +209,7 @@ class ResourceView(QListView):
     def __init__(self, state: Callable[[str], str], parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.tiles = False
+        self.tile = TILE
         self.resources = ResourceModel(state, self)
         self.setModel(self.resources)
         self.setItemDelegate(_Painter(self))
@@ -230,19 +261,26 @@ class ResourceView(QListView):
     def _ask_images(self) -> None:
         if not self.isVisible() or not self.resources.rows:
             return
-        inside = self.viewport().rect().adjusted(6, 6, -6, 0)
-        first = self.indexAt(inside.topLeft())
-        step = (TILE + 16, TILE + _LABEL + 16) if self.tiles else (inside.width() + 12, ROW)
-        across = max(1, inside.width() // step[0])
-        start = first.row() if first.isValid() else 0
-        count = across * (inside.height() // step[1] + 3)
-        wanted = [r.path for r in self.resources.rows[max(0, start - across) : start + count] if r.picture]
+        rows, bottom = self.resources.rows, self.viewport().height()
+        # Le haut de la liste peut tomber entre deux rangées de vignettes : on cherche un peu plus bas.
+        below = (self.indexAt(QPoint(10, down)) for down in range(6, self.tile + _LABEL + 40, 8))
+        start = end = next((index.row() for index in below if index.isValid()), 0)
+        while end < len(rows) and self.visualRect(self.resources.index(end)).top() < bottom:
+            end += 1
+        ahead = max(2, (end - start) // 2)  # de quoi défiler un peu sans attendre
+        wanted = [r.path for r in rows[max(0, start - ahead) : end + ahead] if r.drawn]
         missing = [path for path in wanted if path not in self.resources.images]
         if missing:
             self.imagesWanted.emit(missing)
 
     def resizeEvent(self, event) -> None:  # noqa: N802, ANN001
         super().resizeEvent(event)
+        # Place de la barre de défilement comprise, qu'elle soit là ou non : sinon elle apparaîtrait et disparaîtrait sans fin.
+        room = self.width() - 2 * self.frameWidth() - self.verticalScrollBar().sizeHint().width() - 8  # Qt garde quelques points pour lui
+        side = max(80, min(TILE + 30, room // max(2, room // (TILE + 16)) - 16))
+        if side != self.tile:
+            self.tile = side
+            self.scheduleDelayedItemsLayout()
         self.request_images()
 
     def showEvent(self, event) -> None:  # noqa: N802, ANN001

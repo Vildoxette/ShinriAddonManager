@@ -26,7 +26,7 @@ from ..core.sprite_builder import load_preview
 from ..core.workshop_addon import OpenedAddon, open_addon
 from ..i18n import tr
 from .replace_jobs import Workshop
-from .theme import COLORS
+from .palette import ORIGINAL
 from .workers import Job
 
 log = logging.getLogger("sam.gui")
@@ -296,7 +296,7 @@ def encoded(image: QImage, *, limit: int = 1_500_000) -> bytes:
     """Aperçu léger : JPG, sur le fond sombre du logiciel si l'image est transparente."""
     image = shrink(image, PREVIEW_SIDE)
     opaque = QImage(image.size(), QImage.Format.Format_RGB32)
-    opaque.fill(QColor(COLORS["panel"]))
+    opaque.fill(QColor(ORIGINAL["panel"]))
     painter = QPainter(opaque)
     painter.drawImage(0, 0, image)
     painter.end()
@@ -316,7 +316,7 @@ def cover(images: list[QImage], width: int = 900, height: int = 506) -> QImage |
     if not images:
         return None
     out = QImage(width, height, QImage.Format.Format_RGB32)
-    out.fill(QColor(COLORS["panel"]))
+    out.fill(QColor(ORIGINAL["panel"]))
     painter = QPainter(out)
     painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
     share = width / len(images)
@@ -329,7 +329,7 @@ def cover(images: list[QImage], width: int = 900, height: int = 506) -> QImage |
         painter.drawImage(QRectF(area.center().x() - w / 2, max(0.0, (height - h) / 2) if h < height else 0.03 * height, w, h), image)
         painter.restore()
         if number:
-            painter.fillRect(QRectF(area.left() - 2, 0, 4, height), QColor(COLORS["accent"]))
+            painter.fillRect(QRectF(area.left() - 2, 0, 4, height), QColor(ORIGINAL["accent"]))
     painter.end()
     return out
 

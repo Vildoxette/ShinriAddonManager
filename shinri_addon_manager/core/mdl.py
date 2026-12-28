@@ -251,6 +251,12 @@ def physics_bones(phy: bytes) -> list[str]:
     return [m[1].decode("latin-1") for m in names if m]
 
 
+def same_collisions(original: bytes, model: Model) -> bytes | None:
+    """Collisions d'un objet d'un seul bloc, raccordées au nouveau modèle. None s'il est fait de plusieurs pièces articulées."""
+    solids = struct.unpack_from("<i", original, 8)[0] if len(original) >= 16 else 0
+    return original[:12] + struct.pack("<i", model.checksum) + original[16:] if solids == 1 else None
+
+
 def fit_physics(original: bytes, model: Model) -> bytes | None:
     """Squelette physique du personnage d'origine, raccordé au nouveau modèle.
 

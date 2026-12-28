@@ -89,7 +89,9 @@ def test_open_apply_and_remove(screen, pack):
     screen.answers = [accept]
     screen.window.open_pack(pack)
     screen.settle()
-    assert set(screen.active) == {kit.MUSIC, kit.PANEL} and "appliqué" in page.banner.label.text()
+    assert set(screen.active) == {kit.MUSIC, kit.PANEL} and "appliqué" in screen.window.share_tab.banner.label.text()
+    screen.window.share_tab.banner.action.click()  # « Voir mes modifications »
+    assert screen.window.tabs.currentWidget() is page
     assert page.installed[0].title == "Procès rouge" and "packs" in page.cards
     page.findChild(QPushButton, f"remove:{opened.pack.id}").click()
     screen.settle()
@@ -149,7 +151,7 @@ def test_damaged_pack_is_explained(screen, tmp_path):
     path.write_bytes(b"rien")
     screen.window.open_pack(path)
     screen.settle()
-    assert "pas un pack" in screen.window.replacements_tab.banner.label.text()
+    assert "pas un pack" in screen.window.share_tab.banner.label.text()
 
 
 def test_double_click_reaches_the_open_window(qapp, tmp_path):  # noqa: F811
@@ -233,10 +235,12 @@ def test_share_by_code_then_paste_it(screen, tmp_path):
     assert pump(screen.qapp, lambda: not screen.answers)
     screen.settle()
     assert set(screen.active) == {kit.VOICE} and page.installed[0].title == "Voix de Yuma"
+    desk = screen.window.share_tab
+    assert screen.window.tabs.currentWidget() is desk and "appliqué" in desk.banner.label.text() and desk.btn_packs.text() == "1 pack installé"
     screen.answers = [lambda dialog: dialog.edit.setPlainText(codes[0][:-4]) or True]
-    page.btn_code.click()
+    desk.btn_code.click()
     screen.settle()
-    assert "incomplet" in page.banner.label.text() and set(screen.active) == {kit.VOICE}
+    assert "incomplet" in desk.banner.label.text() and set(screen.active) == {kit.VOICE}
 
 
 def _pick_addon(screen, dialog, addon: str) -> bool:  # noqa: ANN001
@@ -271,7 +275,7 @@ def test_make_a_collection_without_publishing(screen, pack, tmp_path, monkeypatc
     screen.window.tabs.setCurrentWidget(page)
     screen.settle()
     screen.answers = [compose]
-    page.btn_collect.click()
+    screen.window.share_tab.btn_collect.click()
     assert pump(screen.qapp, lambda: not screen.answers)
     screen.settle()
     screen.tab.restore([kit.PANEL])
@@ -285,7 +289,7 @@ def test_make_a_collection_without_publishing(screen, pack, tmp_path, monkeypatc
     screen.window.open_pack(target.with_name("Mes packs.shinripack"))
     assert pump(screen.qapp, lambda: not screen.answers)
     screen.settle()
-    assert "Collection « Mes packs »" in page.banner.label.text() and set(screen.active) == {kit.MUSIC, kit.PANEL}
+    assert "Collection « Mes packs »" in screen.window.share_tab.banner.label.text() and set(screen.active) == {kit.MUSIC, kit.PANEL}
     assert {p.collection_title for p in page.installed} == {"Mes packs"} and len(page.installed) == 2
 
 

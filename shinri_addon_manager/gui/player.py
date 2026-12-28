@@ -60,6 +60,32 @@ class CommandOutput:
         self._process = None
 
 
+class _Listening(QObject):
+    """Prévient la musique d'ambiance qu'on écoute un son, où que ce soit dans le logiciel."""
+
+    changed = Signal(bool)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._players: set[int] = set()
+
+    def note(self, player: object, on: bool) -> None:
+        self._set(id(player), on)
+
+    def forget(self, key: int) -> None:
+        """Fenêtre fermée pendant l'écoute."""
+        self._set(key, False)
+
+    def _set(self, key: int, on: bool) -> None:
+        before = bool(self._players)
+        (self._players.add if on else self._players.discard)(key)
+        if before != bool(self._players):
+            self.changed.emit(not before)
+
+
+listening = _Listening()
+
+
 def _output() -> Output:
     return WindowsOutput() if sys.platform == "win32" else CommandOutput()
 
@@ -83,6 +109,7 @@ class SoundPlayer(QObject):
         self._timer = QTimer(self)
         self._timer.setInterval(_TICK_MS)
         self._timer.timeout.connect(self._tick)
+        self.destroyed.connect(lambda _object, key=id(self): listening.forget(key))
 
     @property
     def position(self) -> float:
@@ -99,6 +126,7 @@ class SoundPlayer(QObject):
             self.stop()
             return
         self.key, self._sound, self._start = key, sound, start
+        listening.note(self, True)
         self._clock.start()
         self._timer.start()
         self.changed.emit()
@@ -125,6 +153,7 @@ class SoundPlayer(QObject):
         self.silence()
         self._timer.stop()
         self.key = self._sound = None
+        listening.note(self, False)
         self.changed.emit()
 
     def set_volume(self, volume: float) -> None:

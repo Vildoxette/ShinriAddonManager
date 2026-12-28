@@ -44,6 +44,7 @@ class InstalledAddon:
     source_mtime: int = 0
     tool_version: str = ""
     warnings: list[str] = field(default_factory=list)
+    parked_dir: str = ""  # désactivé : dossier où attendent ses fichiers. ``install_dir`` reste sa place dans « addons »
 
     def to_dict(self) -> dict:
         return {f.name: getattr(self, f.name) for f in fields(self)}
@@ -65,6 +66,15 @@ class InstalledAddon:
             elif isinstance(value, type(default)) and not isinstance(value, bool):
                 setattr(record, f.name, value)
         return record
+
+    @property
+    def disabled(self) -> bool:
+        return bool(self.parked_dir)
+
+    @property
+    def location(self) -> Path:
+        """Où se trouvent ses fichiers en ce moment."""
+        return Path(self.parked_dir or self.install_dir)
 
     @property
     def display_title(self) -> str:

@@ -29,6 +29,7 @@ from ..constants import (
     GMOD_APP_ID,
     SHINRI_BASE_IDS,
     STAGING_MARKER,
+    PARKED_DIR_NAME,
     WORK_DIR_NAME,
     WORK_PREFIX,
 )
@@ -199,7 +200,9 @@ class UninstallResult:
 
 
 @dataclass
-class PriorityResult:
+class ChangeResult:
+    """Priorité changée, addon désactivé ou réactivé."""
+
     workshop_id: str
     ok: bool
     message: str
@@ -289,6 +292,24 @@ def recover_interrupted_installs(addons_dir: Path, quarantine_dir: Path | None =
         except OSError as exc:
             messages.append(tr("Nettoyage impossible pour « {0} » : {1}", entry.name, describe_oserror(exc, path)))
     return messages
+
+
+def _parking(home: Path) -> Path:
+    """Dossier où attendent les addons désactivés : à côté du vrai « addons », même si celui-ci est un raccourci vers un autre disque."""
+    return Path(os.path.realpath(home.parent)).parent / PARKED_DIR_NAME
+
+
+def settle_parked(store: InstallStore) -> None:
+    """Arrêt brutal pendant qu'un addon changeait de place : l'historique suit ce qui se trouve vraiment sur le disque."""
+    for record in store.all():
+        home, manifest = Path(record.install_dir), store.read_manifest(record.workshop_id)
+        if manifest is None:
+            continue
+        waiting = _parking(home) / home.name
+        if record.disabled and not record.location.is_dir() and home.is_dir():
+            store.put(replace(record, parked_dir=""), manifest)
+        elif not record.disabled and not home.is_dir() and waiting.is_dir():
+            store.put(replace(record, parked_dir=str(waiting)), manifest)
 
 
 def clean_stale_work_dirs(addons_dir: Path) -> int:
@@ -451,7 +472,7 @@ class AddonPipeline:
 
     @staticmethod
     def _alive_record(record: InstalledAddon | None) -> InstalledAddon | None:
-        return record if record is not None and os.path.isdir(record.install_dir) else None
+        return record if record is not None and os.path.isdir(record.location) else None
 
     def managed_folders(self, addons_dir: Path) -> dict[str, InstalledAddon]:
         """Dossiers de « addons » installés par le logiciel (nom du dossier → enregistrement)."""
@@ -488,8 +509,8 @@ class AddonPipeline:
             found.titles.update({ref.workshop_id: ref.title for ref in page.items})
             official = {ref.workshop_id for ref in page.items if self.is_base_game(ref.workshop_id, ref.title)}
             found.base_game |= official
-            detail = tr(", dont {0} déjà fourni(s) par Shinri Trial", len(official)) if official else ""
-            self._say("success", tr("Collection « {0} » : {1} addon(s){2}.", page.title, len(page.items), detail))
+            detail = tr(", dont {0} déjà fourni{0||s} par Shinri Trial", len(official)) if official else ""
+            self._say("success", tr("Collection « {0} » : {1} addon{1||s}{2}.", page.title, len(page.items), detail))
             if page.linked:
                 names = join_names([ref.name for ref in page.linked], limit=3)
                 self._say("info", tr("Elle cite aussi d'autres collections ({0}) : collez leur lien pour les ajouter.", names))
@@ -727,6 +748,11 @@ class AddonPipeline:
             self._say("warning", message)
 
         existing = self._alive_record(look.installed)
+        if existing is not None and existing.disabled:
+            message = self.set_enabled(wid, True).message
+            existing = self.store.get(wid)
+            if mode is InstallMode.INSTALL:
+                return InstallResult(wid, InstallStatus.INSTALLED, message, look.title, ctx.fmt, record=existing)
         if existing is not None and mode is InstallMode.INSTALL:
             return InstallResult(
                 wid, InstallStatus.ALREADY_INSTALLED, tr("Cet addon est déjà installé dans Shinri Trial."),
@@ -799,8 +825,8 @@ class AddonPipeline:
         self._say(
             "info",
             tr(
-                "{0} fichier(s) ({1}) copiés dans Shinri Trial. "
-                "La compatibilité de cet addon avec le jeu n'a pas été vérifiée.",
+                "{0} fichier{0||s} ({1}) copié{0||s} dans Shinri Trial. La compatibilité de cet addon avec le jeu n'a "
+                "pas été vérifiée.",
                 scan.file_count, human_size(scan.total_bytes),
             ),
         )
@@ -835,8 +861,7 @@ class AddonPipeline:
             self._say(
                 "info",
                 tr(
-                    "Cet addon passe devant {0} "
-                    "pour {1} fichier(s).",
+                    "Cet addon passe devant {0} pour {1} fichier{1||s}.",
                     join_names([report.label(o.loser) for o in won]), sum(o.different for o in won),
                 ),
             )
@@ -845,8 +870,7 @@ class AddonPipeline:
             self._say(
                 "info",
                 tr(
-                    "{0} fichier(s) de cet addon sont remplacés par "
-                    "{1}, que vous avez rendu prioritaire.",
+                    "{0} fichier{0||s} de cet addon {0|est remplacé|sont remplacés} par {1}, que vous avez rendu prioritaire.",
                     report.masked_files(folder), join_names([report.label(o.winner) for o in lost]),
                 ),
             )
@@ -856,8 +880,8 @@ class AddonPipeline:
             self._say(
                 "warning",
                 tr(
-                    "{0} fichier(s) de cet addon sont masqués par {1}, qui passe "
-                    "avant lui. Rendez cet addon prioritaire pour que le jeu utilise les siens.",
+                    "{0} fichier{0||s} de cet addon {0|est masqué|sont masqués} par {1}, qui passe avant lui. Rendez cet "
+                    "addon prioritaire pour que le jeu utilise les siens.",
                     result.masked_files, join_names(result.masked_by),
                 ),
             )
@@ -989,7 +1013,7 @@ class AddonPipeline:
                 raise UnsafePathError(tr("Le dossier de l'addon contient des liens symboliques : installation refusée."))
             if not scan.files:
                 raise VerificationError(tr("Le dossier de l'addon est vide."))
-            self._say("info", tr("{0} fichier(s), {1}.", scan.file_count, human_size(scan.total_bytes)))
+            self._say("info", tr("{0} fichier{0||s}, {1}.", scan.file_count, human_size(scan.total_bytes)))
             return _Prepared(source.path, False, title, author)  # copié, jamais déplacé
 
         # ---- GMA ou Legacy BIN
@@ -1022,7 +1046,7 @@ class AddonPipeline:
             ctx.warnings.append(note)
         self._say(
             "info",
-            tr("GMA valide : « {0} » — {1} fichier(s), {2}.", info.title or tr('sans titre'), len(info.entries), human_size(info.total_bytes)),
+            tr("GMA valide : « {0} » — {1} fichier{1||s}, {2}.", info.title or tr('sans titre'), len(info.entries), human_size(info.total_bytes)),
         )
         needed = int(info.total_bytes * 1.05) + 16 * 1024 * 1024
         ensure_free_space(work, needed, label=tr("le dossier temporaire"))
@@ -1080,7 +1104,9 @@ class AddonPipeline:
             self._say("info", tr("Gros addon : utilisation de la version 64 bits de gmad.exe."))
         run = run_gmad_extract(tool, gmad_input, out_dir, log_file=work / "gmad.log", cancel=self.cancel, on_tick=tick)
         self._say("info", tr("gmad.exe terminé en {0:.1f} s (code de retour {1}).", run.seconds, run.returncode))
-        log.info("Sortie de gmad.exe :\n%s", run.output)
+        log.info("gmad.exe : code %s, %d lignes", run.returncode, run.output.count("\n"))
+        if run.returncode != 0:
+            log.info("Fin de sa réponse :\n%s", run.output[-3000:])
         self.cancel.raise_if_cancelled()
 
         prog.begin("verify", tr("Vérification des fichiers extraits..."))
@@ -1200,7 +1226,9 @@ class AddonPipeline:
             try:
                 kept = _preserve_unmanaged(backup, final, old_managed)
                 if kept:
-                    self._say("info", tr("{0} fichier(s) que vous aviez ajoutés dans le dossier de l'addon ont été conservés.", kept))
+                    self._say("info", tr(
+                        "{0} fichier{0||s} que vous aviez {0|ajouté|ajoutés} dans le dossier de l'addon {0|a été conservé|ont été conservés}.", kept,
+                    ))
                 remove_tree(backup)
             except OSError as exc:
                 self._say(
@@ -1249,7 +1277,7 @@ class AddonPipeline:
                 self._say(
                     "info",
                     tr(
-                        "Éléments requis de {0} addon(s) pas encore vérifiés : Steam limite le nombre de pages lues "
+                        "Éléments requis de {0} addon{0||s} pas encore vérifiés : Steam limite le nombre de pages lues "
                         "d'affilée. Le logiciel continuera plus tard.",
                         len(later),
                     ),
@@ -1274,7 +1302,7 @@ class AddonPipeline:
         installed = [
             AddonRef(record.workshop_id, record.title)
             for record in self.managed_folders(addons_dir).values()
-            if self._alive_record(record)
+            if self._alive_record(record) and not record.disabled
         ]
         return LinkFinder(self, self.pages).report(installed, self.settings.ignored_links)
 
@@ -1369,7 +1397,7 @@ class AddonPipeline:
         self._add_labels(report, [n for o in report.overlaps if o.different for n in (o.winner, o.loser)], addons_dir)
         return report
 
-    def set_priority(self, workshop_id: str, first: bool) -> PriorityResult:
+    def set_priority(self, workshop_id: str, first: bool) -> ChangeResult:
         """Fait passer un addon devant tous les autres (``first``) ou le remet à sa place normale.
 
         Seul le dossier de cet addon est renommé : les autres addons, même en conflit, ne sont pas modifiés.
@@ -1379,6 +1407,8 @@ class AddonPipeline:
         if record is None:
             raise InstallError(tr("Cet addon n'a pas été installé par ce logiciel : sa priorité ne peut pas être changée."))
         title = record.display_title
+        if record.disabled:
+            raise InstallError(tr("« {0} » est désactivé : réactivez-le d'abord.", title))
         folder = Path(record.install_dir)
         manifest = self.store.read_manifest(wid)
         if not self._is_expected_location(record) or manifest is None:
@@ -1390,7 +1420,7 @@ class AddonPipeline:
         order = [n for n in folders_in_mount_order(folder.parent) if not is_replacement(n)]
         if first:
             if rank is not None and order[:1] == [folder.name]:
-                return PriorityResult(wid, True, tr("« {0} » est déjà l'addon le plus prioritaire.", title), title)
+                return ChangeResult(wid, True, tr("« {0} » est déjà l'addon le plus prioritaire.", title), title)
             others = [name for name in order if name != folder.name]
             new_rank = next_rank(others)
             if new_rank is None:
@@ -1400,12 +1430,12 @@ class AddonPipeline:
             message = tr("« {0} » est maintenant prioritaire : en cas de conflit, le jeu utilisera ses fichiers.", title)
         else:
             if rank is None:
-                return PriorityResult(wid, True, tr("« {0} » a déjà une priorité normale.", title), title)
+                return ChangeResult(wid, True, tr("« {0} » a déjà une priorité normale.", title), title)
             new_name = unique_dir_name(folder.parent, base)
             message = tr("« {0} » a retrouvé une priorité normale.", title)
         self._rename_installed(record, manifest, new_name)
         self._say("success", message)
-        return PriorityResult(wid, True, message, title)
+        return ChangeResult(wid, True, message, title)
 
     def _renumber_priorities(self, addons_dir: Path, *, skip: str) -> None:
         """Redonne de la place devant la liste (cas rare : plusieurs centaines de changements de priorité)."""
@@ -1442,6 +1472,59 @@ class AddonPipeline:
             rename_with_retry(new, old)
             raise InstallError(tr("Enregistrement impossible : {0}. Rien n'a été changé.", describe_oserror(exc))) from exc
 
+    # ------------------------------------------------------------------ désactiver, réactiver
+
+    def set_enabled(self, workshop_id: str, on: bool) -> ChangeResult:
+        """Désactive un addon : son dossier quitte « addons » et attend à côté, intact. Ou le remet à sa place."""
+        wid = extract_workshop_id(workshop_id)
+        record = self.store.get(wid)
+        if record is None:
+            raise InstallError(tr("Cet addon n'a pas été installé par ce logiciel : il ne peut pas être désactivé ici."))
+        title, home = record.display_title, Path(record.install_dir)
+        if record.disabled is not on:
+            return ChangeResult(wid, True, tr("« {0} » est déjà actif.", title) if on else tr("« {0} » est déjà désactivé.", title), title)
+        manifest = self.store.read_manifest(wid)
+        if not self._is_expected_location(record) or manifest is None:
+            raise InstallError(tr("L'enregistrement de « {0} » est incomplet.", title), hint=tr("Réinstallez cet addon, puis réessayez."))
+        source = record.location
+        if not source.is_dir():
+            raise InstallError(tr("Les fichiers de « {0} » ne sont plus dans Shinri Trial.", title), hint=tr("Réinstallez cet addon."))
+        if on:
+            target = home.parent / unique_dir_name(home.parent, home.name)
+            changed = replace(record, folder_name=target.name, install_dir=str(target), parked_dir="")
+            message = tr("« {0} » est de nouveau actif.", title)
+        else:
+            parking = _parking(home)
+            target = parking / unique_dir_name(parking, home.name)
+            changed = replace(record, parked_dir=str(target))
+            message = tr("« {0} » est désactivé. Ses fichiers sont gardés : vous pourrez le réactiver quand vous voudrez.", title)
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            rename_with_retry(source, target)
+        except OSError as exc:
+            log.error("Déplacement de %s impossible : %s", source, exc)
+            self._leave_parking(home)
+            raise InstallError(
+                tr("« {0} » n'a pas pu être déplacé : {1}. Rien n'a été changé.", title, describe_oserror(exc).rstrip(".")),
+                hint=tr("Fermez Shinri Trial (et Garry's Mod), puis réessayez."),
+            ) from exc
+        try:
+            self.store.put(changed, manifest)
+        except OSError as exc:
+            rename_with_retry(target, source)
+            raise InstallError(tr("Enregistrement impossible : {0}. Rien n'a été changé.", describe_oserror(exc))) from exc
+        self._leave_parking(home)
+        self._say("success", message)
+        return ChangeResult(wid, True, message, title)
+
+    @staticmethod
+    def _leave_parking(home: Path) -> None:
+        """Ne laisse pas de dossier vide à côté de « addons »."""
+        try:
+            _parking(home).rmdir()
+        except OSError:
+            pass  # d'autres addons y attendent, ou il n'existe pas
+
     # ------------------------------------------------------------------ désinstallation
 
     def uninstall(self, workshop_id: str) -> UninstallResult:
@@ -1450,8 +1533,8 @@ class AddonPipeline:
         record = self.store.get(wid)
         if record is None:
             return UninstallResult(wid, False, tr("Cet addon n'a pas été installé par ce logiciel : rien à désinstaller."))
-        install_dir = Path(record.install_dir)
-        if not self._is_expected_location(record):
+        install_dir = record.location
+        if not self._is_expected_location(record) or record.disabled and install_dir.parent.name != PARKED_DIR_NAME:
             raise UninstallError(
                 tr("Le chemin d'installation enregistré est suspect : par sécurité, rien n'a été supprimé."),
                 hint=tr("Chemin enregistré : {0}", record.install_dir),
@@ -1474,12 +1557,13 @@ class AddonPipeline:
             self.store.write_manifest(wid, record.install_dir, [(r, s) for r, s in manifest if r in failed_paths])
             first_rel, first_reason = report.failed[0]
             raise UninstallError(
-                tr("{0} fichier(s) n'ont pas pu être supprimés (par ex. {1}) : {2}", len(report.failed), first_rel, first_reason),
+                tr("{0} fichier{0||s} {0|n'a pas pu être supprimé|n'ont pas pu être supprimés} (par ex. {1}) : {2}", len(report.failed), first_rel, first_reason),
                 hint=tr("Fermez le jeu s'il est ouvert, puis relancez la désinstallation."),
             )
         self.store.remove(wid)
+        self._leave_parking(Path(record.install_dir))
         foreign = not report.base_removed and install_dir.exists()
-        message = tr("« {0} » a été désinstallé ({1} fichier(s) supprimé(s)).", record.display_title, report.removed)
+        message = tr("« {0} » a été désinstallé ({1} fichier{1||s} supprimé{1||s}).", record.display_title, report.removed)
         if foreign:
             message += tr(" Le dossier contenait aussi des fichiers qui ne viennent pas de ce logiciel : il a été conservé.")
         self._say("success", message)
@@ -1488,9 +1572,11 @@ class AddonPipeline:
     # ------------------------------------------------------------------ état d'un addon installé
 
     def status_of(self, record: InstalledAddon) -> tuple[str, str]:
-        """(code, libellé) : ok | update | missing | source_missing."""
-        if not os.path.isdir(record.install_dir):
+        """(code, libellé) : ok | update | missing | source_missing | off."""
+        if not os.path.isdir(record.location):
             return "missing", tr("Fichiers manquants")
+        if record.disabled:
+            return "off", tr("Désactivé")
         try:
             dirs = self.workshop_dirs()
         except ConfigError:

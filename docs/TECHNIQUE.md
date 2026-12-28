@@ -8,14 +8,16 @@ alphabétique et, pour un même fichier, **le premier dossier gagne** ; les addo
 après (mesuré avec la bibliothèque `filesystem_stdio.dll` de Garry's Mod).
 
 - Chaque remplacement est un dossier à part, dont le nom passe devant tout le reste : `!!perso_4_5_kotoko_utsugi_modele`,
-  `…_sprites`, `!!ressource_sons`, `!!ressource_images`, `!!ressource_autres`. **Aucun fichier du jeu ou du Workshop n'est modifié** :
-  retirer le dossier suffit à restaurer.
+  `…_sprites`, `!!ressource_sons`, `!!ressource_images`, `!!ressource_objets`, `!!ressource_autres`. **Aucun fichier du jeu ou du
+  Workshop n'est modifié** : retirer le dossier suffit à restaurer.
 - Il est décrit dans son propre dossier (`sam_remplacement.json`, `sam_ressources.json`) : d'où vient chaque fichier, avec quel
   cadrage, et de quel pack.
 - Les personnages, leurs tenues et leurs chemins sont lus dans les scripts que le jeu garde dans `garrysmod\cache\lua` (jamais
   exécutés), et vérifiés dans ses paquets officiels. Une copie relevée le 26/12/2026 est livrée au cas où ce cache est vide.
 - Les ressources viennent des paquets officiels téléchargés par Steam et de `Shinri Trial Host\garrysmod`. La liste n'est pas écrite
-  d'avance : ce qu'une mise à jour du jeu ajoute apparaît tout seul.
+  d'avance : ce qu'une mise à jour du jeu ajoute apparaît tout seul. Un paquet est reconnu comme officiel par son titre (« … @ ST »), par
+  son auteur, ou parce qu'il figure dans la [collection officielle](https://steamcommunity.com/sharedfiles/filedetails/?id=3691631101),
+  relue sur Steam à chaque démarrage (`game_files.py`).
 - Un modèle 3D est renommé et ses textures sont rangées à part, pour ne gêner aucun autre addon.
 - Si une étape échoue, tous les dossiers reprennent leur état précédent.
 
@@ -31,6 +33,55 @@ Garry's Mod relit ensuite chaque `.mdl` et le refuse en entier (« ERROR » en r
 règle ne figure pas dans les sources publiées par Valve : les expressions du visage doivent se trouver *après* le morceau qui les
 utilise. La 1.7.0 l'ignorait. `engine_check.py` applique depuis les mêmes règles que le jeu avant de poser un modèle, et `repair.py`
 remet en ordre ceux que la 1.7.0 a posés.
+
+### Emotes
+
+Le serveur envoie une liste de mouvements par leur nom (`{'All.Happy': 1}`), et chaque PC les cherche dans le modèle **qu'il affiche**
+(`Entity:GetFlexIDByName`, scripts `octolib.flex` du jeu). Un modèle du Workshop ne connaît pas ces noms. `expressions.py` lit ceux du
+modèle d'origine dans les paquets du jeu, comprend ce que chacun demande (partie du visage, sentiment, côté) et le relie aux mouvements du
+nouveau modèle qui y ressemblent le plus. Entre plusieurs variantes, il mesure ce qu'elles font bouger : un sourire est une bouche dont
+les coins montent. Seules trois tables du `.mdl` changent (mouvements, commandes, règles), réécrites à la fin du fichier ; les sommets et
+les commandes du modèle restent. Les règles évitent les contradictions : une demande précise (« Brow.Angry ») l'emporte sur une demande
+générale (« All.Happy »), et des yeux fermés ne se plissent pas en plus. Le jeu accepte 96 commandes au plus.
+
+### Objets 3D
+
+Un meuble, une arme ou un véhicule est un modèle comme celui d'un personnage : plusieurs fichiers (`.mdl`, `.vvd`, `.vtx`, `.phy`) et des
+matériaux. Le nouveau est renommé d'après l'original, et ses matériaux sont recopiés dans `materials\sam\<numéro>`, pour ne toucher à rien
+d'autre (`stand_in.py`, commun aux personnages et aux objets). Le serveur calcule les collisions avec l'objet d'origine : le fichier
+`.phy` de celui-ci est donc conservé, et seulement relié au nouveau modèle. `things.py` prévient de textures absentes, d'animations que le
+nouveau n'a pas, ou d'un objet à tenir en main dont les os ne correspondent pas à ceux de l'original. Les noms (« Pied-de-biche
+universel », « Clé d'écho ») sont ceux des traductions du jeu quand il en a une (`item_names.py`).
+
+**À la taille de l'original.** Le moteur ne sait pas dessiner un objet plus petit que son fichier : c'est la copie qui est agrandie ou
+réduite (`resize.py`). Toutes les longueurs sont multipliées par le même nombre : sommets, os, animations (y compris leurs positions
+écrites sur 16 bits), boîtes de contact, points d'attache. Le résultat est donc le modèle de départ, à l'échelle près, à chaque image de
+ses animations. L'objet est ensuite placé comme l'original : par le côté où celui-ci est posé, accroché ou appuyé (celui qui touche son
+origine), sinon centré sur lui. Un objet tenu en main ne change que de taille. Un modèle dont les animations sont dans un autre fichier
+garde la sienne : le logiciel le dit.
+
+### Aperçu en 3D
+
+`drawing.py` lit les sommets et les textures d'un modèle et le peint avec NumPy, en un dixième de seconde environ, sans carte graphique ni
+programme à part. Un objet est vu de trois quarts ; un personnage se tourne à la souris (`figure_view.py`), avec les accessoires choisis :
+une image rapide pendant le mouvement, une image fine dès qu'on le lâche. Il est montré de face, d'après la position de ses hanches ou de
+ses épaules, dans la pose où son auteur l'a dessiné : ce n'est pas le rendu du jeu.
+
+### Nouvelle version d'un addon
+
+Chaque remplacement garde l'empreinte de son fichier de départ et, pour un modèle, de sa géométrie et de ses matières (`freshness.py`). Quand
+Steam a touché à l'addon, elle est recalculée d'après la table du `.gma`, sans rien décompresser : seul un vrai changement est signalé, pas
+une simple vérification des fichiers. **Mettre à jour** refait le remplacement avec les mêmes réglages ; l'ancienne version va à la
+corbeille. Un remplacement posé avant la version 1.8.0 n'a pas d'empreinte : il n'est jamais signalé.
+
+### Modifications désactivées
+
+L'interrupteur déplace les fichiers d'une modification dans `%LOCALAPPDATA%\ShinriAddonManager\reserve\<numéro>`, avec une fiche qui dit
+d'où ils viennent (`reserve.py`), et ceux d'un addon dans `garrysmod\sam_desactives`, que le jeu ne lit pas. Tout passe par le même
+échange de dossiers que les remplacements : en cas d'échec, rien n'a bougé. Un remplacement qui prend la place d'un autre l'y range de lui-même.
+
+**Restaurer** et **Supprimer** passent par une corbeille du même format, `corbeille\<numéro>`, vidée au bout de 30 jours. C'est elle que
+relit **Revenir en arrière**.
 
 ## Taille et place des sprites
 
@@ -109,7 +160,8 @@ Le « message 7-Zip : données après la fin des données utiles » est géré c
 
 **Données locales** (`%LOCALAPPDATA%\ShinriAddonManager`) : `settings.json`, `installed.json` (historique), `manifests\` (fichiers
 installés), `images\` (images et sons de départ), `packs\` (packs installés et état d'avant), `publications\` et `auteur.json` (vos
-publications et votre clé), `detourage\` (modèle précis, s'il a été téléchargé), `steam_pages.json`, `logs\sam.log`, `recovered\`.
+publications et votre clé), `reserve\` et `corbeille\` (modifications désactivées ou retirées), `detourage\` (modèle précis, s'il a été
+téléchargé), `bibliotheque.json` (ce que contiennent vos addons), `steam_pages.json`, `logs\sam.log`, `recovered\`.
 `apercus\`, `packs_travail\` et `maj\` ne servent que le temps d'une opération.
 
 Pour les « Éléments requis » et les collections, le logiciel lit les pages publiques `steamcommunity.com`, comme le ferait un
@@ -135,7 +187,7 @@ py -3.12 -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements-dev.txt
 python main.py              :: lancer l'application   (ou lancer_en_dev.bat)
-python -m pytest            :: 856 tests              (ou lancer_les_tests.bat)
+python -m pytest            :: 1184 tests             (ou lancer_les_tests.bat)
 ```
 
 ```
@@ -153,23 +205,36 @@ shinri_addon_manager/
     -- personnages --
     characters.py + lua_text.py, game_files.py    personnages, tenues, chemins, fichiers officiels
     models.py + mdl.py + materials.py             modèles 3D
+    stand_in.py                                   donner à un modèle la place d'un autre
     accessories.py + bodyparts.py                 accessoires qui se retirent en jeu
     engine_check.py, repair.py                    ce que le jeu accepte, réparation des modèles refusés
+    expressions.py                                emotes du jeu sur un modèle de remplacement
     sprites.py + vtf.py + images.py               rôle de chaque sprite, formats d'image
     faces.py + figure.py                          visages, repères du personnage
     placement.py + sprite_builder.py              taille et place, écriture
     cutout.py + matting.py + segmenter.py         suppression du fond      retouch.py   pinceau
     replacements.py                               appliquer et restaurer
     -- ressources --
-    resources.py + resource_names.py              liste des ressources du jeu et leurs noms
+    resources.py                                  liste des ressources du jeu
+    resource_names.py + item_names.py             leurs noms
+    things.py + resize.py                         objets 3D : préparation, taille
+    drawing.py                                    aperçu en 3D des personnages et des objets
     sounds.py + resource_builder.py               conversion des sons et des images      sound_edit.py  découpage, volume
     overlay.py + overrides.py                     appliquer et restaurer
+    reserve.py                                    modifications désactivées, corbeille
+    library.py                                    addons déjà téléchargés : ce qu'ils contiennent
+    freshness.py                                  nouvelle version d'un addon
+    ambience.py, running.py                       bannières et musiques du jeu, jeu ouvert ou non
     -- partage --
     packs.py + pack_store.py + pack_engine.py     format, packs installés, export et application
     bundles.py, share_code.py                     collections en fichier, codes à coller
     community.py                                  fiches, clé d'auteur
     updates.py                                    versions publiées, vérification, remplacement du programme
+    diagnostics.py                                journal, arrêts brutaux, « Signaler un problème »
   gui/                          PySide6 : une page par fichier « _tab », fenêtres « _dialog », tâches « _jobs »
+    palette.py + theme.py                         couleurs choisies par le joueur, toujours lisibles
+    music.py + audio_out.py, scenery.py           musique d'ambiance (décodée au fil de l'eau), image de fond
+    navigation.py                                 colonne de gauche, onglets, mode d'emploi de chaque page
 serveur/                        serveur du Workshop communautaire (Cloudflare) et son guide
 tests/                          faux Steam, faux jeu, faux serveur, images et sons générés, interface hors écran
 installer/                      installateur Windows (NSIS)
@@ -191,8 +256,10 @@ build_exe.bat test         :: lance d'abord les tests
 ```
 
 Les `.exe` fournis embarquent le Python officiel 3.12.10. Certains antivirus signalent à tort les programmes PyInstaller non signés,
-surtout en fichier unique : l'installateur en déclenche moins. Seule une signature de code (payante) supprime l'avertissement de
-Windows.
+surtout en fichier unique : l'installateur en déclenche moins. Seule une signature de code supprime l'avertissement de Windows : elle est
+gratuite pour les logiciels libres chez [SignPath Foundation](https://signpath.org), qui demande que le fichier soit fabriqué par GitHub à
+partir du code public. C'est le rôle de `.github/workflows/installateur.yml` (`python tools/preparer_version.py --fabriquer`) et de la
+[Code signing policy](CODE_SIGNING.md). Le projet n'a pas encore déposé sa demande.
 
 ## Choix techniques
 
@@ -216,7 +283,13 @@ Windows.
 - **Visuel d'interruption** : le fichier (`ct_argue_1`, `ct_argue_2`… dans le dossier de sprites de la tenue portée) a été identifié en
   lisant le script `argueOverlay` du jeu.
 - **Accessoires** : réécriture essayée sur sept vrais modèles, dont celui de Yuma, avec un programme qui reproduit le calcul du
-  moteur : même image qu'avant, dans tous les états et tous les niveaux de détail. Le retrait **en jeu** reste à confirmer.
+  moteur : même image qu'avant, dans tous les états et tous les niveaux de détail. Retrait confirmé en jeu par un joueur.
+- **Emotes** : les 393 emotes relevées dans 48 fichiers du jeu ont été rejouées sur le vrai modèle de Yuma avec le calcul du moteur
+  (`RunFlexRules`) : 373 font bouger son visage, dans le bon sens d'après les images dessinées à partir du modèle. Les 20 autres portent un
+  nom qui ne dit rien (« All.Unique ») ou un détail qu'il n'a pas (écharpe). Le modèle réécrit est accepté et chargé par les
+  bibliothèques du jeu. L'affichage **en jeu** reste à confirmer.
+- **Musique** : jouée par le programme Windows (simulé) dans une carte son virtuelle, puis enregistrée : identique à l'original, sans
+  coupure, fondus et changements de volume compris.
 - **Modèles acceptés par le jeu** : les règles d'`engine_check.py` ont été comparées à celles du vrai `datacache.dll` sur 19 500 fichiers
   abîmés au hasard et sur les vrais modèles disponibles : même verdict à chaque fois. 37 vrais modèles à accessoires, préparés de trois
   façons, y sont tous acceptés. Le modèle signalé en « ERROR » par un joueur y est bien refusé, puis accepté une fois réparé, et le
@@ -225,8 +298,14 @@ Windows.
   près en moyenne, 21 % au pire, avant que les expressions d'un même personnage ne partagent leur échelle.
 - **Suppression du fond** : mesurée sur de vrais sprites remis sur fond blanc, gris, vert et dégradé. Sur un **fond noir**, un trait noir
   ou un costume noir se confond avec le fond : vérifiez l'aperçu.
+- **Objets 3D** : 43 vrais objets du jeu et de l'île Jabberwock dessinés et regardés un par un. Trois échanges (tableau blanc et sapin,
+  scooter et statue, radio et serpillière) ont été appliqués puis retirés ; les bibliothèques du jeu acceptent et chargent les modèles
+  préparés, collisions comprises. L'affichage **en jeu** reste à confirmer.
+- **Taille des objets** : 172 vrais modèles du jeu et d'addons, agrandis et réduits, puis animés par un programme qui suit le calcul du
+  moteur : sur 4 886 images, l'écart avec le modèle de départ mis à l'échelle ne dépasse pas 0,6 % de sa taille (l'arrondi du format). Les
+  bibliothèques du jeu acceptent les 172, et les chargent exactement comme les originaux.
 - **Ressources** : MP3, OGG et WAV officiels relus et convertis ; images aux dimensions de l'original. Les plus gros paquets officiels
-  (« UI @ ST ») n'ont pas pu être copiés dans l'environnement d'essai : le logiciel lit leur liste sur votre PC.
+  (« UI @ ST », « Islands Map Content ») n'ont pas pu être copiés dans l'environnement d'essai : le logiciel lit leur liste sur votre PC.
 - **Packs et Workshop communautaire** : échangés entre deux installations simulées avec des dossiers Steam différents : mêmes fichiers à
   l'octet près, sauf les grandes images, allégées à l'envoi. Le parcours a été joué contre le vrai programme du serveur, lancé en local,
   puis une publication, un téléchargement et un retrait contre le serveur ouvert chez Cloudflare.

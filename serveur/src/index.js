@@ -23,7 +23,7 @@ const MEMBERS_MAX = 60; // packs d'une collection
 const PER_DAY = { publier: 60, signaler: 25, installer: 600, envoyer: 300 * 1024, essayer: 15 }; // « envoyer » : en Ko, « essayer » : clés d'administration fausses
 const SAMPLE_KEY = "choisissez-un-long-mot-de-passe"; // celle de l'exemple, que tout le monde connaît
 const KINDS = new Set([
-  "modele", "sprites", "interruption", "musiques", "voix", "sons", "hud", "proces", "objets", "menus", "emotes", "effets",
+  "modele", "sprites", "interruption", "musiques", "voix", "sons", "hud", "proces", "objets", "modeles", "menus", "emotes", "effets",
   "textures", "autres",
 ]);
 const REASONS = new Set(["illegal", "choquant", "droits", "tromperie", "ne_marche_pas", "autre"]);
@@ -74,9 +74,16 @@ async function digest(text) {
   return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** Pour chercher sans accents ni majuscules. */
+/** Pour chercher sans accents ni majuscules, dans toutes les langues. */
 const plain = (text) =>
-  text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+const INDEX = "#2"; // façon de remplir « search ». Quand elle change, changez ce numéro : les anciennes fiches seront refaites
+/** Tous les mots par lesquels on retrouve une fiche. « @nom_prénom » : personnage. */
+function searchable(title, name, words, characters) {
+  const people = characters.flatMap((c) => [`@${plain(c).replaceAll(" ", "_")}`, ...plain(c).split(" ")]);
+  return ` ${[...new Set([INDEX, ...plain(`${title} ${name}`).split(" "), ...people, ...plain(words).split(" ")])].filter(Boolean).join(" ")} `.slice(0, 9000);
+}
 
 const clean = (value, most, lines = false) =>
   String(value ?? "").replace(lines ? /[\u0000-\u0009\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g : /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, " ")
@@ -85,11 +92,30 @@ const clean = (value, most, lines = false) =>
 let ready = null;
 /** Crée les tables au premier appel : il n'y a rien à préparer à la main. */
 function prepare(env) {
-  ready ??= env.BASE.batch(SCHEMA.map((text) => env.BASE.prepare(text))).catch((error) => {
+  ready ??= env.BASE.batch(SCHEMA.map((text) => env.BASE.prepare(text))).then(() => reindex(env).catch((error) => console.warn("reindex", error))).catch((error) => {
     ready = null;
     throw error;
   });
   return ready;
+}
+
+/** Fiches écrites par une ancienne version du serveur : leurs mots sont refaits. Quelques-unes à la fois, l'offre gratuite limite chaque
+ *  appel ; la suite se fera au prochain réveil du serveur. En attendant, on les retrouve comme avant. */
+async function reindex(env) {
+  const { results } = await env.BASE.prepare("SELECT id, type, members, title, author_name, characters, details FROM packs WHERE state != ? AND search NOT LIKE ? LIMIT 40")
+    .bind(GONE, ` ${INDEX} %`).all();
+  if (!results.length) return;
+  const inside = results.filter((row) => row.type === COLLECTION).flatMap((row) => JSON.parse(row.members));
+  const named = inside.length
+    ? await env.BASE.prepare("SELECT id, title FROM packs WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(inside)).all() : { results: [] };
+  const titles = new Map(named.results.map((row) => [row.id, row.title]));
+  const found = {};
+  for (const row of results) {
+    const words = row.type === COLLECTION ? JSON.parse(row.members).map((id) => titles.get(id) || "") : (JSON.parse(row.details).items || []).map((i) => i.title);
+    found[row.id] = searchable(row.title, row.author_name, words.join(" "), row.characters.split("|").filter(Boolean));
+  }
+  await env.BASE.prepare("UPDATE packs SET search = (SELECT value FROM json_each(?1) WHERE key = packs.id) WHERE id IN (SELECT key FROM json_each(?1))")
+    .bind(JSON.stringify(found)).run();
 }
 
 // ------------------------------------------------------------------------------------------------ qui parle ?
@@ -329,8 +355,7 @@ async function publish(id, url, request, env, context) {
     draft.characters = [...new Set(members.flatMap((m) => m.characters.split("|").filter(Boolean)))].slice(0, 80);
     words = members.map((m) => m.title).join(" ");
   }
-  const people = draft.characters.map((c) => `@${plain(c).replaceAll(" ", "_")} ${plain(c)}`).join(" ");
-  const search = ` ${plain(`${draft.title} ${draft.name} ${words}`)} ${people} `.slice(0, 9000);
+  const search = searchable(draft.title, draft.name, words, draft.characters);
   await env.BASE.batch([
     env.BASE.prepare(
       `INSERT INTO packs (id, type, members, author, author_name, title, description, kinds, characters, details, search, version, size, sha256, parts, previews, state, created_at, updated_at)
