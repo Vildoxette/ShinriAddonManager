@@ -17,6 +17,7 @@ from ..constants import APP_NAME, APP_VERSION, RESOURCE_PREFIX
 from ..i18n import tr
 from .content import file_exists
 from .errors import InstallError
+from .fair_play import blocked, refusal
 from .folder_swap import FolderSwap, Payload, payload_size
 from .models import Issue
 from .overlay import PATH_TOO_LONG, OverlayEngine, kept_line, rivals_line
@@ -60,10 +61,16 @@ class ResourceChange:
     parts: tuple[str, ...] = ()  # objet 3D : les autres fichiers mis en place avec lui (sommets, triangles, textures)
     notes: tuple[str, ...] = ()  # objet 3D : ce qui peut surprendre en jeu
     size: float = 0.0  # objet 3D : sa taille par rapport à l'original. 0 : celle que son auteur lui a donnée
+    fair: bool | None = True  # ne donne pas d'avantage. None : posé par une ancienne version, et pas encore vérifié
 
     @property
     def files(self) -> tuple[str, ...]:
         return self.path, *self.parts
+
+    @property
+    def refused(self) -> bool:
+        """Posé par une ancienne version, il donnerait un avantage : ce fichier ne se remplace plus, ou celui-ci est trop différent de l'original."""
+        return blocked(self.path) or self.fair is False
 
     def to_json(self) -> dict:
         data: dict = {"path": self.path, "origin": vars(self.origin), "applied_at": self.applied_at}
@@ -79,6 +86,8 @@ class ResourceChange:
             data["level"] = False
         if self.size:
             data["size"] = round(self.size, 4)
+        if self.fair is not None:
+            data["fair"] = self.fair
         return data | {key: value for key in ("fit", "kept", "raw", "pack") if (value := getattr(self, key))}
 
     @classmethod
@@ -88,7 +97,7 @@ class ResourceChange:
             str(data["path"]), Origin.load(data.get("origin")), framing=Framing.load(data.get("framing")),
             gain=float(data.get("gain") or 0.0), level=data.get("level") is not False, edit=SoundEdit.load(data.get("edit")),
             parts=tuple(str(part) for part in data.get("parts") or ()), notes=tuple(str(note) for note in data.get("notes") or ()),
-            size=known_size(data.get("size")), **texts,
+            size=known_size(data.get("size")), fair=data["fair"] if isinstance(data.get("fair"), bool) else None, **texts,
         )
 
 
@@ -200,6 +209,9 @@ class ResourceEngine(OverlayEngine):
         """Prépare ces remplacements sans rien écrire."""
         if not changes:
             raise InstallError(tr("Choisissez au moins une ressource à remplacer."))
+        refused = next((change.path for change in changes if change.refused), None)
+        if refused is not None:  # dernier rempart : l'écran et les packs les écartent déjà
+            raise InstallError(refusal(refused))
         current = resource_changes(self.addons_dir)
         plan = ResourcePlan(changes, files or {}, [current[c.path] for c in changes if c.path in current], list(issues))
         for folder in dict.fromkeys(folder_of(c.path) for c in changes):

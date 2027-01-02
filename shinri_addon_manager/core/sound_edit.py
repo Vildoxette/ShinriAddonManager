@@ -11,7 +11,7 @@ import math
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Mapping
 
-from .sounds import MAX_GAIN, Sound, SoundInfo, loudness, matching_gain
+from .sounds import MAX_CUT, MAX_GAIN, Sound, SoundInfo, loudness, matching_gain
 
 if TYPE_CHECKING:
     import numpy as np
@@ -22,6 +22,7 @@ MAX_FADE = 20.0
 MAX_VOLUME = 24.0
 _SEAM = 0.006  # fondu très court à chaque raccord : couper au milieu d'une onde ferait un « clic »
 _CEILING = 0.97
+_CLICK = 0.02  # écart entre la fin et le début d'une boucle, à partir duquel la reprise s'entendrait
 _MARGIN = 6.0  # dB : au-delà, retenir les pointes s'entendrait
 _UNHEARD = 1.0  # dB : en dessous, on garde le volume du fichier plutôt que de le recompresser
 
@@ -109,7 +110,7 @@ def trimmed(sound: Sound, edit: SoundEdit) -> Sound:
                 samples[:length] *= _ramp(length)
             else:
                 samples[-length:] *= _ramp(length)[::-1]
-    return _measured(sound, samples)
+    return _measured(Sound(samples, replace(sound.info, loop=None)), samples)  # les instants du fichier ne sont plus les mêmes
 
 
 def _ramp(length: int) -> "np.ndarray":
@@ -127,6 +128,39 @@ def _measured(sound: Sound, samples: "np.ndarray") -> Sound:
         peak=float(np.abs(samples).max(initial=0.0)),
     )
     return Sound(samples, info)
+
+
+def _reworked(sound: SoundInfo, original: SoundInfo) -> bool:
+    """Vrai si ce son est sans doute l'original, retravaillé : il dure le même temps."""
+    return abs(sound.seconds - original.seconds) <= 0.02 * original.seconds
+
+
+def looping(sound: SoundInfo, original: SoundInfo, whole: bool = True) -> float | None:
+    """Instant (s) où ce son doit reprendre une fois fini. None : il s'arrête, comme l'original. ``whole`` : on n'en a rien coupé."""
+    if original.loop is None:
+        return None
+    if sound.loop is not None:  # le joueur a préparé sa boucle
+        return sound.loop
+    return original.loop if whole and _reworked(sound, original) else 0.0
+
+
+def like_original(sound: Sound, original: SoundInfo, whole: bool = True) -> Sound:
+    """Ce son, avec ce que le jeu attend à cet endroit : une boucle si l'original tourne en boucle, et la même chose dans les deux canaux
+    si le jeu joue l'un de près et l'autre de loin."""
+    import numpy as np
+
+    samples, loop = sound.samples, looping(sound.info, original, whole)
+    if original.split and samples.shape[1] == 2 and not (whole and _reworked(sound.info, original)):
+        samples = np.repeat(samples.mean(axis=1, keepdims=True), 2, axis=1)
+    if loop == 0.0 and sound.info.loop is None and float(np.abs(samples[-1] - samples[0]).max()) > _CLICK:
+        seam = min(round(_SEAM * sound.info.rate), len(samples) // 2)
+        if seam:
+            samples = samples.copy()
+            samples[:seam] *= _ramp(seam)
+            samples[-seam:] *= _ramp(seam)[::-1]
+    if samples is not sound.samples:
+        return _measured(Sound(samples, replace(sound.info, loop=loop)), samples)
+    return sound if loop == sound.info.loop else Sound(samples, replace(sound.info, loop=loop))
 
 
 def amplified(sound: Sound, gain: float) -> Sound:
@@ -163,12 +197,14 @@ def wanted_gain(sound: SoundInfo, like: SoundInfo | None, edit: SoundEdit, level
     gain = matching_gain(sound, like, _MARGIN) if level and like is not None else 0.0
     if abs(gain) < _UNHEARD and not edit.volume and not edit.shaped:
         gain = 0.0
-    return round(min(MAX_GAIN + MAX_VOLUME, max(-MAX_GAIN - MAX_VOLUME, gain + edit.volume)), 2)  # tel qu'il sera écrit dans un pack
+    return round(min(MAX_GAIN + MAX_VOLUME, max(-MAX_CUT - MAX_VOLUME, gain + edit.volume)), 2)  # tel qu'il sera écrit dans un pack
 
 
 def prepared(sound: Sound, like: SoundInfo | None, edit: SoundEdit, level: bool, gain: float | None = None) -> tuple[Sound, float]:
     """(son tel qu'on l'entendra en jeu, correction de volume). ``gain`` : correction déjà connue (pack reçu)."""
     kept = trimmed(sound, edit)
+    if like is not None:
+        kept = like_original(kept, like, len(kept.samples) == len(sound.samples))
     gain = wanted_gain(kept.info, like, edit, level) if gain is None else gain
     return amplified(kept, gain), gain
 

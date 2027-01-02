@@ -22,8 +22,8 @@ from .images import (
 )
 from .models import Issue
 from .placement import (
-    Framing, Measure, Placement, Tweak, Usual, around, as_drawn, automatic, contained, covering, fitted, measure, paint,
-    untouched,
+    Framing, Measure, Placement, Tweak, Usual, around, as_drawn, automatic, contained, covering, figure_in_frame, fitted, measure,
+    paint, untouched,
 )
 from .replacements import Origin, SpriteChange, describe_slots
 from .reporter import CancelToken, Reporter
@@ -115,20 +115,26 @@ class Proof:
 class _Opened:
     """Image du joueur, lue et mesurée."""
 
+    source: SpriteSource  # gardée : son identité sert de clé, et Python redonne vite celle d'un objet disparu à un autre
     image: QImage
     seen: Preview
     figure: Figure | None
 
 
-def load_preview(content: Content, path: str, side: int) -> QImage:
-    """Aperçu d'une image d'un addon ou du jeu. Pour un VTF, on ne lit que la réduction utile."""
+def frames_of(content: Content, path: str) -> int:
+    """Nombre d'images de cette texture : plusieurs si elle est animée."""
+    return read_info(content.head(path, HEAD_SIZE)).frames if path.endswith(".vtf") else 1
+
+
+def load_preview(content: Content, path: str, side: int, frame: int = 0) -> QImage:
+    """Aperçu d'une image d'un addon ou du jeu. Pour un VTF, on ne lit que la réduction utile. ``frame`` : laquelle, si elle est animée."""
     if not path.endswith(".vtf"):
         return read_image(content.read(path))
     info = read_info(content.head(path, HEAD_SIZE))
     level = info.level_for(side)
     at, size = info.location(level)
     width, height = info.level_size(level)
-    return from_rgba(width, height, decode(info, content.head(path, size, at), width, height))
+    return from_rgba(width, height, decode(info, content.head(path, size, at + frame * size), width, height))
 
 
 def open_picture(source: SpriteSource, side: int) -> tuple[QImage, Preview]:
@@ -152,6 +158,49 @@ def _scaled(box: Box | None, image: QImage, size: tuple[int, int]) -> Box | None
         return None
     across, down = size[0] / image.width(), size[1] / image.height()
     return round(box[0] * across), round(box[1] * down), round(box[2] * across), round(box[3] * down)
+
+
+def _repainted(opened: "_Opened", reference: "Reference") -> bool:
+    """L'image d'origine, dont le joueur n'a changé que les couleurs : même cadre, même silhouette. Elle garde exactement sa place."""
+    if opened.figure is None or reference.figure is None:
+        return False
+    (width, height), (wide, tall) = opened.seen.size, reference.size
+    return abs(width / height - wide / tall) < 0.004 and all(
+        abs(mine / height - its / tall) < 0.012 for mine, its in zip(opened.figure.box, reference.figure.box)
+    )
+
+
+def automatic_tweak(auto: Placement, box: Box | None) -> Tweak:
+    """Placement automatique. Des bras ou une cape dépassent sur les côtés ? Le jeu accepte aussi un cadre deux fois plus large."""
+    if box is None or auto.size[0] >= auto.size[1]:
+        return Tweak()
+    left, _top, right, _bottom = auto.beyond(box)
+    return Tweak(wide=max(left, right) > _CROPPED * auto.size[1])
+
+
+@dataclass(frozen=True)
+class Reframed:
+    """Cadrage automatique refait pour une image déjà placée."""
+
+    framing: Framing
+    moved: bool  # le personnage change de taille ou de place
+    by_hand: bool  # l'ancien cadrage avait été réglé par le joueur
+
+
+def face_box(figure: Figure | None, found: Box) -> Box:
+    """Carré à montrer dans une petite icône. ``found`` : tête d'après la silhouette seule, à qui il arrive de prendre une oreille ou
+    un poing pour elle."""
+    if figure is None:
+        return found
+    if not figure.human:  # une mascotte est presque toute en tête
+        side = min(figure.box[2] - figure.box[0], figure.outline)
+        return round(figure.centre - side / 2), round(figure.top), round(figure.centre + side / 2), round(figure.top + side)
+    head, side = figure.head, max(found[2] - found[0], found[3] - found[1])
+    if 0.6 <= side / head.size <= 1.9 and found[0] <= head.middle <= found[2] and found[1] < head.eyes < found[3]:
+        return found
+    half = 0.6 * head.size
+    centre = (head.crown + head.chin) / 2
+    return round(head.middle - half), round(centre - half), round(head.middle + half), round(centre + half)
 
 
 def icon_of(slot: Slot) -> Slot | None:
@@ -247,14 +296,19 @@ class SpriteBuilder:
             if seen.transparent:
                 image = without_dust(image)
                 figure = find_figure(image)
-            self._opened[key] = _Opened(image, seen, figure.scaled(seen.size) if figure is not None else None)
+            self._opened[key] = _Opened(source, image, seen, figure.scaled(seen.size) if figure is not None else None)
         return self._opened[key]
+
+    def drop(self, source: SpriteSource) -> None:
+        """Oublie cette image : ouverte en grand, elle pèse lourd."""
+        for key in [key for key in self._opened if key[0] == id(source)]:
+            del self._opened[key]
 
     def study(self, choices: Iterable[tuple[Slot, SpriteSource]], side: int = 1 << 16) -> None:
         """Mesure ces images avant de les placer : celles d'un même personnage auront toutes la même taille en jeu."""
         found: dict[str, list[Measure]] = {}
         seen: set[int] = set()
-        for slot, source in choices:
+        for slot, source in list(choices):
             if self._cancel.cancelled:
                 return
             if slot.kind not in TALL or id(source) in seen or source.fits(slot, self.target.file_for(slot)):
@@ -273,6 +327,9 @@ class SpriteBuilder:
         """Cadrage automatique de cette image à cet emplacement."""
         opened, reference = self._open(source, side), self._reference(slot)
         known = measure(opened.figure) if slot.kind in TALL and opened.figure is not None else None
+        if _repainted(opened, reference):
+            size, frame = opened.seen.size, reference.size
+            return Framing(as_drawn(size, frame) if slot.kind in TALL else untouched(size, frame), Tweak(), known)
         if slot.kind in TALL:
             auto = self._in_full(slot, source, opened, reference, known)
         elif source.kind == slot.kind:
@@ -282,13 +339,32 @@ class SpriteBuilder:
         elif slot.kind in _BUSTS:
             auto = self._as_bust(slot, opened.figure, reference)
         elif slot.kind in _FACES:
-            auto = around(self._scaled_head(opened), reference.size)
+            auto = around(face_box(opened.figure, _scaled(head_box(opened.image), opened.image, opened.seen.size)), reference.size)
         else:
             box = reference.figure.box if reference.figure is not None else (0, 0, *reference.size)
             auto = fitted(opened.figure.box, box, reference.size)
         if tweak is None and source.composed and slot.kind in TALL:
             tweak = as_drawn(opened.seen.size, reference.size).tweak_from(auto)
+        elif tweak is None and slot.kind in TALL and opened.figure is not None:
+            tweak = automatic_tweak(auto, opened.seen.box)
         return Framing(auto, tweak or Tweak(), known)
+
+    def again(self, slot: Slot, source: SpriteSource, before: Framing | None, side: int = 1 << 16) -> Reframed | None:
+        """« Tout recadrer automatiquement » : le personnage est aligné sur celui d'origine, même si l'auteur du pack l'avait placé
+        autrement. None : fichier dessiné pour cet emplacement et utilisé tel quel, il n'y a rien à cadrer."""
+        if before is None and source.fits(slot, self.target.file_for(slot)):
+            return None
+        opened, framing = self._open(source, side), self.frame(slot, source, None, side)
+        if not _repainted(opened, self._reference(slot)):
+            framing = replace(framing, tweak=automatic_tweak(framing.auto, opened.seen.box) if opened.figure is not None else Tweak())
+        if before is None:
+            return Reframed(framing, True, False)
+        usual = [Tweak()]
+        if source.composed and slot.kind in TALL:  # placée par l'auteur du pack, et non par le joueur
+            usual.append(as_drawn(opened.seen.size, framing.auto.size).tweak_from(before.auto))
+        return Reframed(
+            framing, not framing.placement.close(before.placement), not any(before.tweak.close(tweak) for tweak in usual)
+        )
 
     def _in_full(
         self, slot: Slot, source: SpriteSource, opened: _Opened, reference: Reference, known: Measure | None
@@ -308,22 +384,18 @@ class SpriteBuilder:
 
     @staticmethod
     def _as_bust(slot: Slot, figure: Figure, reference: Reference) -> Placement:
-        """Interruption, objection : le visage prend la place de celui de l'image d'origine."""
+        """Interruption, objection : le visage prend la place de celui de l'image d'origine. Une mascotte y tient tout entière."""
         width, height = reference.size
         original = reference.figure
+        if not figure.human:
+            return fitted(figure.box, original.box if original is not None else (0, 0, width, height), reference.size)
         if original is not None and not 0.14 * height <= original.head.size <= 0.6 * height:
             original = None  # composition dont on ne sait pas lire le visage
         usual = Usual.of([original]) if original is not None else Usual(
-            reference.size, 0.36 * height, float(height), 0.34 * height, width / 2 + 0.15 * height, True
+            reference.size, 0.36 * height, float(height), 0.34 * height, width / 2 + 0.15 * height, True, 0.86 * height, width / 2,
         )
         bottom = _BAND_BOTTOM * height if slot.kind == "ct_argue" else float(height)
         return automatic(figure, original, replace(usual, cut=True), (), bottom)
-
-    @staticmethod
-    def _scaled_head(opened: _Opened) -> Box:
-        found = _scaled(head_box(opened.image), opened.image, opened.seen.size)
-        assert found is not None
-        return found
 
     def render(
         self, slot: Slot, source: SpriteSource, side: int, tweak: Tweak | None = None, framing: Framing | None = None
@@ -348,6 +420,9 @@ class SpriteBuilder:
         size = opened.seen.size
         drawn = as_drawn(size, reference.size) if slot.kind in TALL else untouched(size, reference.size)
         ours = framing or self.frame(slot, source, None, side)
+        if framing is not None and slot.kind in TALL and (framing.measure is None or not framing.measure.outline):
+            fresh = self.frame(slot, source, None, side)  # cadrage d'une version précédente : même image, mais « 100 % » est la taille d'aujourd'hui
+            ours = Framing(fresh.auto, framing.placement.tweak_from(fresh.auto), fresh.measure)
         if framing is None and source.fits(slot, self.target.file_for(slot)):
             ours = Framing(ours.auto, drawn.tweak_from(ours.auto), ours.measure)
         return reference.figure, opened.image, opened.seen, ours, drawn if source.kind == slot.kind else None
@@ -410,6 +485,7 @@ class SpriteBuilder:
         changes: list[SpriteChange] = []
         files: dict[str, Payload] = {}
         converted: dict[str, QImage] = {}
+        faces: dict[str, Figure] = {}  # où se trouve le personnage dans ces images
         self.study([(slot, source) for slot, source in whole.items() if slot not in framings])
         outline = self.outline(choices, icons=icons, locked=locked)
         for index, change in enumerate(outline):
@@ -420,12 +496,16 @@ class SpriteBuilder:
                 main = Slot.parse(change.follows)
                 assert main is not None
                 picture = converted.get(change.follows) or read_image(sources[main].read())
-                written = self._write(change.slot, head_icon(picture, self._reference(change.slot).size))
+                box = face_box(faces.get(change.follows) or find_figure(picture), head_box(picture))
+                written = self._write(change.slot, head_icon(picture, self._reference(change.slot).size, box))
             else:
                 source = sources[change.slot]
                 written, image, framing = self._convert(change.slot, source, framings.get(change.slot))
                 if image is not None:
                     converted[change.slot.key] = image
+                    opened = self._opened.get((id(source), 1 << 16))
+                    if opened is not None and opened.figure is not None and framing is not None:
+                        faces[change.slot.key] = figure_in_frame(opened.figure, framing.placement)
                 self._opened.pop((id(source), 1 << 16), None)  # une image en pleine définition pèse lourd
             files |= written
             extra = tuple(path for path in written if path != change.path)

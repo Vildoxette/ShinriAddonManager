@@ -50,7 +50,8 @@ from .errors import (
     VerificationError,
     ExtractionError,
 )
-from .game_files import is_base_content, looks_official
+from .content import FolderContent, normalize
+from .game_files import GameFiles, find_packages, is_base_content, load_game_files, looks_official
 from .gma import GmaInfo, extract_gma_builtin, read_gma, validate_entries, verify_extraction
 from .gmad import run_gmad_extract, select_gmad
 from .legacy import decompress_legacy, peek_legacy_header
@@ -71,11 +72,13 @@ from .priority import (
 from .replacements import Replacement
 from .reporter import CancelToken, Reporter, StageProgress, SubReporter
 from .safefs import (
+    atomic_write_bytes,
     describe_oserror,
     ensure_free_space,
     human_size,
     is_ansi_safe,
     long_path,
+    TreeScan,
     move_or_copy_tree,
     remove_managed_files,
     remove_tree,
@@ -88,6 +91,7 @@ from .sources import SourceInfo, SourceKind, identify_source
 from .steam_locator import workshop_content_dir
 from .steam_pages import AddonRef, SteamPage, SteamPages
 from .store import InstalledAddon, InstallStore, now_iso
+from .updates import parse_version
 from .workshop_id import extract_workshop_id
 
 log = logging.getLogger("sam.pipeline")
@@ -181,6 +185,7 @@ class InstallResult:
     notice: str = ""  # remarque importante à montrer à l'utilisateur en plus du message
     masked_by: list[str] = field(default_factory=list)  # addons dont les fichiers passent devant celui-ci
     masked_files: int = 0
+    trimmed: bool = False  # installé sans ses fichiers qui auraient donné un avantage
     required_by: str = ""  # titre de l'addon qui en a besoin, s'il a été ajouté automatiquement à la demande
     unchecked: bool = False  # Steam était injoignable : on ne sait pas si d'autres addons sont requis
     changes: list[str] = field(default_factory=list)  # personnages dont il change directement l'apparence
@@ -227,6 +232,7 @@ class _Prepared:
     title: str = ""
     author: str = ""
     gma: GmaInfo | None = None
+    adjusted: dict[str, bytes] = field(default_factory=dict)  # sons que la copie installée aura à la durée et au volume de ceux du jeu
 
 
 @dataclass
@@ -245,6 +251,17 @@ class _ItemsOnly(Reporter):
 
 
 # --------------------------------------------------------------------------- reprise après interruption
+
+
+def _sorted_out(record: InstalledAddon) -> bool:
+    """Vrai si cet addon a été installé, ou vérifié, par une version qui écarte ce qui donne un avantage."""
+    version = parse_version(record.tool_version)
+    return version is not None and version >= (1, 8, 2)
+
+
+def _empty_without(files: Iterable[tuple[str, int]], out: set[str]) -> bool:
+    """Vrai s'il ne reste rien à installer sans ``out`` : au mieux un « addon.json »."""
+    return not any("/" in rel and rel not in out for rel, _size in files)
 
 
 def _same_path(a: str | os.PathLike[str], b: str | os.PathLike[str]) -> bool:
@@ -406,6 +423,7 @@ class AddonPipeline:
         self.pages = pages  # None : les addons requis ne sont pas recherchés
         self.web = web or pages  # sert à reconnaître les collections et le contenu officiel du jeu
         self.unchecked: set[str] = set()  # addons dont on n'a pas pu lire les « Éléments requis », faute de connexion
+        self._game: GameFiles | None = None  # fichiers du jeu, lus seulement si un addon apporte des sons douteux
 
     # ------------------------------------------------------------------ journal
 
@@ -780,6 +798,7 @@ class AddonPipeline:
             raise UnsafePathError(tr("L'addon contient des liens symboliques ou des jonctions : installation refusée."))
         if not scan.files:
             raise VerificationError(tr("L'addon ne contient aucun fichier à installer."))
+        left_out, adjusted = self._keep_fair(prepared, scan)
         title = prepared.title or look.title
         author = prepared.author or look.author
         ctx.title = title
@@ -788,9 +807,10 @@ class AddonPipeline:
         )
         final = addons_dir / dest_name
         notice = self._manual_copy_notice(addons_dir, wid, prepared.root, scan.files) if replacing is None else ""
-        if notice:
-            self._say("warning", notice)
-            ctx.warnings.append(notice)
+        notices = [note for note in (left_out, adjusted, notice) if note]
+        for note in notices:
+            self._say("warning", note)
+            ctx.warnings.append(note)
         if any(len(os.path.join(str(final), *rel.split("/"))) > 259 for rel, _ in scan.files):
             note = tr("Certains chemins dépassent 260 caractères : Windows ou le jeu pourraient avoir du mal à les lire.")
             self._say("warning", note)
@@ -838,13 +858,85 @@ class AddonPipeline:
             ctx.fmt,
             ctx.warnings,
             record,
-            notice=notice,
+            notice="\n".join(notices),
+            trimmed=bool(left_out),
             changes=characters_changed(rel for rel, _size in scan.files),
         )
         if result.changes:
             self._say("info", tr("Cet addon change directement l'apparence de : {0}.", ', '.join(result.changes)))
         self._report_conflicts(result, addons_dir, dest_name)
         return result
+
+    def check_fair(self, files: Iterable[str], folder: Path, *, sure: bool = True) -> tuple[set[str], dict[str, bytes]]:
+        """(ceux de ces fichiers qui donneraient un avantage en prenant la place d'un fichier du jeu, sons qui n'en donnent plus une fois ramenés à la
+        durée et au volume de ceux du jeu). Voir ``fair_check.py``. ``folder`` : où les lire. Ce qu'un addon apporte en plus, et que le jeu n'a pas,
+        reste permis. ``sure`` : lève InstallError si les fichiers du jeu sont introuvables, plutôt que de tout permettre."""
+        from .fair_check import adjusted, may_matter, unfair_files  # Qt ne se charge que s'il y a un addon à vérifier
+
+        files = list(files)
+        if not any(may_matter(normalize(rel)) for rel in files):
+            return set(), {}
+        if self._game is None:
+            self._game = load_game_files(find_packages(self.workshop_dirs(), self.web), self.addons_dir().parent, self.cancel)
+        if sure and not self._game.packages:
+            raise InstallError(tr("Les fichiers de Shinri Trial sont introuvables : impossible de vérifier vos modifications pour le moment."))
+        content = FolderContent(folder)
+        unfair = unfair_files([normalize(rel) for rel in files], content, self._game, self.cancel)
+        out = {rel for rel in files if normalize(rel) in unfair}
+        kept = {rel: data for rel in sorted(out) if (data := adjusted(normalize(rel), content, self._game, self.cancel)) is not None}
+        return out - set(kept), kept
+
+    def _keep_fair(self, prepared: _Prepared, scan: TreeScan) -> tuple[str, str]:
+        """Installe l'addon sans ce qui donnerait un avantage. Seule la copie change : l'addon du Workshop reste entier. Retourne ce qu'il faut dire au
+        joueur : (fichiers écartés, sons ajustés)."""
+        out, prepared.adjusted = self.check_fair((rel for rel, _size in scan.files), prepared.root, sure=False)
+        scan.files = [(rel, len(prepared.adjusted.get(rel, b"")) or size) for rel, size in scan.files]
+        adjusted = tr(
+            "{0} {0|son de cet addon a été ajusté : il garde|sons de cet addon ont été ajustés : ils gardent} la durée et le volume de {0|celui|ceux} du jeu.",
+            len(prepared.adjusted),
+        ) if prepared.adjusted else ""
+        if not out:
+            return "", adjusted
+        if _empty_without(scan.files, out):
+            raise InstallError(tr("Cet addon ne contient que des fichiers qui pourraient donner un avantage sur les autres joueurs : il n'a pas été installé."))
+        if prepared.movable:  # notre dossier de travail, qui serait déplacé en entier. Un fichier qui résiste : on copie les autres
+            prepared.movable = not remove_managed_files(prepared.root, out).failed
+        scan.files = [(rel, size) for rel, size in scan.files if rel not in out]
+        scan.dirs = sorted({rel[:at] for rel, _size in scan.files for at, letter in enumerate(rel) if letter == "/"})
+        return tr(
+            "{0} {0|fichier de cet addon n'a pas été installé|fichiers de cet addon n'ont pas été installés} : {0|il remplacerait un fichier|ils "
+            "remplaceraient des fichiers} du jeu, ce qui pourrait donner un avantage sur les autres joueurs.",
+            len(out),
+        ), adjusted
+
+    def withdraw_blocked(self) -> tuple[list[str], list[str]]:
+        """Retire ces fichiers des addons installés par une ancienne version, et ajuste leurs sons. Retourne les titres de ces addons : (ceux qui
+        ont perdu des fichiers, ceux dont des sons ont été ajustés)."""
+        withdrawn: list[str] = []
+        changed: list[str] = []
+        for record in [one for one in self.store.all() if not _sorted_out(one)]:
+            expected = self._alive_record(record) is not None and self._is_expected_location(record)
+            files = self.store.read_manifest(record.workshop_id) if expected else None
+            if files is None:
+                continue
+            out, adjusted = self.check_fair((rel for rel, _size in files), record.location)
+            if out and _empty_without(files, out):
+                self.uninstall(record.workshop_id)
+            else:
+                stuck = {rel for rel, _reason in remove_managed_files(record.location, out).failed} if out else set()
+                sizes = dict(files)
+                for rel, data in adjusted.items():
+                    try:
+                        atomic_write_bytes(_join(record.location, rel), data)
+                        sizes[rel] = len(data)
+                    except OSError:  # le jeu le tient ouvert
+                        stuck.add(rel)
+                left = [(rel, sizes[rel]) for rel, _size in files if rel not in out or rel in stuck]
+                checked = record.tool_version if stuck else APP_VERSION  # on y revient au prochain démarrage, ou plus jamais
+                self.store.put(replace(record, file_count=len(left), total_bytes=sum(size for _rel, size in left), tool_version=checked), left)
+            withdrawn += [record.display_title] if out else []
+            changed += [record.display_title] if adjusted else []
+        return withdrawn, changed
 
     def _report_conflicts(self, result: InstallResult, addons_dir: Path, folder: str) -> None:
         """Signale les fichiers en commun avec d'autres addons. Simple information : n'annule jamais l'installation."""
@@ -1159,6 +1251,8 @@ class AddonPipeline:
                 prepared.root, staging, allow_move=prepared.movable, scan=scan,
                 progress=prog.callback(), cancel=self.cancel,
             )
+            for rel, data in prepared.adjusted.items():
+                atomic_write_bytes(_join(staging, rel), data)
             after = scan_tree(staging)
             if after.file_count != scan.file_count or after.total_bytes != scan.total_bytes:
                 raise InstallError(

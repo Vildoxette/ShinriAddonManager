@@ -1,9 +1,11 @@
 """Ressources du jeu que l'on peut remplacer une par une : musiques, voix, sons, textures, images, interface, objets 3D.
 
 La liste vient des fichiers réellement présents sur le PC (contenu officiel téléchargé par Steam, et images livrées avec
-Shinri Trial Host). Rien n'est écrit d'avance : une ressource ajoutée par une mise à jour du jeu apparaît toute seule.
+Shinri Trial Host) : une ressource ajoutée par une mise à jour du jeu apparaît toute seule. S'y ajoutent les sons de Garry's Mod que
+Shinri Trial utilise (``base_sounds.py``) ; les autres sons de ses archives se remplacent par le mode avancé.
 
-Les images et les modèles des personnages n'y figurent pas : ils se remplacent dans leur fiche.
+Les images et les modèles des personnages n'y figurent pas : ils se remplacent dans leur fiche. Ce que rien ne remplace (bruits de pas, pièges…)
+non plus (``fair_play.py``).
 """
 
 from __future__ import annotations
@@ -12,16 +14,18 @@ import logging
 import os
 import re
 import unicodedata
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Iterable
 
 from ..i18n import phrase, tr
+from .base_sounds import PATHS as BASE_SOUNDS, drawn_with
 from .characters import Character
 from .content import Content, normalize
 from .errors import InstallError
+from .fair_play import MUSIC, VOICES, blocked, refusal
 from .game_files import Catalog, GameFiles
 from .resource_names import describe
 from .safefs import long_path
@@ -31,7 +35,8 @@ log = logging.getLogger("sam.resources")
 SOUND_SUFFIXES = (".mp3", ".ogg", ".wav")
 PICTURE_SUFFIXES = (".png", ".jpg", ".jpeg", ".vtf")
 MODEL_SUFFIX = ".mdl"
-RAW_SUFFIXES = (".vmt", ".pcf", ".ttf", ".otf")  # mode avancé : remplacés par un fichier de même type, sans conversion
+RAW_SUFFIXES = (".ttf", ".otf")  # mode avancé : remplacés par un fichier de même type, sans conversion
+_NEVER = (".vmt", ".pcf")  # matières et particules : elles ne se remplacent pas, et le logiciel dit pourquoi
 ROOTS = ("sound/", "materials/", "models/", "particles/", "resource/")
 _MOST_LOOSE = 30_000
 _SKIPPED = {"spawnicons", "temp", "icon16", "flags16"}  # aperçus créés par le jeu, et petites icônes de Garry's Mod
@@ -74,8 +79,8 @@ _KIND_LABELS = {
 # Dossier → catégorie. Le premier motif trouvé dans le chemin l'emporte.
 _RULES: tuple[tuple[Kind, re.Pattern[str]], ...] = tuple((kind, re.compile(pattern)) for kind, pattern in (
     (Kind.PROPS, r"^models/"),
-    (Kind.VOICE, r"^sound/(?:(?:.*/)?(?:voice|voices|body_announcement)/|.*monokuma)"),
-    (Kind.MUSIC, r"^sound/(?:.*/)?(?:bgm|music|musics|soundtrack|ost|taunts)/"),
+    (Kind.VOICE, VOICES),
+    (Kind.MUSIC, MUSIC),
     (Kind.SOUND, r"^sound/"),
     (Kind.HUD, r"^materials/(?:.*/)?(?:hud\d*|overlay|keys|mouse|inspectionhud)/"),
     (Kind.TRIAL, r"^materials/(?:.*/)?(?:class_?trial\w*|roulette\d*|vote|objection)/"),
@@ -94,6 +99,9 @@ _LIVING = re.compile(
     r"|(?:^|/)(?:c_arms|char_sprite(?:_flip)?\.mdl$|v_\w+_camera\.mdl$)"
     r"|_(?:player|(?:view)?arms|anm|xda|ss|postures|gestures|animations)(?:_\w+)?\.mdl$"
 )
+
+# Textures portées par un joueur : plus transparentes, elles ne montreraient rien de plus à celui qui les a choisies.
+_WORN = re.compile(r"/(?:players?|humans|characters\d*)/|dang\w*ronpa")
 
 # « Glide » sert aux véhicules de l'île, mais apporte aussi des avions, des chars et des voitures que le jeu n'utilise pas.
 _UNUSED = re.compile(
@@ -131,10 +139,18 @@ def is_thing(path: str) -> bool:
     return is_model(path) and not _LIVING.search(path)
 
 
+def is_backdrop(path: str) -> bool:
+    """Une texture du décor ou d'un objet : plus transparente, elle laisserait voir ce qu'il y a derrière."""
+    return is_picture(path) and kind_of(path) is Kind.TEXTURES and not _WORN.search(path)
+
+
 def family(path: str) -> str:
-    """Même clé pour les versions d'une même ressource : UHD, autre format de fichier, voix dans une autre langue."""
+    """Même clé pour les versions d'une même ressource : UHD, autre format de fichier, voix dans une autre langue, sons entre lesquels
+    le jeu tire au hasard."""
     if is_model(path):
         return path  # « key_02 » n'est pas une autre version de « key_01 »
+    if drawn := drawn_with(path):
+        return drawn
     folder, _, name = path.rpartition("/")
     if path.startswith("sound/"):
         folder = folder.replace("/voice/en/", "/voice/")
@@ -146,8 +162,10 @@ def family(path: str) -> str:
 
 def plain(text: str) -> str:
     """Pour les recherches : sans accents, sans majuscules, sans ponctuation."""
-    text = unicodedata.normalize("NFKD", text.lower())
-    return re.sub(r"[\W_]+", " ", "".join(c for c in text if not unicodedata.combining(c))).strip()
+    text = text.lower()
+    if not text.isascii():
+        text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    return re.sub(r"[\W_]+", " ", text).strip()
 
 
 @dataclass(frozen=True)
@@ -194,39 +212,50 @@ class ResourceIndex:
     others: set[str] = field(default_factory=set)  # noms des archives de Garry's Mod, sans contenu lisible
     characters: dict[str, Character] = field(default_factory=dict)  # dossier de sprites → personnage
     game: GameFiles = field(default_factory=GameFiles)  # tout le contenu officiel : un objet 3D est fait de plusieurs fichiers
+    withheld: list[Resource] = field(default_factory=list)  # ce que l'on ne remplace pas : pour le dire à qui le cherche
 
     def __post_init__(self) -> None:
         self._by_path = {r.path: r for r in self.resources}
+        self.counts = Counter(r.kind for r in self.resources)  # combien dans chaque rubrique
         families: dict[str, list[Resource]] = defaultdict(list)
         for resource in self.resources:
             families[family(resource.path)].append(resource)
         self._families = families
-        self._words = {r.path: f" {plain(f'{r.title} {r.place} {r.kind.label} {r.path}')} " for r in self.resources}
+        known = [*self.resources, *self.withheld]
+        where = {(place, kind): plain(f"{place} {kind.label}") for place, kind in {(r.place, r.kind) for r in known}}
+        self._titles = {r.path: f" {plain(r.title)} " for r in known}
+        self._words = {r.path: f"{self._titles[r.path]}{where[r.place, r.kind]} {plain(r.path)} " for r in known}
 
     def get(self, path: str) -> Resource | None:
         return self._by_path.get(path)
 
     def source(self, path: str) -> Content | None:
-        """Où lire l'original. None s'il est inconnu, ou dans une archive de Garry's Mod."""
-        return self.contents.get(path)
+        """Où lire l'original. None s'il est inconnu."""
+        return self.contents.get(path) or self.game.original(path)
 
     def variants(self, resource: Resource) -> list[Resource]:
-        """Les autres versions de cette ressource : UHD, autre format, voix anglaise."""
+        """Les autres versions de cette ressource : UHD, autre format, voix anglaise, son tiré au hasard avec elle."""
         return [r for r in self._families.get(family(resource.path), ()) if r.path != resource.path]
 
     def find(self, text: str = "", kind: Kind | None = None) -> list[Resource]:
         """Tous les mots doivent être présents, dans n'importe quel ordre. Un mot court doit être au début d'un autre :
-        « 3 » ne trouve pas tous les « .mp3 »."""
-        words = [word if len(word) > 3 else f" {word}" for word in plain(text).split()]
-        return [
-            r for r in self.resources
-            if (kind is None or r.kind is kind) and all(word in self._words[r.path] for word in words)
-        ]
+        « 3 » ne trouve pas tous les « .mp3 ». Les noms passent avant les rubriques et les fichiers : « feu » montre le feu,
+        puis tout ce qui est rangé dans « Armes à feu »."""
+        words = _searched(text)
+        found = [r for r in self.resources if (kind is None or r.kind is kind) and all(word in self._words[r.path] for word in words)]
+        return sorted(found, key=lambda r: not all(word in self._titles[r.path] for word in words)) if words else found
+
+    def refuses(self, text: str, kind: Kind | None = None) -> bool:
+        """Vrai si cette recherche désigne des fichiers que l'on ne remplace pas."""
+        words = _searched(text)
+        return bool(words) and any(kind in (None, r.kind) and all(word in self._words[r.path] for word in words) for r in self.withheld)
 
     def locate(self, typed: str) -> tuple[Resource, bool]:
         """Mode avancé : (ressource désignée par ce chemin, existe dans les fichiers du jeu). Lève InstallError si ce
         chemin ne peut pas être remplacé."""
         path = clean_path(typed)
+        if blocked(path):
+            raise InstallError(refusal())
         character = self.character_of(path)
         if character is not None:
             raise InstallError(
@@ -245,6 +274,10 @@ class ResourceIndex:
         return self.characters.get(path.rpartition("/")[0])
 
 
+def _searched(text: str) -> list[str]:
+    return [word if len(word) > 3 else f" {word}" for word in plain(text).split()]
+
+
 def clean_path(typed: str) -> str:
     """Chemin tel que le jeu l'écrit, à partir de ce que le joueur a tapé ou collé. Lève InstallError."""
     path = normalize(typed.strip().strip("\"'"))
@@ -260,7 +293,7 @@ def clean_path(typed: str) -> str:
     if not path or any(part in ("", ".", "..") or part != part.strip() or re.search(r'[<>:"|?*\x00-\x1f]', part) for part in parts):
         raise InstallError(tr("Ce chemin n'est pas valable. Exemple : materials/dro/sprites/hud2/notify_gradient.png"))
     accepted = (*SOUND_SUFFIXES, *PICTURE_SUFFIXES, MODEL_SUFFIX, *RAW_SUFFIXES)
-    if not path.endswith(accepted):
+    if not path.endswith((*accepted, *_NEVER)):
         raise InstallError(tr("Ce type de fichier ne peut pas être remplacé ici. Sont acceptés : ") + ", ".join(accepted) + ".")
     if is_sound(path) != path.startswith("sound/") or is_model(path) != path.startswith("models/"):
         raise InstallError(tr("Un son se trouve toujours dans « sound/ », une image dans « materials/ », un objet 3D dans « models/ »."))
@@ -338,12 +371,19 @@ def build_index(catalog: Catalog, garrysmod: Path | None) -> ResourceIndex:
         loose = LooseFiles(garrysmod)
         for path in loose.names():
             contents.setdefault(path, loose)
-    resources = [
-        Resource.of(path) for path in _shown(contents) if path.rpartition("/")[0] not in folders
-    ]
-    resources.sort(key=lambda r: (list(Kind).index(r.kind), natural(r.place), natural(r.title), r.path))
-    index = ResourceIndex(resources, contents, game.archived, folders, game)
-    log.info("Ressources du jeu : %d à remplacer, dans %d fichiers.", len(resources), len(contents))
+    hidden: set[str] = set()
+    for path, archive in game.sounds.items():
+        if path not in contents:
+            contents[path] = archive
+            if path not in BASE_SOUNDS:
+                hidden.add(path)  # des milliers de sons que l'on n'entend jamais dans Shinri Trial
+    shown = [path for path in _shown(contents) if path not in hidden and path.rpartition("/")[0] not in folders]
+    resources = [Resource.of(path) for path in shown if not blocked(path)]
+    kinds = {kind: rank for rank, kind in enumerate(Kind)}
+    places = {place: natural(place) for place in {r.place for r in resources}}
+    resources.sort(key=lambda r: (kinds[r.kind], places[r.place], natural(r.title), r.path))
+    index = ResourceIndex(resources, contents, game.archived, folders, game, [Resource.of(path) for path in shown if blocked(path)])
+    log.info("Ressources du jeu : %d à remplacer, dans %d fichiers ; %d autres ne se remplacent pas.", len(resources), len(contents), len(index.withheld))
     return index
 
 

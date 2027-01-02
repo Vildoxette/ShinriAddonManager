@@ -64,7 +64,8 @@ class CrashWatch:
             if left:
                 log.critical("Le lancement précédent s'est arrêté brutalement :\n%s", left)
             self._handle = open(self._crash, "w", encoding="utf-8")  # noqa: SIM115 - reste ouvert jusqu'à la fin du programme
-            faulthandler.enable(self._handle)
+            # Seulement le thread fautif : pour noter les autres, Python les lirait pendant qu'ils tournent, et s'arrêterait net lui-même.
+            faulthandler.enable(self._handle, all_threads=False)
             self._running.touch()
             return left
         except OSError as exc:

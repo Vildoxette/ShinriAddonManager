@@ -16,8 +16,8 @@ from .folder_swap import FolderSwap, Payload
 from .images import lighter
 from .kept_images import KeptImages, suffix_of
 from .overlay import OverlayEngine
-from .overrides import ResourceChange, ResourceEngine, ResourceRecord, folder_of
-from .pack_store import Folder, InstalledPack, PackStore, Snapshot, State, as_folder, put_folder, write_state
+from .overrides import ResourceChange, ResourceEngine, ResourceRecord, folder_of, named
+from .pack_store import Folder, InstalledPack, PackStore, Snapshot, State, as_folder, places, put_folder, spot, write_state
 from .packs import MODEL, RESOURCE, SPRITE, Dependency, OpenedPack, Pack, PackItem, PackSource, PackWriter
 from .placement import Framing
 from .priority import join_names
@@ -55,7 +55,7 @@ def _own(change: SpriteChange | ResourceChange) -> bool:
 
 def shareable(change: ResourceChange) -> bool:
     """Un objet 3D est fait de dizaines de fichiers : on n'envoie que la référence de son addon, donc pas ceux du PC du joueur."""
-    return not change.parts or bool(change.origin.workshop_id and change.origin.detail)
+    return not change.refused and (not change.parts or bool(change.origin.workshop_id and change.origin.detail))
 
 
 def _worth_keeping(change: ResourceChange) -> bool:
@@ -95,6 +95,8 @@ class ReviewItem:
     problem: str = ""  # ne pourra pas être appliqué
     current: str = ""  # votre réglage actuel, qui sera remplacé
     note: str = ""
+    placed: bool = False  # ce même pack a déjà mis quelque chose à cet endroit
+    refused: bool = False  # proposé par la version installée, mais le joueur ne l'a pas gardé
 
     @property
     def ready(self) -> bool:
@@ -111,6 +113,14 @@ class Review:
     @property
     def pack(self) -> Pack:
         return self.opened.pack
+
+
+@dataclass
+class Renewal:
+    """Ce qu'il faut prendre dans la nouvelle version d'un pack installé."""
+
+    items: list[PackItem] = field(default_factory=list)
+    blocked: list[ReviewItem] = field(default_factory=list)  # en place aujourd'hui, mais leur nouvelle version ne peut pas l'être
 
 
 class PackEngine(OverlayEngine):
@@ -260,10 +270,51 @@ class PackEngine(OverlayEngine):
                 if source.workshop_id and source.workshop_id not in here:
                     here[source.workshop_id] = self._downloaded(source.workshop_id)
         titles = {d.id: d.title for d in opened.pack.dependencies}
-        now = Snapshot.of(self.addons_dir)
+        now, installed = Snapshot.of(self.addons_dir), self.store.get(opened.pack.id)
         items = [self._review(item, here, titles, now, opened.pack.id) for item in opened.pack.items]
+        if installed is not None:
+            owners, known = places(now), set(installed.offered)
+            for found in items:
+                found.refused = all(s in known and owners.get(s) != installed.id for s in self._spots(found.item))
         missing = [Dependency(i, titles.get(i, i)) for i, there in here.items() if not there]
-        return Review(opened, items, missing, self.store.get(opened.pack.id))
+        return Review(opened, items, missing, installed)
+
+    def _spots(self, item: PackItem) -> dict[str, str]:
+        """{place dans le jeu: tenue, telle que le pack la nomme} de cet élément."""
+        if item.kind == RESOURCE:
+            return {spot(RESOURCE, item.path): ""}
+        character, found = self._person(item), {}
+        for name in item.outfits:
+            outfit = character.outfit(name) if character is not None else None
+            names = (character.id if character is not None else item.character, outfit.id if outfit is not None else name)
+            found[spot(item.kind, *names, *([item.slot] if item.kind == SPRITE else []))] = name
+        return found
+
+    def offered(self, pack: Pack) -> list[str]:
+        """Toutes les places que ce pack peut occuper."""
+        return sorted({s for item in pack.items for s in self._spots(item)})
+
+    def renewal(self, review: Review, pack: InstalledPack | None) -> Renewal:
+        """Ce que le joueur a encore de ce pack, dans sa nouvelle version, et ce que son auteur y a ajouté là où le jeu est
+        d'origine. Ce que le joueur a changé, désactivé, retiré ou refusé reste comme il est."""
+        mine, known = review.pack.id if pack is None else pack.id, set() if pack is None else set(pack.offered)
+        now = places(Snapshot.of(self.addons_dir))
+        for saved in self.reserve.all():
+            known |= {s for s, owner in places(saved.state).items() if owner == mine}
+        found = Renewal()
+        for one in review.items:
+            item, spots = one.item, self._spots(one.item)
+            kept = [s for s in spots if now.get(s) == mine]
+            taken = kept + [s for s in spots if s not in now and s not in known]
+            if taken and one.ready:
+                if len(taken) < len(spots):  # un modèle 3D que le joueur n'a gardé que pour certaines tenues
+                    names = dict(zip(item.outfits, item.outfit_names))
+                    outfits = tuple(name for s, name in spots.items() if s in taken)
+                    item = replace(item, outfits=outfits, outfit_names=tuple(names.get(o, o) for o in outfits))
+                found.items.append(item)
+            elif kept:
+                found.blocked.append(one)
+        return found
 
     def _review(self, item: PackItem, here: dict[str, bool], titles: dict[str, str], now: Snapshot, pack_id: str) -> ReviewItem:
         missing = [Dependency(s.workshop_id, titles.get(s.workshop_id, s.workshop_id)) for s in item.sources if s.workshop_id and not here[s.workshop_id]]
@@ -277,7 +328,8 @@ class PackEngine(OverlayEngine):
             except SamError as exc:
                 found.problem = exc.message
             old = now.resource(item.path)
-            found.current = _described(old[0].origin, old[0].pack, pack_id) if old is not None else ""
+            if old is not None:
+                found.current, found.placed = _described(old[0].origin, old[0].pack, pack_id), old[0].pack == pack_id
             return found
         character = self._person(item)
         name = character.name if character is not None else item.character_name or item.character
@@ -298,29 +350,34 @@ class PackEngine(OverlayEngine):
         if item.kind == MODEL:
             olds = [now.model(folder_name(character, o, Layer.MODEL)) for o in outfits]
             old_model = next((o for o in olds if o is not None), None)
-            found.current = _described(old_model.record.origin, old_model.record.pack, pack_id) if old_model else ""
+            if old_model is not None:
+                found.current = _described(old_model.record.origin, old_model.record.pack, pack_id)
+                found.placed = old_model.record.pack == pack_id
             return found
         folder = self.characters.sprites_of(outfits[0])
         slot = Slot.parse(item.slot)
         if slot is not None:
             found.title = folder.title(slot) + (f" ({outfits[0].name})" if len([o for o in character.outfits if o.sprites]) > 1 else "")
             old_sprite = now.sprite(folder_name(character, outfits[0], Layer.SPRITES), slot.key)
-            found.current = _described(old_sprite[0].origin, old_sprite[0].pack, pack_id) if old_sprite is not None else ""
+            if old_sprite is not None:
+                found.current = _described(old_sprite[0].origin, old_sprite[0].pack, pack_id)
+                found.placed = old_sprite[0].pack == pack_id
         return found
 
     # ------------------------------------------------------------------ appliquer
 
-    def _addon(self, workshop_id: str) -> OpenedAddon:
+    def addon(self, workshop_id: str) -> OpenedAddon:
         if workshop_id not in self._addons:
             self._addons[workshop_id] = self._opener(workshop_id)
         return self._addons[workshop_id]
 
     def apply(
         self, opened: OpenedPack, items: Iterable[PackItem], *, published: str = "", version: int = 0,
-        collection: tuple[str, str] = ("", ""),
+        collection: tuple[str, str] = ("", ""), siblings: Iterable[str] = (), renewing: bool = False,
     ) -> str:
         """Applique ces éléments du pack, tous ou aucun. S'il était déjà en place, il est remplacé. ``published`` et
-        ``version`` : sa fiche dans le Workshop communautaire ; ``collection`` : (numéro, titre) de celle qui l'apporte."""
+        ``version`` : sa fiche dans le Workshop communautaire ; ``collection`` : (numéro, titre) de celle qui l'apporte, et
+        ``siblings``, les packs qu'elle contient. ``renewing`` : mise à jour, ce que le joueur en a désactivé le reste."""
         pack, items = opened.pack, list(items)
         if not items:
             raise InstallError(tr("Choisissez au moins un élément du pack."))
@@ -352,8 +409,10 @@ class PackEngine(OverlayEngine):
             raise
         self.store.commit(InstalledPack(
             pack.id, pack.title, pack.author, now_iso(), published, version, collection=collection[0], collection_title=collection[1],
+            offered=self.offered(pack), siblings=list(siblings),
         ))
-        self.reserve.forget_packs([pack.id])
+        if not renewing:
+            self.reserve.forget_packs([pack.id])
         self._report_kept(kept)
         message = tr("Pack « {0} » appliqué : {1} élément{2}.", pack.title, len(items), 's' if len(items) > 1 else '')
         self.reporter.progress(1.0, tr("Terminé"))
@@ -377,7 +436,8 @@ class PackEngine(OverlayEngine):
             new |= self._resources(opened, resources, final, now)
         return new
 
-    def _target(self, item: PackItem) -> tuple[Character, list[Outfit]]:
+    def target(self, item: PackItem) -> tuple[Character, list[Outfit]]:
+        """Personnage et tenues visés par cet élément, dans la version du jeu de ce joueur."""
         character = self._person(item)
         outfits = [o for o in map(character.outfit, item.outfits) if o is not None] if character is not None else []
         if character is None or not outfits:
@@ -385,8 +445,8 @@ class PackEngine(OverlayEngine):
         return character, outfits
 
     def _models(self, opened: OpenedPack, item: PackItem) -> dict[str, Folder | None]:
-        character, outfits = self._target(item)
-        addon = self._addon(item.source.workshop_id)
+        character, outfits = self.target(item)
+        addon = self.addon(item.source.workshop_id)
         info = addon.models.get(item.source.detail)
         if info is None:
             raise InstallError(tr("Le modèle « {0} » n'existe plus dans l'addon « {1} ».", item.source.label, addon.title))
@@ -398,13 +458,14 @@ class PackEngine(OverlayEngine):
             found[record.folder] = Folder(record, plan.files[outfit.id])
         return found
 
-    def _sprite(self, opened: OpenedPack, source: PackSource, slot: Slot, item: PackItem) -> SpriteSource:
+    def sprite_source(self, opened: OpenedPack, source: PackSource, slot: Slot, item: PackItem) -> SpriteSource:
+        """Image de départ d'une expression, dans le pack ou dans son addon du Workshop."""
         origin = Origin(source.label, source.workshop_id, source.detail, opened.pack.title)
         if source.file:
             if item.framing is None and source.file.endswith(".vtf"):
                 return SpriteSource((opened.content, source.file), origin, slot.kind)
             return SpriteSource(opened.content.read(source.file), origin, composed=item.composed)
-        addon = self._addon(source.workshop_id)
+        addon = self.addon(source.workshop_id)
         if source.detail not in addon.content:
             raise InstallError(tr("« {0} » n'existe plus dans l'addon « {1} ».", source.detail, addon.title))
         image = next((i for s in addon.images for i in s.images if i.path == source.detail), None)
@@ -415,7 +476,7 @@ class PackEngine(OverlayEngine):
     def _sprites(
         self, opened: OpenedPack, items: list[PackItem], final: dict[str, Folder | None], now: Snapshot
     ) -> dict[str, Folder | None]:
-        character, (outfit, *_others) = self._target(items[0])
+        character, (outfit, *_others) = self.target(items[0])
         choices: dict[Slot, SpriteSource] = {}
         icons: dict[Slot, SpriteSource] = {}
         framings: dict[Slot, Framing] = {}
@@ -423,10 +484,10 @@ class PackEngine(OverlayEngine):
             slot = Slot.parse(item.slot)
             if slot is None:
                 raise InstallError(tr("L'image « {0} » est inconnue de cette version du logiciel.", item.slot))
-            choices[slot] = self._sprite(opened, item.source, slot, item)
+            choices[slot] = self.sprite_source(opened, item.source, slot, item)
             if item.icon is not None:
                 icon = Slot("ct_spriteico", slot.index)
-                icons[icon] = self._sprite(opened, item.icon, icon, replace(item, framing=None))
+                icons[icon] = self.sprite_source(opened, item.icon, icon, replace(item, framing=None))
             if item.framing is not None:
                 framings[slot] = item.framing
         name = folder_name(character, outfit, Layer.SPRITES)
@@ -450,29 +511,35 @@ class PackEngine(OverlayEngine):
         kept = self.kept.save(source.read()) if source is not None and change.framing is not None else ""
         return replace(change, pack=pack_id, kept=kept, origin=replace(change.origin))
 
+    def order(self, opened: OpenedPack, item: PackItem) -> ResourceOrder:
+        """Ce qu'il faut fabriquer pour cette ressource, avec les réglages de l'auteur du pack."""
+        source, pack = item.source, opened.pack
+        origin = Origin(source.label, source.workshop_id, source.detail, pack.title)
+        extra: tuple[Content, ...] = ()
+        if source.file:
+            data: Any = (opened.content, source.file)
+        else:
+            addon = self.addon(source.workshop_id)
+            extra = tuple(addon.extra)
+            if source.detail not in addon.content:
+                raise InstallError(tr("« {0} » n'existe plus dans l'addon « {1} ».", source.detail, addon.title))
+            data = (addon.content, source.detail)
+        fit = Fit(item.fit) if item.fit in {f.value for f in Fit} else Fit.AUTO
+        made = ResourceSource(data, origin, extra)
+        if fit is Fit.AS_IS and made.suffix != Resource.of(item.path).suffix:
+            fit = Fit.AUTO
+        gain = item.gain if is_sound(item.path) else None
+        return ResourceOrder(item.path, made, fit, item.framing, pack=pack.id, gain=gain, edit=item.edit, size=item.size)
+
     def _resources(
         self, opened: OpenedPack, items: list[PackItem], final: dict[str, Folder | None], now: Snapshot
     ) -> dict[str, Folder | None]:
-        orders = []
-        for item in items:
-            source, pack = item.source, opened.pack
-            origin = Origin(source.label, source.workshop_id, source.detail, pack.title)
-            extra: tuple[Content, ...] = ()
-            if source.file:
-                data: Any = (opened.content, source.file)
-            else:
-                addon = self._addon(source.workshop_id)
-                extra = tuple(addon.extra)
-                if source.detail not in addon.content:
-                    raise InstallError(tr("« {0} » n'existe plus dans l'addon « {1} ».", source.detail, addon.title))
-                data = (addon.content, source.detail)
-            fit = Fit(item.fit) if item.fit in {f.value for f in Fit} else Fit.AUTO
-            made = ResourceSource(data, origin, extra)
-            if fit is Fit.AS_IS and made.suffix != Resource.of(item.path).suffix:
-                fit = Fit.AUTO
-            gain = item.gain if is_sound(item.path) else None
-            orders.append(ResourceOrder(item.path, made, fit, item.framing, pack=pack.id, gain=gain, edit=item.edit, size=item.size))
-        changes, files = ResourceBuilder(self.index, self.reporter, self.cancel).build(orders)
+        orders = [self.order(opened, item) for item in items]
+        unfair: list[tuple[ResourceOrder, str]] = []  # un pack reçu s'installe sans ce qui donnerait un avantage
+        changes, files = ResourceBuilder(self.index, self.reporter, self.cancel).build(orders, unfair)
+        for order, why in unfair:
+            self.reporter.warning(tr("« {0} » garde son original. {1}", named(order.path), why))
+            orders.remove(order)
         found: dict[str, Folder | None] = {}
         for name in dict.fromkeys(folder_of(c.path) for c in changes):
             mine = [
@@ -574,4 +641,4 @@ def titles(items: Iterable[ReviewItem]) -> str:
     return join_names([tr("{0} : {1}", i.group, i.title) for i in items], limit=3)
 
 
-__all__ = ["Exportable", "PackEngine", "Review", "ReviewItem", "shown_file", "titles"]
+__all__ = ["Exportable", "PackEngine", "Renewal", "Review", "ReviewItem", "shown_file", "titles"]

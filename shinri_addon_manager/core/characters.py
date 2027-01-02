@@ -22,6 +22,7 @@ from typing import Iterable
 
 from ..i18n import SOURCE, language, phrase, tr
 from ..resources import resource_path
+from . import dances
 from .lua_text import LuaSyntaxError, calls, parse_value
 from .reporter import CancelToken
 
@@ -31,10 +32,11 @@ EMBEDDED_FILE = "assets/personnages.json"
 NAMES_FILE = "assets/personnages_langues.json"
 BASE_OUTFIT = tr("Tenue de base")
 SPECTATOR = "spectator"
+HOSTS = tr("Hôtes")  # série des animateurs (Monokuma…) : leur bande d'interruption est plus large
 
 _SERIES = {
     1: tr("Danganronpa 1"), 2: tr("Danganronpa 2"), 3: tr("Danganronpa V3"), 4: tr("Danganronpa Another Episode"),
-    5: tr("Danganronpa Zero"), 10: tr("Hôtes"),
+    5: tr("Danganronpa Zero"), 10: HOSTS,
 }
 
 # Cache Lua : 32 octets d'empreinte, puis le script compressé en LZMA « alone ».
@@ -105,6 +107,7 @@ class GameScripts:
     skins: str = ""
     names: str = ""  # dans la langue du joueur, sinon en anglais
     common: str = ""  # en anglais ou en français : les noms y sont les mêmes
+    dances: str = ""  # noms et musiques des danses
 
 
 def read_cached_script(path: Path) -> str:
@@ -127,7 +130,7 @@ def _names_language(text: str) -> str:
 
 
 def find_scripts(cache_dir: Path, cancel: CancelToken | None = None) -> GameScripts:
-    """Cherche dans le cache du jeu la version la plus récente des trois scripts utiles."""
+    """Cherche dans le cache du jeu la version la plus récente des scripts utiles."""
     try:
         with os.scandir(cache_dir) as it:
             files = [(e.stat().st_mtime, e.path) for e in it if e.name.endswith(".lua") and _MIN_SIZE < e.stat().st_size < _MAX_SIZE]
@@ -145,6 +148,8 @@ def find_scripts(cache_dir: Path, cancel: CancelToken | None = None) -> GameScri
             found.definitions = text
         elif not found.skins and ".skins" in text and text.count("assetsFolder") > 10 and "systems.character.Get(" in text:
             found.skins = text
+        elif not found.dances and dances.listed_in(text):  # en passant : on ne lit rien de plus pour elles
+            found.dances = text
         elif spoken := _names_language(text):
             names.setdefault(spoken, text)
     found.common = names.get("en") or names.get("fr", "")
@@ -321,6 +326,8 @@ def load_characters(cache_dir: Path | None, cancel: CancelToken | None = None) -
     if cache_dir is None:
         return embedded, False
     scripts = find_scripts(cache_dir, cancel)
+    if scripts.dances:
+        dances.learn(scripts.dances)
     if not scripts.definitions:
         return embedded, False
     characters = [c for c in parse_characters(scripts, embedded) if c.base.model.endswith(".mdl")]

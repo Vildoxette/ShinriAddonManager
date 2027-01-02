@@ -2,7 +2,8 @@
 
 Le contenu officiel (« PlayerModels @ ST », « Sprites 1 @ ST »…) est téléchargé par Steam dans le Workshop de Garry's Mod.
 On n'en lit que la table des fichiers, puis au besoin quelques fichiers précis : le modèle ou les sprites d'origine d'un
-personnage. S'y ajoutent les archives ``.vpk`` de Garry's Mod et de Half-Life 2, dont on ne lit que la liste des noms.
+personnage. S'y ajoutent les archives ``.vpk`` de Garry's Mod et de Half-Life 2 (``vpk.py``) : leurs sons, le nom de tout le reste, et de quoi
+l'ouvrir au besoin.
 """
 
 from __future__ import annotations
@@ -10,9 +11,10 @@ from __future__ import annotations
 import logging
 import os
 import re
-import struct
+from bisect import bisect_left
 from collections import Counter
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from pathlib import Path
 from typing import Iterable
 
@@ -24,10 +26,10 @@ from .errors import InvalidGmaError
 from .legacy import peek_legacy_header
 from .reporter import CancelToken
 from .steam_pages import SteamPages
+from .vpk import VpkContent
 
 log = logging.getLogger("sam.game")
 
-_VPK_MAGIC = 0x55AA1234
 _VARIANT_WORDS = {"big": tr("grande taille"), "jack": tr("Genocide Jack"), "usami": tr("Usami")}
 # « UI @ ST », « Skins Sprites 2 @ ST », « Islands Map Content @ ST »… et non « 16x Pixel Art over UI @ ST », qui est un addon de joueur
 _BASE_TITLE = re.compile(
@@ -60,46 +62,16 @@ def learn_base_content(pages: SteamPages, cancel: CancelToken | None = None) -> 
     pages.load([SHINRI_COLLECTION], cancel)
 
 
-def vpk_names(path: Path) -> set[str]:
-    """Noms des modèles et matériaux d'une archive ``*_dir.vpk``."""
-    try:
-        data = path.read_bytes()
-        magic, version, tree = struct.unpack_from("<III", data, 0)
-    except (OSError, struct.error):
-        return set()
-    if magic != _VPK_MAGIC:
-        return set()
-    names: set[str] = set()
-    pos = 12 if version == 1 else 28
-    end = min(len(data), pos + tree)
-
-    def text() -> str:
-        nonlocal pos
-        stop = data.index(b"\0", pos, end)
-        value, pos = data[pos:stop].decode("latin-1").lower(), stop + 1
-        return value
-
-    try:
-        while extension := text():
-            while folder := text():
-                keep = folder.startswith(("materials", "models"))
-                while name := text():
-                    preload = struct.unpack_from("<H", data, pos + 4)[0]
-                    pos += 18 + preload
-                    if keep:
-                        names.add(f"{folder}/{name}.{extension}")
-    except (ValueError, struct.error):
-        log.warning("Archive VPK incomplète : %s", path)
-    return names
-
-
 @dataclass
 class GameFiles:
     packages: list[GmaContent] = field(default_factory=list)
-    archived: set[str] = field(default_factory=set)  # noms trouvés dans les .vpk
+    archived: set[str] = field(default_factory=set)  # noms des modèles et des matériaux des .vpk
     roots: list[Path] = field(default_factory=list)  # dossiers du jeu contenant des fichiers en vrac
+    sounds: dict[str, Content] = field(default_factory=dict, repr=False)  # sons des .vpk, et où les lire
+    archives: list[VpkContent] = field(default_factory=list, repr=False)
     _index: dict[str, GmaContent] = field(default_factory=dict, repr=False)
     measures: dict[str, object] = field(default_factory=dict, repr=False, compare=False)  # images déjà mesurées
+    lists: dict[str, list] = field(default_factory=dict, repr=False, compare=False)  # listes déjà triées
 
     def __post_init__(self) -> None:
         for package in self.packages:
@@ -107,20 +79,37 @@ class GameFiles:
                 self._index.setdefault(name, package)
 
     def source(self, path: str) -> Content | None:
-        """Paquet officiel qui contient ce fichier."""
-        return self._index.get(path)
+        """Paquet officiel qui contient ce fichier, ou archive de Garry's Mod si c'est un son."""
+        return self._index.get(path) or self.sounds.get(path)
+
+    def original(self, path: str) -> Content | None:
+        """Comme ``source``, et aussi pour un modèle ou un matériau d'une archive de Garry's Mod. Le premier demandé prend le temps de relire la
+        table de son archive."""
+        found = self.source(path)
+        if found is None and path in self.archived:
+            found = next((archive.models for archive in self.archives if path in archive.named), None)
+        return found
 
     def __contains__(self, path: object) -> bool:
         """Vrai si le jeu fournit ce fichier, d'où qu'il vienne."""
         text = str(path)
-        return text in self._index or text in self.archived or any(file_exists(root, text) for root in self.roots)
+        return text in self._index or text in self.archived or text in self.sounds or any(file_exists(root, text) for root in self.roots)
+
+    @cached_property
+    def _names(self) -> list[str]:
+        return sorted(self._index)
 
     def under(self, folder: str) -> list[str]:
-        start = folder.rstrip("/") + "/"
-        return sorted(name for name in self._index if name.startswith(start))
+        """Fichiers des paquets officiels dans ce dossier, dans l'ordre. Demandé des centaines de fois à l'ouverture du logiciel, parmi plus
+        de 80 000 noms : ils ne sont donc pas tous comparés."""
+        start = folder.rstrip("/")
+        return self._names[bisect_left(self._names, start + "/") : bisect_left(self._names, start + "0")]  # « 0 » suit « / »
 
     def read(self, path: str) -> bytes:
-        return self._index[path].read(path)
+        content = self.source(path)
+        if content is None:
+            raise KeyError(path)
+        return content.read(path)
 
 
 def _package_file(folder: Path) -> Path | None:
@@ -164,14 +153,20 @@ def load_game_files(
         except (InvalidGmaError, OSError) as exc:
             log.warning("Paquet officiel illisible, ignoré : %s (%s)", path, exc)
     archived: set[str] = set()
+    sounds: dict[str, Content] = {}
+    archives: list[VpkContent] = []
     roots: list[Path] = []
     if garrysmod is not None:
         roots = [d for d in (garrysmod, garrysmod.parent / "sourceengine", garrysmod.parent / "platform") if d.is_dir()]
-        for root in roots:
-            for archive in sorted(root.glob("*_dir.vpk")):
-                archived |= vpk_names(archive)
-    game = GameFiles(contents, archived, roots)
-    log.info("Fichiers du jeu : %d paquets officiels, %d noms dans les archives.", len(contents), len(archived))
+        found = [path for root in roots for path in sorted(root.glob("*_dir.vpk"))]
+        for path in sorted(found, key=lambda p: p.name.startswith("fallbacks")):  # copies de secours : seulement si rien d'autre ne l'a
+            archive = VpkContent(path)
+            archives.append(archive)
+            archived |= archive.named
+            for name in archive.names():
+                sounds.setdefault(name, archive)
+    game = GameFiles(contents, archived, roots, sounds, archives)
+    log.info("Fichiers du jeu : %d paquets officiels, %d noms et %d sons dans les archives.", len(contents), len(archived), len(sounds))
     for content in contents:  # de quoi comprendre, à distance, ce qu'une mise à jour du jeu a apporté
         tops = Counter("/".join(name.split("/")[:4][: name.count("/")]) for name in content.names())
         log.info("  « %s » : %d fichiers ; %s", content.title, len(content.names()), ", ".join(f"{d} {n}" for d, n in tops.most_common(12)))

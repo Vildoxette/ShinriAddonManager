@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import re
+import time
 import zipfile
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -39,6 +40,19 @@ _SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".vtf", ".vmt", "
 _ID = re.compile(r"[0-9a-f]{32}")
 
 MODEL, SPRITE, RESOURCE = "modele", "sprite", "ressource"
+DOWNLOADS = "packs_travail", "telecharges"  # packs reçus du Workshop communautaire, dans le dossier des données
+_FORGET_AFTER = 7 * 24 * 3600
+
+
+def forget_downloads(data_dir: Path) -> None:
+    """Supprime les packs téléchargés il y a plus d'une semaine : ce qui en a été installé n'en a plus besoin."""
+    folder = data_dir.joinpath(*DOWNLOADS)
+    for path in folder.iterdir() if folder.is_dir() else ():
+        try:
+            if path.suffix in (SUFFIX, ".partiel") and time.time() - path.stat().st_mtime > _FORGET_AFTER:
+                path.unlink()
+        except OSError:
+            continue
 
 
 class InvalidPackError(SamError):

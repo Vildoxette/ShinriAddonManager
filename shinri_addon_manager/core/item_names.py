@@ -2,6 +2,9 @@
 
 Ce sont ceux que Shinri Trial leur donne dans chaque langue, quand il en a un. Un objet qui n'est pas dans cette liste porte
 le nom de son fichier.
+
+Plusieurs icônes ne se distinguent que par un numéro (« medicine_1 », « key_5 ») alors qu'elles montrent des objets différents. Leurs
+noms ont été relevés un par un, en regardant l'image et les scripts du jeu. Ils ne valent pas pour les modèles 3D, numérotés autrement.
 """
 
 from __future__ import annotations
@@ -51,8 +54,7 @@ NAMES = {
     "jacket": phrase("Veste"),
     "nvg": phrase("Vision nocturne"),
     "spy": phrase("Déguisement"),
-    "evidence": phrase("Indice"),
-    "evidence tar sink": phrase("Indice : goudron dans l'évier"),
+    "evidence": phrase("Preuve"),
     "apple": phrase("Pomme"),
     "bacon": phrase("Bacon"),
     "bread": phrase("Pain"),
@@ -221,7 +223,7 @@ NAMES = {
     "machinegun": phrase("Mitraillette"),
     "molotov": phrase("Cocktail Molotov"),
     "mop": phrase("Serpillière"),
-    "mop wash": phrase("Serpillière (lavage)"),
+    "mop wash": phrase("Serpillière : lavage"),
     "shvabra": phrase("Serpillière"),
     "pan": phrase("Poêle à frire"),
     "pickaxe": phrase("Pioche"),
@@ -245,8 +247,8 @@ NAMES = {
     "sledge": phrase("Masse"),
     "sniperrifle": phrase("Fusil de précision"),
     "tazer": phrase("Taser"),
-    "welding": phrase("Chalumeau"),
-    "welder": phrase("Chalumeau"),
+    "welding": phrase("Soudeuse"),
+    "welder": phrase("Soudeuse"),
     "wrench": phrase("Clé à molette"),
     "fists": phrase("Poings"),
     "1911": "Colt 1911",
@@ -321,11 +323,111 @@ NAMES = {
     "tractor wheel rear": phrase("Tracteur : roue arrière"),
 }
 
+# Icônes de l'inventaire dont le nom du fichier ne dit pas assez, ou pas juste, ce qu'elles montrent.
+ICONS = {
+    "ammo machine": phrase("Munitions"),
+    "box 3": phrase("Cadeau"),
+    "equip gloves 3": phrase("Gants jetables"),
+    "equip gloves 3 broken": phrase("Gants jetables déchirés"),
+    "equip jacket": phrase("Veste chaude"),
+    "equip nvg 1": "NoctiScope",
+    "equip nvg 2": phrase("Yeux de Keebo"),
+    "evidence 1": phrase("Empreinte digitale"),
+    "evidence 3": phrase("Preuve : empreinte de pas"),
+    "evidence 5": phrase("Preuve : explosion"),
+    "evidence 6": phrase("Preuve : serrure forcée"),
+    "evidence 7": phrase("Preuve : sang"),
+    "evidence 13": phrase("Preuve : sang dans l'évier"),
+    "evidence tar sink": phrase("Preuve : goudron dans l'évier"),
+    "evidence tire blood": phrase("Preuve : trace de pneu ensanglantée"),
+    "evidence tire dirt": phrase("Preuve : trace de pneu"),
+    "food bacon": phrase("Bacon cru"),
+    "food coffee": phrase("Grains de café"),
+    "food cookie": phrase("Cookies au chocolat"),
+    "food dinner 2": phrase("Ragoût"),
+    "food dinner 3": phrase("Ration Monokuma"),
+    "food drink 1": phrase("Soda sucré"),
+    "food drink 2": phrase("Boisson énergétique"),
+    "food drink 3": phrase("Café noir"),
+    "food drink 9": phrase("Boisson énergétique"),
+    "food drink 11": phrase("Thé aux perles"),
+    "food pizza": phrase("Part de pizza"),
+    "food salad": phrase("Salade de légumes"),
+    "food snack 1": phrase("Chips"),
+    "food steak 1": phrase("Viande crue"),
+    "food steak 2": phrase("Viande grillée"),
+    "food steak 3": phrase("Filet de bœuf"),
+    "food sup": phrase("Soupe de viande"),
+    "herbs 1": phrase("Ciguë"),
+    "herbs 2": phrase("Laurier-rose"),
+    "item badge": phrase("Badge du personnel"),
+    "item ball 1": phrase("Sphère de prémonition"),
+    "item ball 1 broken": phrase("Sphère de prémonition fissurée"),
+    "item battery 2": phrase("Piles"),
+    "item cleaner 1": phrase("Nettoyant pour le sol"),
+    "item cleaner 2": phrase("Nettoyant « Sans Trace »"),
+    "item clothes sport": phrase("Tenue de sport"),
+    "item document 3": phrase("Dossier confidentiel"),
+    "item document 4": phrase("Dossier d'archive"),
+    "item document 5": phrase("Manuel des appareils avancés"),
+    "item document 6": phrase("Rapport de sécurité"),
+    "item document 8": phrase("Plans secrets"),
+    "item electronics 1": phrase("Câble en cuivre"),
+    "item fingerprint": phrase("Profil d'empreinte digitale"),
+    "item flashcard full": phrase("Clé USB remplie"),
+    "item hdd full": phrase("Disque dur rempli"),
+    "item heatpack": phrase("Chaufferette chimique"),
+    "item metal 1": phrase("Ferraille rouillée"),
+    "item metal 3": phrase("Ferraille traitée"),
+    "item metal 4": phrase("Ferraille renforcée"),
+    "item underwear dirty": phrase("Vêtements sales"),
+    "key 1": phrase("Clé"),
+    "key 2": phrase("Carte : salle du personnel"),
+    "key 4": phrase("Carte : étage de dortoir abandonné"),
+    "key 5": phrase("Carte : zones de maintenance"),
+    "key 6": phrase("Carte du directeur de l'académie"),
+    "lockpick broken": phrase("Crochet cassé"),
+    "medicine 1": phrase("Somnifères"),
+    "medicine 8": phrase("Flacon multicolore"),
+    "medicine 9": phrase("Flacon violet"),
+    "medicine 12": phrase("Flacon vert"),
+    "medicine 13": phrase("Flacon gris"),
+    "medicine 15": phrase("Flacon rose"),
+    "medicine 19": phrase("Capsule de glace"),
+    "medicine 20": phrase("Flacon doré"),
+    "medicine 21": phrase("Bocal de médicaments"),
+    "medkit 3": phrase("Trousse de secours"),
+    "metal 2": phrase("Mécanisme 2"),
+    "metal 3": phrase("Pièces mécaniques"),
+    "metal 4": phrase("Mécanisme 4"),
+    "metal 5": phrase("Petites pièces"),
+    "money 3": phrase("Pièces"),
+    "new year toy icon 1": phrase("Boule de Noël à pointes"),
+    "new year toy icon 2": phrase("Boule de Noël grenade"),
+    "new year toy icon 3": phrase("Sucres d'orge noués"),
+    "new year toy icon 4": phrase("Hache en sucre d'orge"),
+    "poison 3": phrase("Poison « Acide »"),
+    "poison 5": phrase("Poison « Désespoir »"),
+    "poison 6": phrase("Poison « Baiser de la Veuve »"),
+    "special bucket": phrase("Seau spécial"),
+    "transmitter icon": phrase("Talkie-walkie"),
+    "weapon axe": phrase("Hache d'incendie"),
+    "weapon dynamite": phrase("Explosifs"),
+    "weapon flashlight 2": phrase("Lampe torche UV"),
+    "weapon grenade 1": phrase("Grenade Somnus"),
+    "weapon knife": phrase("Couteau de cuisine"),
+    "weapon pipe": phrase("Tuyau en plomb"),
+    "weapon scissors": phrase("Ciseaux de Toko"),
+    "weapon shovel 1": phrase("Pelle"),
+    "weapon shovel 2": phrase("Outil de tranchée"),
+    "wood icon": phrase("Planches de bois"),
+}
+
 # Fin du nom de fichier → précision entre parenthèses.
 STATES = {
     "bloody": phrase("sang"),
     "tar": phrase("goudron"),
-    "broken": phrase("déchiré"),
+    "broken": phrase("cassé"),
     "on": phrase("allumé"),
     "off": phrase("éteint"),
     "empty": phrase("vide"),
@@ -340,6 +442,7 @@ STATES = {
     "25mag": phrase("25 coups"),
     "npc": phrase("autre version"),
     "close": phrase("fermé"),
+    "start": phrase("début"),
 }
 
 # Début du nom de fichier qui ne dit que le rangement : « weapon_axe », « me_axe_fire » (mêlée), « fa_mp5 » (arme à feu).
@@ -348,10 +451,18 @@ _SORTS = {"weapon", "item", "food", "equip", "fa", "me", "exp", "tool"}
 
 def item_title(words: list[str]) -> str:
     """« Hache 2 (sang) » pour « weapon_axe_2_bloody » ; « » si cet objet n'est pas connu."""
-    if len(words) > 1 and words[0] in _SORTS:
-        words = words[1:]
+    return _titled(words[1:] if len(words) > 1 and words[0] in _SORTS else words, NAMES)
+
+
+def icon_title(words: list[str]) -> str:
+    """« Couteau de cuisine (sang) » pour l'icône « weapon_knife_bloody »."""
+    return _titled(words, ICONS) or item_title(words)
+
+
+def _titled(words: list[str], names: dict[str, str]) -> str:
+    """Le nom le plus long par lequel commence ce fichier, puis ce qui reste : un numéro, un état."""
     for size in range(len(words), 0, -1):
-        if name := NAMES.get(" ".join(words[:size])):
+        if name := names.get(" ".join(words[:size])):
             rest = [str(int(w)) if w.isdigit() else w for w in words[size:]]
             states = ", ".join(tr(STATES[w]) for w in rest if w in STATES)
             return " ".join([tr(name), *(w for w in rest if w not in STATES)]) + (f" ({states})" if states else "")
@@ -359,6 +470,6 @@ def item_title(words: list[str]) -> str:
 
 
 def retold(states: str) -> str:
-    """« déchiré, sang », écrit par un joueur français, dans la langue de celui-ci."""
-    known = set(STATES.values())
-    return ", ".join(tr(state) if state in known else state for state in states.split(", "))
+    """« cassé, sang », écrit par un joueur français, dans la langue de celui-ci."""
+    known = {text: text for text in STATES.values()} | {"déchiré": STATES["broken"]}  # « déchiré » : jusqu'à la version 1.8.0
+    return ", ".join(tr(known[state]) if state in known else state for state in states.split(", "))

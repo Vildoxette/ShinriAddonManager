@@ -30,22 +30,24 @@ class Settings:
     builtin_extractor_fallback: bool = True  # si gmad.exe échoue, extraction de secours intégrée (chemins validés)
     check_requirements: bool = True  # lire sur Steam les « Éléments requis » des addons (nécessite Internet)
     ignored_links: list[str] = field(default_factory=list)  # suggestions ignorées : « ID installé>ID suggéré »
-    check_updates: bool = True  # chercher une nouvelle version du logiciel au démarrage, une fois par jour
+    check_updates: bool = True  # proposer les nouvelles versions du logiciel ; les obligatoires le sont toujours
     test_versions: bool = False  # proposer aussi les versions publiées pour essai
     update_repository: str = ""  # « compte/dépôt » GitHub, seulement si le logiciel n'en connaît pas
-    last_update_check: str = ""
     sprite_height: int = 0  # taille des images dans « Sprites de procès »
     sprite_faces: bool = False  # y montrer les visages plutôt que les personnages entiers
     remove_background: bool = True  # supprimer le fond des images importées
     author_name: str = ""  # pseudo proposé pour les packs
     community_url: str = ""  # Workshop communautaire : adresse d'essai, à la place de l'adresse officielle
     community_known: str = ""  # dernière adresse officielle connue
+    check_packs: bool = True  # chercher à l'ouverture les nouvelles versions des packs du Workshop communautaire installés
+    packs_auto: bool = False  # et les mettre en place sans demander
     color_accent: str = ""  # couleurs choisies par le joueur, « #rrggbb » ; « » : celles d'origine
     color_second: str = ""
     color_ground: str = ""
     banner: str = ""  # image de fond : fichier du jeu, image du PC, ou « aucune » ; « » : le menu de Shinri Trial
     banner_shuffle: bool = False  # une autre à chaque ouverture
     backdrop: int = 14  # présence de l'image derrière les pages, de 0 (absente) à 40 %
+    banner_views: dict = field(default_factory=dict)  # cadrage choisi par le joueur, pour chaque image et chaque endroit (voir gui/banner_view.py)
     music_on: bool = True
     music_volume: int = 40  # de 0 à 100
     music_track: str = ""  # fichier du jeu, ou « hasard » ; « » : Wonderful Dead 001

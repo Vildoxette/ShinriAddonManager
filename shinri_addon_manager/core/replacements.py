@@ -475,7 +475,7 @@ class ReplacementEngine(OverlayEngine):
         too_long = False
         for outfit in outfits:
             folder = folder_name(character, outfit, Layer.MODEL)
-            collector = MaterialCollector(contents, available, f"sam/{zlib.crc32(folder.encode()):08x}")
+            collector = MaterialCollector(contents, available, f"sam/{zlib.crc32(folder.encode()):08x}", self.catalog.game.source)
             files = stand_in(
                 contents, info.path, info.model, outfit.model, self.catalog.game, collector, skin=plan.choices.get(SKIN, Choice()).start,
                 dressed=dresser.wear(plan.switches[outfit.id]) if plan.accessories else None,
