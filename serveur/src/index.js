@@ -20,6 +20,7 @@ const TOTAL_MAX = 900 * 1024 * 1024; // l'offre gratuite de KV s'arrête à 1 Go
 const PAGE = 24;
 const HIDE_AFTER = 4; // signalements de joueurs différents avant de masquer un pack en attendant votre avis
 const MEMBERS_MAX = 60; // packs d'une collection
+const ASKED_MAX = 100; // packs dont on demande la version en une fois
 const PER_DAY = { publier: 60, signaler: 25, installer: 600, envoyer: 300 * 1024, essayer: 15 }; // « envoyer » : en Ko, « essayer » : clés d'administration fausses
 const SAMPLE_KEY = "choisissez-un-long-mot-de-passe"; // celle de l'exemple, que tout le monde connaît
 const KINDS = new Set([
@@ -29,6 +30,14 @@ const KINDS = new Set([
 const REASONS = new Set(["illegal", "choquant", "droits", "tromperie", "ne_marche_pas", "autre"]);
 const PACK = "pack", COLLECTION = "collection";
 const VISIBLE = "visible", HIDDEN = "masque", WAITING = "attente", GONE = "retire";
+const TOO_OLD = "Votre version de Shinri Addon Manager est trop ancienne pour le Workshop communautaire. Mettez le logiciel à jour : dans Paramètres, ou sur github.com/Vildoxette/ShinriAddonManager/releases/latest";
+const TRANSLATES = [1, 8, 1]; // première version du logiciel qui traduit ce refus. Les autres le montrent tel quel, et le coupent à 300 caractères
+const TOO_OLD_FOR_ALL = [
+  "Workshop communautaire : version trop ancienne, mettez le logiciel à jour dans Paramètres.",
+  "Community Workshop: version too old, update the software in Settings.",
+  "Мастерская сообщества: версия устарела, обновите программу в Настройках.",
+  "github.com/Vildoxette/ShinriAddonManager/releases/latest",
+].join("\n");
 
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS packs (
@@ -120,6 +129,22 @@ async function reindex(env) {
 
 // ------------------------------------------------------------------------------------------------ qui parle ?
 
+const numbers = (text) => (/(\d+)\.(\d+)(?:\.(\d+))?/.exec(text || "") || []).slice(1).map((n) => Number(n || 0));
+
+/** Le logiciel qui fait cette demande est-il plus ancien que ``least`` ? Oui aussi quand il ne dit pas sa version. */
+function older(request, least) {
+  const agent = /ShinriAddonManager\/\S+/.exec(request.headers.get("user-agent") || "");
+  const given = numbers(agent?.[0]);
+  for (let n = 0; n < 3; n++) if ((given[n] ?? 0) !== least[n]) return (given[n] ?? 0) < least[n];
+  return false;
+}
+
+/** VERSION_MINIMALE (« 1.8.1 ») ferme le Workshop communautaire aux versions plus anciennes du logiciel. Vide : toutes sont acceptées. */
+function checkVersion(request, env) {
+  const least = numbers(env.VERSION_MINIMALE);
+  if (least.length && older(request, least)) throw new Refused(426, older(request, TRANSLATES) ? TOO_OLD_FOR_ALL : TOO_OLD);
+}
+
 async function author(request) {
   const key = request.headers.get("x-auteur") || "";
   if (!/^[0-9a-f]{64}$/.test(key)) throw new Refused(401, "Clé d'auteur absente ou invalide.");
@@ -192,6 +217,15 @@ async function list(url, env) {
     `SELECT ${CARD} FROM packs WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ${PAGE + 1} OFFSET ${page * PAGE}`,
   ).bind(...values).all();
   return json({ packs: results.slice(0, PAGE).map(card), more: results.length > PAGE });
+}
+
+/** Versions de plusieurs fiches à la fois. Au démarrage, le logiciel regarde ainsi en un seul appel si les packs en place ont changé. */
+async function versions(url, env) {
+  const ids = [...new Set((url.searchParams.get("ids") || "").split(","))].filter((id) => /^[0-9a-f]{32}$/.test(id)).slice(0, ASKED_MAX);
+  if (!ids.length) return json({ packs: [] });
+  const { results } = await env.BASE.prepare(`SELECT ${CARD}, created_at FROM packs WHERE state = ? AND id IN (SELECT value FROM json_each(?))`)
+    .bind(VISIBLE, JSON.stringify(ids)).all();
+  return json({ packs: results.map((row) => ({ ...card(row), members: JSON.parse(row.members), created_at: row.created_at })) });
 }
 
 async function mine(request, env) {
@@ -484,9 +518,11 @@ async function route(request, env, context) {
       },
     });
   }
+  if (!request.headers.get("authorization")) checkVersion(request, env);
   await prepare(env);
   if (url.pathname.startsWith("/api/v1/admin/")) return administer(url.pathname.slice(14), request, env, context);
   if (url.pathname === "/api/v1/packs") return method === "POST" ? begin(request, env) : list(url, env);
+  if (url.pathname === "/api/v1/versions" && method === "GET") return versions(url, env);
   if (url.pathname === "/api/v1/mes-packs") return mine(request, env);
   const match = /^\/api\/v1\/packs\/([0-9a-f]{32})(?:\/(parties|apercus)\/(\d{1,2})|\/(publier|signaler|installe))?$/.exec(url.pathname);
   if (!match) throw new Refused(404, "Adresse inconnue.");
