@@ -22,6 +22,7 @@ from shinri_addon_manager.gui.sound_view import LEFT, RIGHT  # noqa: E402
 from shinri_addon_manager.gui.timeline import add_cut, clock, free_cut, from_clock  # noqa: E402
 
 from . import gamekit as kit  # noqa: E402
+from .effects import tone, wav  # noqa: E402
 from .test_gui import dialogs, pump, qapp, ready_window  # noqa: E402,F401
 from .test_gui_resources import Screen, screen  # noqa: E402,F401
 
@@ -105,6 +106,45 @@ def test_cut_with_the_mouse_then_apply(screen):  # noqa: F811
     assert set(tab.drafts) == {kit.VOICE, kit.VOICE_EN} and tab.drafts[kit.VOICE].edit == SoundEdit()
     screen.apply()
     assert read_sound((screen.steam.addons / "!!ressource_sons" / kit.VOICE).read_bytes()).info.seconds == pytest.approx(8.0, abs=0.1)
+
+
+def test_a_sound_of_the_game_is_only_lowered(screen):  # noqa: F811
+    """Coup de feu, pas, porte… : on choisit le passage gardé et on peut le baisser, jamais le monter ni l'allonger."""
+    screen.replace(kit.SHOT, "long.wav", kit.sound(8.0, kind="WAV", level=0.9))
+
+    def act(dialog: SoundEditor) -> None:
+        was = dialog.pair.sounds[LEFT].info
+        assert dialog.rule.isVisible() and "la durée et le volume de l'original" in dialog.rule.text() and not dialog.level.isVisible()
+        assert (dialog.slider.minimum(), dialog.slider.maximum()) == (-6, 0) and "sans jamais dépasser l'original" in dialog.slider.toolTip()
+        drag(dialog.timeline, 5.0, 7.0)
+        dialog.slider.setValue(12)
+        screen.settle()
+        assert dialog.slider.value() == 0 and dialog.mixed.info.seconds < 0.3 and compared(dialog.mixed.info, was) == pytest.approx(0, abs=0.3)
+        dialog.slider.setValue(-3)
+        screen.settle()
+        assert compared(dialog.mixed.info, was) == pytest.approx(-3, abs=0.4) and dialog.ok.isEnabled()
+
+    edited(screen, act)
+    screen.apply()
+    placed, was = (read_sound(data).info for data in (
+        (screen.steam.addons / "!!ressource_sons" / kit.SHOT).read_bytes(), screen.tab.index.game.original(kit.SHOT).read(kit.SHOT),
+    ))
+    assert placed.seconds < 0.3 and compared(placed, was) == pytest.approx(-3, abs=0.5)
+
+
+def test_a_piece_that_would_be_mute_cannot_be_used(screen):  # noqa: F811
+    screen.replace(kit.SHOT, "presque.wav", wav(np.concatenate([tone(440, 1.0), np.zeros(44100)])))
+
+    def act(dialog: SoundEditor) -> bool:
+        drag(dialog.timeline, 1.2, 1.9)
+        screen.settle()
+        assert not dialog.ok.isEnabled() and dialog.banner.isVisible() and "muet" in dialog.banner.label.text()
+        dialog.keep_all.click()
+        screen.settle()
+        assert dialog.ok.isEnabled() and not dialog.banner.isVisible()
+        return False
+
+    edited(screen, act)
 
 
 def test_cancel_keeps_the_previous_settings(screen):  # noqa: F811

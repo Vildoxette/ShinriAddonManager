@@ -154,7 +154,7 @@ def test_sounds_keep_their_order_when_switched_off(owner):
     song.write_bytes(kit.sound(0.4))
     tab = owner.window.resources_tab
     owner.window.tabs.setCurrentWidget(tab)
-    for path in (kit.STEP, kit.CLICK):
+    for path in (kit.TICK, kit.CLICK):
         tab.open(path)
         owner.settle()
         tab.add_file(song)
@@ -163,7 +163,7 @@ def test_sounds_keep_their_order_when_switched_off(owner):
     owner.settle()
     owner.show_replacements()
     page = owner.done
-    kind = kind_of(kit.STEP).value
+    kind = kind_of(kit.TICK).value
     order = [s.accessibleName() for s in sorted(shown(page.cards[kind]), key=lambda s: top_of(s, page.area))]
     assert len(order) == 2
     for name in order:

@@ -135,6 +135,27 @@ def test_a_crash_never_reaches_the_program(engine, tmp_path, body):
     assert photo.removed and not photo.error  # le détourage s'est fait d'après les couleurs
 
 
+def test_a_file_still_held_is_read_a_moment_later(tmp_path, monkeypatch):
+    """Sur un PC occupé, Windows refuse parfois un fichier qui vient d'être écrit : la silhouette n'est pas perdue pour autant."""
+    class Ended:
+        def poll(self) -> int:
+            return 0
+
+    mask, real, tries = tmp_path / "0.masque", np.fromfile, []
+    mask.write_bytes(bytes(range(9)))
+
+    def held(path, kind):  # noqa: ANN001, ANN202
+        tries.append(path)
+        if len(tries) < 4:
+            raise PermissionError(13, "Permission denied")
+        return real(path, kind)
+
+    monkeypatch.setattr(np, "fromfile", held)
+    assert list(Segmenter._wait(Ended(), mask, 5.0, None)) == list(range(9)) and len(tries) == 4
+    monkeypatch.setattr(np, "fromfile", lambda _path, _kind: (_ for _ in ()).throw(PermissionError(13, "Permission denied")))
+    assert Segmenter._wait(Ended(), mask, 0.2, None) is None  # tenu pour de bon : on renonce au bout du temps prévu
+
+
 def test_cancelling_stops_the_program(engine, tmp_path):
     token = CancelToken()
     found = Segmenter(tmp_path, program(tmp_path, "(root / 'pret').write_text(''); time.sleep(60)"))

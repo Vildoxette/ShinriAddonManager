@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -14,6 +15,7 @@ from PySide6.QtWidgets import QFileDialog, QPushButton  # noqa: E402
 from shinri_addon_manager.constants import REPLACEMENT_PREFIX  # noqa: E402
 from shinri_addon_manager.core.characters import embedded_characters  # noqa: E402
 from shinri_addon_manager.core.images import opaque_box, read_image  # noqa: E402
+from shinri_addon_manager.core.placement import Tweak  # noqa: E402
 from shinri_addon_manager.core.sprites import INTERRUPTION_WINDOW, Slot  # noqa: E402
 from shinri_addon_manager.gui import sprites_panel  # noqa: E402
 from shinri_addon_manager.gui.compare_dialog import CompareDialog  # noqa: E402
@@ -584,7 +586,7 @@ def test_opacity_reaches_the_game(sprites, tmp_path):
 
 
 def test_wide_pictures_can_be_widened_in_one_click(sprites, tmp_path):
-    """Une grande cape dépasse du cadre du jeu : un bouton élargit celui de toutes les images concernées."""
+    """Une grande cape dépasse du cadre du jeu : il s'élargit tout seul. Si le joueur a refusé, un bouton le lui propose encore."""
     from PySide6.QtCore import QBuffer, QIODevice
     from PySide6.QtGui import QColor, QImage, QPainter
 
@@ -601,6 +603,14 @@ def test_wide_pictures_can_be_widened_in_one_click(sprites, tmp_path):
     for slot in (FIRST, SECOND):
         sprites.panel.add_files([write(tmp_path, f"cape{slot.index}.png", bytes(buffer.data().data()))], slot)
         sprites.settle()
+    assert "Plus large" not in recap.details.text() and recap.extra.isHidden()
+    for slot in (FIRST, SECOND):  # « Élargir le cadre » décoché
+        source = sprites.panel.drafts[slot].source
+        framing = sprites.panel.renderer.framing(slot, source)
+        assert framing.tweak == Tweak(wide=True)
+        sprites.panel.renderer.set_framing(slot, source, replace(framing, tweak=Tweak()))
+    sprites.panel._changed()
+    sprites.settle()
     assert "Plus large que le cadre du jeu : Expressions 1 et 2" in recap.details.text() and recap.extra.isVisible()
     recap.extra.click()
     sprites.settle()
@@ -650,3 +660,176 @@ def test_old_sprites_are_offered_the_new_placement(sprites):
     sprites.settle()
     home.refresh()
     assert home.older.isHidden() and all(change.framing is not None for change in sprites.panel.sheet.current.sprites if change.slot.kind == "ct_sprite")
+
+
+# --------------------------------------------------------------------------- « Tout recadrer automatiquement »
+
+
+def test_reframe_every_expression_then_go_back(sprites, tmp_path, monkeypatch):
+    """Toutes les expressions d'un coup, en attente ou en place. Celles réglées à la main : on demande d'abord. Et on peut revenir."""
+    panel, renderer, asked = sprites.panel, sprites.panel.renderer, []
+    answer: list[bool | None] = [False]
+    monkeypatch.setattr(SpritesPanel, "_ask_by_hand", lambda _panel, slots: asked.append([s.index for s in slots]) or answer[0])
+    button, back = panel._reframe, panel._unframe
+    assert button.isHidden() and back.isHidden()  # rien n'est remplacé
+
+    for slot in (FIRST, SECOND, FOURTH):
+        panel.add_files([write(tmp_path, f"moi{slot.index}.png", png(300, 600, (250, 40, 40)))], slot)
+        sprites.settle()
+    whole = renderer.framing(FIRST, panel.drafts[FIRST].source)
+    assert button.isVisible() and button.toolTip() and back.isHidden()
+    button.click()
+    sprites.settle()
+    assert "Rien à recadrer" in panel.banner.label.text() and not asked  # déjà bien placées
+
+    def small(slot: Slot) -> None:
+        source = panel.drafts[slot].source
+        renderer.set_framing(slot, source, replace(renderer.framing(slot, source), tweak=Tweak(0.3)))
+
+    small(SECOND)
+    panel._changed()
+    sprites.settle()
+    panel.recap.button.click()
+    sprites.settle()
+    tiny, right = opaque_box(sprites.seen(SECOND)), opaque_box(sprites.seen(FIRST))
+    assert tiny[3] - tiny[1] < 0.4 * (right[3] - right[1]) and not panel.drafts
+
+    button.click()  # le joueur garde son réglage : rien d'autre à changer
+    sprites.settle()
+    assert asked == [[2]] and not panel.drafts and "Rien à recadrer" in panel.banner.label.text() and back.isHidden()
+    answer[0] = None  # « Annuler »
+    button.click()
+    sprites.settle()
+    assert not panel.drafts and back.isHidden()
+
+    answer[0] = True
+    button.click()
+    sprites.settle()
+    assert list(panel.drafts) == [SECOND] and "1 expression recadrée" in panel.banner.label.text() and back.isVisible()
+    assert renderer.framing(SECOND, panel.drafts[SECOND].source).placement.close(whole.placement)
+    panel.banner.action.click()  # « Revenir au cadrage d'avant », tout de suite
+    sprites.settle()
+    assert not panel.drafts and back.isHidden() and "rétabli" in panel.banner.label.text()
+
+    button.click()
+    sprites.settle()
+    panel.recap.button.click()
+    sprites.settle()
+    assert opaque_box(sprites.seen(SECOND)) == right and back.isVisible()
+    back.click()  # une fois appliqué, c'est encore possible
+    sprites.settle()
+    assert list(panel.drafts) == [SECOND]
+    panel.recap.button.click()
+    sprites.settle()
+    assert opaque_box(sprites.seen(SECOND)) == tiny
+
+
+def test_reframe_question(sprites, monkeypatch):
+    """Trois réponses possibles, chacune expliquée."""
+    from PySide6.QtWidgets import QMessageBox
+
+    seen: list = []
+
+    def answer(box: QMessageBox) -> int:
+        seen.append((box.text(), box.informativeText(), [b.toolTip() for b in box.buttons() if b.text() != "Annuler"]))
+        next(b for b in box.buttons() if b.text() == wanted).click()
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", answer)
+    for wanted, expected in (("Tout recadrer", True), ("Garder mes réglages", False), ("Annuler", None)):
+        assert sprites.panel._ask_by_hand([FIRST, SECOND]) is expected
+    text, more, tips = seen[0]
+    assert "de 2 expressions" in text and "Expressions 1 et 2" in more and len(tips) == 2 and all(tips)
+
+
+def test_the_character_can_become_very_small(sprites, tmp_path):
+    """La taille descend bien au-dessous de 25 %, et le curseur reste précis."""
+    from shinri_addon_manager.gui.framing_dialog import BIGGEST, SMALLEST, size_at, step_of
+
+    assert SMALLEST == 2 and size_at(step_of(100)) == 100
+    for size in (2, 3.7, 10, 25, 60, 140, 400, BIGGEST):
+        assert abs(size_at(step_of(size)) / size - 1) < 0.005
+    sprites.panel.add_files([write(tmp_path, "moi.png", png(300, 600, (250, 40, 40)))], FIRST)
+    sprites.settle()
+
+    def shrink(dialog) -> bool:
+        assert dialog.size_spin.minimum() == 2
+        dialog.size_spin.setValue(5)
+        assert dialog.tweak.scale == 0.05 and dialog.auto.isEnabled()
+        dialog.auto.click()
+        assert dialog.tweak.neutral and not dialog.auto.isEnabled()
+        dialog.size_slider.setValue(step_of(5))
+        assert abs(dialog.tweak.scale - 0.05) < 0.001
+        dialog.ok.click()
+        return True
+
+    sprites.answers = [shrink]
+    sprites.panel.adjust(FIRST)
+    sprites.settle()
+    sprites.panel.recap.button.click()
+    sprites.settle()
+    box = opaque_box(sprites.seen(FIRST))
+    assert 1 <= box[3] - box[1] <= 5  # 5 % de 64 points
+
+
+# --------------------------------------------------------------------------- « Enregistrer l'original »
+
+
+def test_save_originals_then_put_them_back(sprites, tmp_path, monkeypatch):
+    """Une image, puis toutes d'un coup ; et les remettre : chacune retrouve sa place toute seule."""
+    from shinri_addon_manager.gui.originals import OriginalSaver
+
+    panel, opened = sprites.panel, []
+    monkeypatch.setattr(OriginalSaver, "_ask_file", lambda _saver, original: str(tmp_path / original.file))
+    monkeypatch.setattr(OriginalSaver, "_ask_folder", lambda _saver: str(tmp_path))
+    monkeypatch.setattr(OriginalSaver, "_open", staticmethod(opened.append))
+    link = sprites.card(SECOND).copy_original
+    assert link.isVisible() and link.text() == "Enregistrer l'original" and link.toolTip()
+    link.click()
+    sprites.settle()
+    single = tmp_path / "Kotoko Utsugi - Expression 2 - ct_sprite_2.png"
+    image = read_image(single.read_bytes())
+    assert (image.width(), image.height()) == (32, 64) and "Original enregistré" in panel.banner.label.text()
+    panel.banner.action.click()
+    assert opened == [tmp_path]
+
+    panel.btn_originals.click()
+    sprites.settle()
+    folder = tmp_path / "Kotoko Utsugi (originaux)"
+    names = sorted(p.name for p in folder.iterdir())
+    assert len(names) == len([s for s in panel.sheet.target.images if s.kind != "ct_spriteico"]) and str(len(names)) in panel.banner.label.text()
+    assert not any("spriteico" in name for name in names)
+
+    panel.add_files(sorted(folder.iterdir()))
+    sprites.settle()
+    assert panel.importing
+    assert {slot for slot, draft in panel.importer.pairs.items()} >= {s for s in panel.sheet.target.images if s.kind in ("ct_sprite", "ct_argue")}
+
+
+def test_save_original_from_the_large_view(sprites, tmp_path, monkeypatch):
+    from shinri_addon_manager.gui.originals import OriginalSaver
+
+    monkeypatch.setattr(OriginalSaver, "_ask_file", lambda _saver, original: str(tmp_path / original.file))
+
+    def save(dialog: CompareDialog) -> bool:
+        assert dialog.copy_original.isVisible() and dialog.copy_original.toolTip()
+        dialog.copy_original.click()
+        sprites.settle()
+        return True
+
+    sprites.answers = [save]
+    sprites.panel.compare(FIRST)
+    sprites.settle()
+    assert [p.name for p in tmp_path.glob("*.png")] == ["Kotoko Utsugi - Expression 1 - ct_sprite_1.png"]
+
+
+def test_never_in_a_steam_folder(sprites, monkeypatch):
+    """Le joueur choisit par erreur le dossier du Workshop ou celui du jeu : rien n'y est écrit."""
+    from shinri_addon_manager.gui.originals import OriginalSaver
+
+    for place in (sprites.steam.workshop, sprites.steam.addons):
+        before = sorted(place.rglob("*"))
+        monkeypatch.setattr(OriginalSaver, "_ask_folder", lambda _saver, place=place: str(place))
+        sprites.panel.btn_originals.click()
+        sprites.settle()
+        assert "autre dossier" in sprites.panel.banner.label.text() and sorted(place.rglob("*")) == before

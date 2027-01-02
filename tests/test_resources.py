@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import gc
 import io
 import os
+import weakref
 from types import SimpleNamespace
 
 import pytest
@@ -17,7 +19,7 @@ import soundfile  # noqa: E402
 
 from shinri_addon_manager.core.content import FolderContent, GmaContent  # noqa: E402
 from shinri_addon_manager.core.errors import InstallError, OperationCancelled, SamError  # noqa: E402
-from shinri_addon_manager.core.game_files import load_catalog  # noqa: E402
+from shinri_addon_manager.core.game_files import GameFiles, load_catalog  # noqa: E402
 from shinri_addon_manager.core.images import from_rgba, opaque_box, read_image  # noqa: E402
 from shinri_addon_manager.core.overrides import ResourceEngine, active_resources, resource_changes  # noqa: E402
 from shinri_addon_manager.core.priority import is_replacement  # noqa: E402
@@ -25,7 +27,7 @@ from shinri_addon_manager.core.replacements import Origin  # noqa: E402
 from shinri_addon_manager.core.reporter import CancelToken  # noqa: E402
 from shinri_addon_manager.core.resource_builder import Fit, ResourceBuilder, ResourceOrder, ResourceSource  # noqa: E402
 from shinri_addon_manager.core.resource_names import describe, reread  # noqa: E402
-from shinri_addon_manager.core.resources import Kind, build_index, kind_of  # noqa: E402
+from shinri_addon_manager.core.resources import Kind, Resource, ResourceIndex, build_index, kind_of  # noqa: E402
 from shinri_addon_manager.core.sounds import convert, duration, matching_gain, read_sound, resampled, without_tags  # noqa: E402
 from shinri_addon_manager.core.vtf import decode_file, read_info  # noqa: E402
 
@@ -33,6 +35,16 @@ from . import gamekit as kit  # noqa: E402
 from .test_i18n import speaking  # noqa: E402
 
 MINE = Origin("mon fichier")
+
+
+def test_files_of_a_folder_without_its_neighbours():
+    game = GameFiles()
+    game._index = dict.fromkeys((  # type: ignore[assignment]
+        "models/b/x.mdl", "models/a0/x.mdl", "models/a/c/d.mdl", "models/a-1/x.mdl", "models/a.mdl", "models/a/b.mdl", "sound/x.mp3",
+    ))
+    assert game.under("models/a") == game.under("models/a/") == ["models/a/b.mdl", "models/a/c/d.mdl"]
+    assert game.under("models") == sorted(name for name in game._index if name.startswith("models/"))
+    assert game.under("sound") == ["sound/x.mp3"] and game.under("model") == game.under("zzz") == game.under("") == []
 
 
 @pytest.fixture
@@ -82,20 +94,20 @@ JABBERWOCK = {
     "sound/dro/voice/jabberwock/st_monokuma_jb_broadcast_new_island.mp3": (Kind.VOICE, "Annonce : nouvelle île", "Île Jabberwock"),
     "sound/dro/voice/en/jabberwock/st_monokuma_jb_happyend_win.mp3": (Kind.VOICE, "Fin heureuse : réussie", "Île Jabberwock (voix anglaise)"),
     "sound/dro/vehicles/tractor01_horn.wav": (Kind.SOUND, "Tracteur : klaxon", "Véhicules"),
-    "sound/dro/vehicles/streams/scooter/throttle_1.wav": (Kind.SOUND, "Throttle 1", "Véhicules › streams › scooter"),
-    "sound/glide/horns/car_horn_light_1.wav": (Kind.SOUND, "Car horn light 1", "Véhicules › horns"),
-    "materials/dro/dr2/models/entities/echokey_diffuse.vtf": (Kind.ITEMS, "Echokey diffuse", "Île Jabberwock › entities"),
-    "materials/dro/models/vehicles/golfcar/golfcar_paint.vtf": (Kind.TEXTURES, "Golfcar paint", "Véhicules › golfcar"),
-    "materials/dro/dr2/beach/sand_01.vtf": (Kind.TEXTURES, "Sand 01", "Île Jabberwock › beach"),
+    "sound/dro/vehicles/streams/scooter/throttle_1.wav": (Kind.SOUND, "Accélération 1", "Véhicules › Moteurs › Scooter"),
+    "sound/glide/horns/car_horn_light_1.wav": (Kind.SOUND, "Klaxon léger 1", "Véhicules › Klaxons"),
+    "materials/dro/dr2/models/entities/echokey_diffuse.vtf": (Kind.ITEMS, "Echokey diffuse", "Île Jabberwock › Objets"),
+    "materials/dro/models/vehicles/golfcar/golfcar_paint.vtf": (Kind.TEXTURES, "Golfcar paint", "Véhicules › Voiturette"),
+    "materials/dro/dr2/beach/sand_01.vtf": (Kind.TEXTURES, "Sand 01", "Île Jabberwock › Plage"),
     "materials/carte_inconnue/mur.vtf": (Kind.TEXTURES, "Mur", "carte inconnue"),  # dossier d'une carte à venir
     "materials/carte_inconnue/panneau.png": (Kind.OTHER, "Panneau", "carte inconnue"),
 }
 
 
 ITEMS = {
-    "materials/dro/icons/semi_real/weapon_axe_2_bloody.vtf": ("Hache 2 (sang)", "Icônes des objets"),
-    "materials/dro/icons/semi_real/equip_gloves_3_broken_tar.png": ("Gants 3 (déchiré, goudron)", "Icônes des objets"),
-    "materials/dro/icons/semi_real/evidence_10.vtf": ("Indice 10", "Icônes des objets"),
+    "materials/dro/icons/semi_real/weapon_axe_2_bloody.vtf": ("Hache d'incendie 2 (sang)", "Icônes des objets"),
+    "materials/dro/icons/semi_real/equip_gloves_3_broken_tar.png": ("Gants jetables déchirés (goudron)", "Icônes des objets"),
+    "materials/dro/icons/semi_real/evidence_10.vtf": ("Preuve 10", "Icônes des objets"),
     "materials/dro/icons/semi_real/weapon_new_thing_4.vtf": ("Weapon new thing 4", "Icônes des objets"),  # objet à venir
     "models/weapons/tfa_nmrih/v_me_axe_fire.mdl": ("Hache d'incendie", "Dans vos mains"),
     "models/weapons/tfa_nmrih/w_fa_m16a4_carryhandle.mdl": ("M16A4 (poignée)", "Vu par les autres"),
@@ -116,7 +128,7 @@ def test_items_have_the_names_of_the_game(path, expected):
 
 def test_names_in_other_languages():
     with speaking("en"):
-        assert describe("materials/dro/icons/semi_real/weapon_axe_2_bloody.vtf") == ("Axe 2 (blood)", "Item icons")
+        assert describe("materials/dro/icons/semi_real/weapon_axe_2_bloody.vtf") == ("Fire Axe 2 (blood)", "Item icons")
     with speaking("ru"):
         assert describe("models/weapons/tfa_nmrih/w_me_fubar.mdl")[0] == "Монтировка-гвоздодёр"
 
@@ -125,9 +137,11 @@ def test_what_the_island_update_brought_is_sorted_and_named(game):
     plane = "sound/glide/helicopters/rotor.wav"  # « Glide » contient aussi des hélicoptères, que le jeu n'utilise pas
     game.steam.add_gma("3865021663", {path: b"x" for path in (*JABBERWOCK, plane)}, title="Islands Map Content @ ST")
     index = build_index(load_catalog([game.steam.workshop], game.addons.parent)[1], game.addons.parent)
+    known = {r.path: r for r in (*index.resources, *index.withheld)}
     for path, expected in JABBERWOCK.items():
-        found = index.get(path)
-        assert found is not None and (found.kind, found.title, found.place) == expected
+        found = known[path]
+        assert (found.kind, found.title, found.place) == expected
+        assert index.get(path) is found
     assert index.get(plane) is None and [r.path for r in index.find("jabberwock annonce")] == [next(iter(JABBERWOCK))]
 
 
@@ -135,7 +149,16 @@ def test_search(game):
     find = lambda *a: [r.path for r in game.index.find(*a)]  # noqa: E731
     assert find("temps libre") == [kit.VOICE, kit.VOICE_EN] and find("TEMPS   libre 1", Kind.VOICE) == [kit.VOICE, kit.VOICE_EN]
     assert find("breaktime") == [kit.VOICE, kit.VOICE_EN] and find("clic", Kind.SOUND) == [kit.CLICK]
-    assert find("contre interrogatoire kaguya") == [kit.MUSIC] and find("introuvable") == [] and find("temps", Kind.MUSIC) == []
+    assert find("debat croise kaguya") == find("rebuttal kaguya") == [kit.MUSIC] and find("introuvable") == [] and find("temps", Kind.MUSIC) == []
+
+
+def test_names_come_before_sections_in_a_search():
+    rows = [Resource(f"sound/{n}.wav", Kind.SOUND, title, place) for n, (title, place) in enumerate([
+        ("Coup de crosse", "Armes à feu"), ("Cocktail Molotov : feu", "Armes à feu"), ("Explosion", "Feu et explosions"), ("Feu : flammes", "Divers"),
+    ])]
+    index = ResourceIndex(rows)
+    assert [r.title for r in index.find("feu")] == ["Cocktail Molotov : feu", "Feu : flammes", "Coup de crosse", "Explosion"]
+    assert [r.title for r in index.find("feu explosion")] == ["Explosion"] and index.find("") == rows == index.find("", Kind.SOUND)
 
 
 def test_versions_of_a_resource(game):
@@ -167,6 +190,18 @@ def test_icon_takes_the_place_of_the_original(game):
     left, top, right, bottom = opaque_box(image)
     assert abs(top - 5) <= 1 and abs(bottom - 35) <= 1 and abs(left - 10) <= 1 and abs(right - 30) <= 1
     assert image.pixelColor(20, 20).red() > 240 and image.pixelColor(2, 2).alpha() == 0
+
+
+def test_a_file_is_never_taken_for_a_forgotten_one(game):
+    """Une image ou un son lu est retrouvé par son identité en mémoire : elle ne doit pas être redonnée à un autre fichier."""
+    builder = ResourceBuilder(game.index)
+    picture, sound = mine(kit.plate(8, 8, "#ff0000"), "a.png"), mine(kit.sound(0.1), "a.wav")
+    builder.frame(kit.PANEL, picture, Fit.AUTO)
+    builder.sound(sound)
+    kept = weakref.ref(picture), weakref.ref(sound)
+    del picture, sound
+    gc.collect()
+    assert all(one() is not None for one in kept)
 
 
 def test_uhd_version_keeps_its_own_size(game):
@@ -227,7 +262,7 @@ def level(data: bytes) -> float:
 
 
 @pytest.mark.parametrize("path, kind, rate, channels", [
-    (kit.VOICE, "MP3", 44100, 2), (kit.STEP, "WAV", 22050, 1), (kit.CLICK, "OGG", 44100, 2),
+    (kit.VOICE, "MP3", 44100, 2), (kit.TICK, "WAV", 22050, 1), (kit.CLICK, "OGG", 44100, 2),
 ])
 def test_sound_gets_the_format_and_volume_of_the_original(game, path, kind, rate, channels):
     apply(game, ResourceOrder(path, mine(kit.sound(0.7, rate=48000, kind="FLAC", level=0.05, pitch=600), "voix.flac")))
@@ -283,7 +318,7 @@ def test_each_resource_is_restored_separately(game):
     first = placed(game, kit.VOICE)
     assert set(resource_changes(game.addons)) == {kit.VOICE, kit.HUD, kit.MUSIC}
     result = game.engine.restore([kit.MUSIC])
-    assert "Contre-interrogatoire" in result.message
+    assert "Rebuttal Kaguya" in result.message
     assert placed(game, kit.VOICE) == first and set(resource_changes(game.addons)) == {kit.VOICE, kit.HUD}
     game.engine.restore([kit.HUD])
     assert [p.name for p in game.addons.iterdir() if p.name.startswith("!!")] == ["!!ressource_sons"]
@@ -343,9 +378,9 @@ def test_unknown_original(game):
     """Fichier que le jeu chargera peut-être : l'image garde ses dimensions, le son un format courant."""
     apply(
         game, ResourceOrder("materials/nouveau/fond.vtf", mine(kit.plate(201, 99, "#f00"), "a.png")),
-        ResourceOrder("sound/nouveau/a.ogg", mine(kit.sound(rate=48000, kind="WAV"), "a.wav")),
+        ResourceOrder("sound/lobby/nouveau.ogg", mine(kit.sound(rate=48000, kind="WAV"), "a.wav")),
     )
     info = read_info(placed(game, "materials/nouveau/fond.vtf"))
     assert (info.width, info.height) == (200, 100)
-    with soundfile.SoundFile(io.BytesIO(placed(game, "sound/nouveau/a.ogg"))) as file:
+    with soundfile.SoundFile(io.BytesIO(placed(game, "sound/lobby/nouveau.ogg"))) as file:
         assert (file.format, file.samplerate, file.channels) == ("OGG", 44100, 2)

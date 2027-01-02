@@ -15,6 +15,7 @@ from shinri_addon_manager.core.content import Content, FolderContent  # noqa: E4
 from shinri_addon_manager.core.drawing import draw, picture_of, read_shape  # noqa: E402
 from shinri_addon_manager.core.engine_check import refusal  # noqa: E402
 from shinri_addon_manager.core.errors import InstallError, SamError  # noqa: E402
+from shinri_addon_manager.core.fair_play import UnfairError  # noqa: E402
 from shinri_addon_manager.core.game_files import GameFiles  # noqa: E402
 from shinri_addon_manager.core.mdl import parse_model  # noqa: E402
 from shinri_addon_manager.core.overrides import resource_changes  # noqa: E402
@@ -30,6 +31,7 @@ from shinri_addon_manager.core.things import build_thing, reader  # noqa: E402
 from shinri_addon_manager.gui.resource_jobs import apply_job, file_source, restore_resources_job  # noqa: E402
 
 from . import gamekit as kit  # noqa: E402
+from .effects import DOOR, TRAP, beside, drawing, effects  # noqa: E402
 from .objects import BOARD, CART, ISLAND, RADIO, crate, island  # noqa: E402
 from .test_packs import Pc, qapp_core  # noqa: E402,F401
 from .test_reserve import Player  # noqa: E402
@@ -37,7 +39,7 @@ from .test_reserve import Player  # noqa: E402
 pytestmark = pytest.mark.usefixtures("qapp_core")
 ADDON = "3800000201"
 SOFA, LAMP = "models/deco/canape", "models/deco/lampe"
-board, radio, cart = (f"{stem}.mdl" for stem in (BOARD, RADIO, CART))
+board, radio, cart, door = (f"{stem}.mdl" for stem in (BOARD, RADIO, CART, DOOR))
 
 
 class Files(Content):
@@ -65,7 +67,7 @@ class Files(Content):
 
 
 def deco() -> dict[str, bytes]:
-    return crate(SOFA, (20, 60, 30), (200, 30, 30), checksum=501) | crate(LAMP, (4, 4, 90), (250, 230, 120), checksum=502, solid=False)
+    return crate(SOFA, (45, 60, 30), (200, 30, 30), checksum=501) | crate(LAMP, (40, 40, 90), (250, 230, 120), checksum=502, solid=False)
 
 
 def make_pc(base, *, addons: tuple[str, ...] = ()) -> Pc:  # noqa: ANN001
@@ -244,7 +246,7 @@ def thing(files: dict[str, bytes], target: str = board, stem: str = SOFA, size: 
 def test_the_player_is_told_what_may_look_odd():
     texts = lambda built: " ".join(issue.text for issue in built.issues)  # noqa: E731
     assert texts(thing(crate(SOFA, (4, 62, 40)))) == ""
-    assert "3 fois plus grand" in texts(thing(crate(SOFA, (10, 180, 40)))) and "2 fois plus petit" in texts(thing(crate(SOFA, (10, 30, 10))))
+    assert "3 fois plus grand" in texts(thing(crate(SOFA, (10, 180, 80)))) and "2 fois plus petit" in texts(thing(crate(SOFA, (10, 30, 20))))
     bare = thing(crate(SOFA, (4, 60, 40), painted=False))
     assert [i.level for i in bare.issues] == ["warn"] and "damier rose et noir" in texts(bare)
     held = thing(crate(SOFA, (3, 6, 8)), radio)
@@ -274,37 +276,94 @@ def box(built) -> list[tuple[float, float]]:  # noqa: ANN001
 
 def test_a_giant_takes_the_size_of_what_it_replaces():
     """Tableau de 4 × 60 × 40, centré sur son origine ; la statue fait 300 de haut, posée sur la sienne."""
-    statue = moved(SOFA, (30, 60, 300), (100, 0, 150))
+    statue = moved(SOFA, (30, 150, 300), (100, 0, 150))
     built = thing(statue, size=None)
     assert built.size == 1.0 and not built.stuck and "5 fois plus grand que l'original : il a été réduit" in built.issues[0].text
-    assert box(built) == [(-3, 3), (-6, 6), (-20, 40)]  # même encombrement, sur le même sol, au même endroit
-    assert box(thing(statue, size=1.5)) == [(-4.5, 4.5), (-9, 9), (-20, 70)]
-    left = thing(statue, size=0.0)
-    assert left.size == 0.0 and box(left) == [(85, 115), (-30, 30), (0, 300)] and "Il est 5 fois plus grand" in left.issues[0].text
+    assert box(built) == [(-3, 3), (-15, 15), (-20, 40)]  # même encombrement, sur le même sol, au même endroit
+    assert box(thing(statue, size=1.5)) == [(-4.5, 4.5), (-22.5, 22.5), (-20, 70)]
     tiny = thing(crate(SOFA, (1, 6, 4)), size=None)
     assert tiny.size == 1.0 and box(tiny)[1:] == [(-30, 30), (-20, 20)] and "10 fois plus petit que l'original : il a été agrandi" in tiny.issues[0].text
 
 
 @pytest.mark.parametrize("shift, expected", [
-    ((0, 0, 20), [(-2, 2), (-6, 6), (0, 60)]),  # posé par terre
-    ((0, 0, -20), [(-2, 2), (-6, 6), (-60, 0)]),  # accroché au plafond
-    ((2, 0, 0), [(0, 4), (-6, 6), (-20, 40)]),  # contre un mur
-    ((-2, 30, 0), [(-4, 0), (0, 12), (-20, 40)]),  # contre un mur, dans un coin
+    ((0, 0, 20), [(-2, 2), (-15, 15), (0, 60)]),  # posé par terre
+    ((0, 0, -20), [(-2, 2), (-15, 15), (-60, 0)]),  # accroché au plafond
+    ((2, 0, 0), [(0, 4), (-15, 15), (-20, 40)]),  # contre un mur
+    ((-2, 30, 0), [(-4, 0), (0, 30), (-20, 40)]),  # contre un mur, dans un coin
 ])
 def test_it_stays_on_the_floor_the_ceiling_or_the_wall(shift, expected):
     game = moved(BOARD, (4, 60, 40), shift)
-    assert box(thing(moved(SOFA, (20, 60, 300), (7, 8, 9)), size=1.0, game=game)) == expected
+    assert box(thing(moved(SOFA, (20, 150, 300), (7, 8, 9)), size=1.0, game=game)) == expected
 
 
-def test_what_the_software_leaves_alone():
-    assert thing(crate(SOFA, (4, 70, 40)), size=None).size == 0.0  # presque la même taille
-    made_for_it = thing(crate(BOARD, (4, 300, 40)), stem=BOARD, size=None)
-    assert made_for_it.size == 0.0 and box(made_for_it)[1] == (-150, 150)  # son auteur l'a voulu ainsi
-    far = crate(SOFA, (10, 300, 40))
-    mdl = bytearray(far[f"{SOFA}.mdl"])
+@pytest.mark.parametrize("width, asked, got", [
+    (70, None, 0.0), (70, 0.0, 0.0), (80, 1.25, 1.25),  # presque la même taille : rien à imposer
+    (300, None, 1.0), (300, 0.0, 1.5), (300, 3.0, 1.5), (20, None, 1.0), (20, 0.0, 0.75), (70, 0.2, 0.75),
+])
+def test_it_stays_close_to_the_size_of_the_original(width, asked, got):
+    """De 75 à 150 % : un géant se verrait de partout, et un nain ne cacherait plus rien. Même si l'addon l'a fait pour cette place."""
+    for stem in (SOFA, BOARD):
+        built = thing(crate(stem, (width / 10, width, width)), stem=stem, size=asked)
+        assert built.size == got and max(b - a for a, b in box(built)) == pytest.approx(60 * got or width, abs=0.05)
+
+
+def fixed(files: dict[str, bytes], stem: str = SOFA) -> dict[str, bytes]:
+    """Ses animations sont dans un autre fichier : on ne peut pas changer sa taille."""
+    mdl = bytearray(files[f"{stem}.mdl"])
     struct.pack_into("<i", mdl, 352, 1)
-    stuck = thing(far | {f"{SOFA}.mdl": bytes(mdl)}, size=None)
-    assert stuck.size == 0.0 and "autre fichier" in stuck.stuck and "Il est 5 fois plus grand" in stuck.issues[0].text
+    return files | {f"{stem}.mdl": bytes(mdl)}
+
+
+def test_an_object_whose_size_cannot_change():
+    kept = thing(fixed(crate(SOFA, (10, 70, 40))), size=1.25)
+    assert kept.size == 0.0 and "autre fichier" in kept.stuck
+    with pytest.raises(UnfairError, match="5 fois plus grand que l'original, et sa taille ne peut pas changer") as caught:
+        thing(fixed(crate(SOFA, (10, 300, 200))), size=None)
+    assert "autre fichier" in caught.value.hint
+    with pytest.raises(UnfairError, match="2 fois plus petit que l'original, et sa taille ne peut pas changer"):
+        thing(fixed(crate(SOFA, (10, 30, 30))), size=None)
+
+
+# --------------------------------------------------------------------------- ne pas aider à tricher
+
+
+def through(files: dict[str, bytes], stem: str = SOFA, *, hole: float = 2.0, setting: str = "$alphatest") -> dict[str, bytes]:
+    """Le même objet, avec un trou dans sa texture. ``hole`` : sa largeur, par rapport à la face ; 2 : toute la face."""
+    name = next(n for n in files if n.endswith(".vtf") and n.rsplit("/", 1)[-1] == f"{stem.rsplit('/', 1)[-1]}.vtf")
+    image = drawing(lambda x, y: (0.5, 0.4, 0.3, ((abs(x) > hole) | (abs(y) > hole)).astype(float)), 128)
+    return files | {name: kit.vtf_of(image), beside(name): files[beside(name)].replace(b"{\n", b'{\n\t"%s" "1"\n' % setting.encode(), 1)}
+
+
+def test_an_object_that_hides_much_less_is_refused():
+    wide = crate(SOFA, (4, 60, 40))
+    assert thing(wide).issues == [] and thing(through(wide, hole=0.5)).issues == []  # un quart en moins : accepté
+    for files in (crate(SOFA, (4, 60, 15)), through(wide), through(wide, hole=0.8), through(wide, setting="$translucent")):
+        with pytest.raises(UnfairError, match="On verrait mieux derrière"):
+            thing(files)
+    assert thing(through(crate(SOFA, (3, 6, 8))), radio).issues  # une radio ne cachait personne : peu importe
+
+
+def test_a_door_hides_all_that_the_original_hid():
+    other = crate(SOFA, (4, 50, 100), (30, 90, 30))
+    assert thing(other, door, game=effects(), size=1.5).size == 1.0  # exactement la taille de l'original, quoi que l'on demande
+    assert thing(crate(SOFA, (8, 100, 200)), door, game=effects(), size=None).size == 1.0
+    for files in (through(other, hole=0.1), through(other), crate(SOFA, (4, 44, 100)), crate(SOFA, (4, 40, 100))):
+        with pytest.raises(UnfairError, match="On verrait mieux derrière") as caught:
+            thing(files, door, game=effects())
+        assert "sans trou ni vitre" in caught.value.hint
+    with pytest.raises(UnfairError, match="sa taille ne peut pas changer"):
+        thing(fixed(crate(SOFA, (4, 60, 120))), door, game=effects())
+    with pytest.raises(UnfairError, match="illisible"):  # rien à quoi la comparer
+        thing(other, door, game={name: data for name, data in effects().items() if name != f"{DOOR}.vvd"})
+
+
+def test_traps_are_neither_listed_nor_replaced(pc):
+    pc.steam.add_gma("3865021607", effects(), title="Effects @ ST")
+    index = build_index(pc.shop.known[1], pc.steam.addons.parent)
+    assert index.get(f"{TRAP}.mdl") is None and [r.path for r in index.withheld] == [f"{TRAP}.mdl"] and index.get(door) is not None
+    assert index.refuses("piège") and index.refuses("piège", Kind.PROPS) and not index.refuses("porte") and not index.refuses("piège", Kind.SOUND)
+    with pytest.raises(InstallError, match="un avantage"):
+        index.locate(f"{TRAP}.mdl")
 
 
 def test_what_is_held_stays_in_the_hand():
@@ -316,19 +375,19 @@ def test_what_is_held_stays_in_the_hand():
 
 
 def test_the_chosen_size_is_remembered_and_shared(pc, tmp_path):
-    put(pc, board, LAMP)  # 90 de haut, pour un tableau de 60 : ramenée toute seule à sa taille
-    assert resource_changes(pc.steam.addons)[board].size == 1.0
+    put(pc, board, LAMP)  # 90 de haut, pour un tableau de 60
+    assert resource_changes(pc.steam.addons)[board].size == 0.0  # 1,5 fois plus grande : elle garde sa taille
     content = pc.engine()._opener(ADDON).content
     source = ResourceSource((content, f"{LAMP}.mdl"), Origin("Déco", ADDON, f"{LAMP}.mdl"))
-    pc.run(apply_job(pc.shop, build_index(pc.shop.known[1], None), [ResourceOrder(board, source, size=1.75)]))
-    assert resource_changes(pc.steam.addons)[board].size == 1.75
+    pc.run(apply_job(pc.shop, build_index(pc.shop.known[1], None), [ResourceOrder(board, source, size=1.25)]))
+    assert resource_changes(pc.steam.addons)[board].size == 1.25
     path = pc.export()
-    assert open_pack(path).pack.items[0].size == 1.75
+    assert open_pack(path).pack.items[0].size == 1.25
     friend = make_pc(tmp_path / "ami")
     friend.install(path)
-    assert placed(friend) == placed(pc) and resource_changes(friend.steam.addons)[board].size == 1.75
+    assert placed(friend) == placed(pc) and resource_changes(friend.steam.addons)[board].size == 1.25
     again = decode(encode(Shared("Déco", "Vildox", "", [open_pack(path).pack])))
-    assert again.packs[0].items[0].size == 1.75
+    assert again.packs[0].items[0].size == 1.25
 
 
 def test_warnings_are_kept_with_the_object(pc):

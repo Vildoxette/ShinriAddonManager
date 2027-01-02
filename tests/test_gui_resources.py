@@ -18,18 +18,21 @@ from shinri_addon_manager.constants import APP_VERSION  # noqa: E402
 from shinri_addon_manager.core.images import read_image  # noqa: E402
 from shinri_addon_manager.core.overrides import resource_changes  # noqa: E402
 from shinri_addon_manager.core.resource_builder import Fit  # noqa: E402
-from shinri_addon_manager.core.sounds import read_sound  # noqa: E402
+from shinri_addon_manager.core.sounds import loop_of, read_sound, with_loop  # noqa: E402
 from shinri_addon_manager.gui.about import AboutDialog  # noqa: E402
 from shinri_addon_manager.gui.framing_dialog import FramingDialog  # noqa: E402
 from shinri_addon_manager.gui.player import SoundPlayer  # noqa: E402
 from shinri_addon_manager.gui.resource_import import ImportDialog, game_root  # noqa: E402
+from shinri_addon_manager.gui.resource_jobs import loops_job  # noqa: E402
 from shinri_addon_manager.gui.resources_tab import ResourcesTab  # noqa: E402
 from shinri_addon_manager.gui.sound_view import LEFT, RIGHT  # noqa: E402
 from shinri_addon_manager.gui.switch import Switch  # noqa: E402
 from shinri_addon_manager.gui.workers import LatestTask  # noqa: E402
 
 from . import gamekit as kit  # noqa: E402
+from .effects import SMOKE, TRAP, beside, install_effects, smoke  # noqa: E402
 from .objects import BOARD, CART, ISLAND, crate, island  # noqa: E402
+from .test_base_sounds import HEARTH  # noqa: E402
 from .test_gui import closed, dialogs, pump, qapp, ready_window  # noqa: E402,F401
 
 pytestmark = [pytest.mark.gui, pytest.mark.usefixtures("qapp")]
@@ -105,6 +108,26 @@ def test_home_leads_everywhere(qapp, ready_window):  # noqa: F811
         window.tabs.setCurrentWidget(home)
         button.click()
         assert window.tabs.currentWidget() is page
+
+
+def test_home_warns_against_cheating_and_never_overlaps(qapp, ready_window):  # noqa: F811
+    window, home = ready_window, ready_window.home_tab
+    window.tabs.setCurrentWidget(home)
+    assert f"{home.fair_play.title.text()} {home.fair_play.text.text()}" == (
+        "N'utilisez pas ce logiciel pour tricher. Modifier le jeu pour prendre l'avantage sur les autres joueurs, par exemple avec un son "
+        "amplifié, peut vous valoir une sanction dans Shinri Trial."
+    )
+    window.resize(1080, 560)
+    for _ in range(4):
+        qapp.processEvents()
+    assert home.fair_play.isVisible() and home.area.verticalScrollBar().maximum() == 0  # tout tient, même dans la plus petite fenêtre
+    window.news.show_message("info", "Un long message d'information.\n" * 5)
+    for _ in range(4):
+        qapp.processEvents()
+    order = [home.hero, home.fair_play, home.characters.parentWidget(), home.changes.parentWidget(), home.enter_code]
+    edges = [(w.mapTo(home, w.rect().topLeft()).y(), w.mapTo(home, w.rect().bottomLeft()).y()) for w in order]
+    assert all(low < high for (_, low), (high, _) in zip(edges, edges[1:])) and home.area.verticalScrollBar().maximum() > 0
+    window.news.hide()
 
 
 def test_about(qapp):  # noqa: F811
@@ -194,7 +217,7 @@ def test_search_and_categories(screen):
     tab.show_kind("hud")
     assert tab.view.tiles
     tab.show_kind("tout")
-    tab.search.setText("contre interrogatoire")
+    tab.search.setText("rebuttal")
     assert pump(screen.qapp, lambda: [r.path for r in tab.view.resources.rows] == [kit.MUSIC])
     tab.search.setText("zzz")
     assert pump(screen.qapp, lambda: "Rien ne correspond" in tab.count.text())
@@ -318,6 +341,103 @@ def test_comparative_listening(screen):
     assert not speaker.on
 
 
+@pytest.fixture
+def noisy(qapp, ready_window, steam, monkeypatch) -> Screen:  # noqa: F811
+    """Le même faux jeu, avec les archives de Garry's Mod et un feu de cheminée, qui tourne en boucle."""
+    kit.install_game(steam)
+    kit.install_resources(steam)
+    kit.install_base_sounds(steam)
+    install_effects(steam)
+    steam.add_gma("2560008590", {HEARTH: with_loop(kit.sound(0.5, channels=1, kind="WAV"), 0)}, title="Vehicles @ ST")
+    return Screen(qapp, ready_window, steam, monkeypatch)
+
+
+def test_sounds_drawn_at_random_are_replaced_together(noisy):
+    tab, details, speaker = noisy.tab, noisy.tab.details, Speaker()
+    tab.player._output = speaker
+    tab.search.setText("pandemonium")
+    assert pump(noisy.qapp, lambda: [r.path for r in tab.view.resources.rows] == kit.METAL)
+    tab.open(kit.METAL[0])
+    noisy.settle()
+    assert details.title.text() == "Pandemonium 1" and "Danses" in details.place.text()
+    assert [box.text() for box in details.versions.values()] == ["Pandemonium 2", "Pandemonium 3"]
+    assert any("au hasard" in label.text() for label in details.findChildren(QLabel))
+    details.sounds.buttons[LEFT].click()
+    assert speaker.on and len(speaker.played) == 1  # l'original s'écoute avant de le remplacer
+    noisy.replace(kit.METAL[0], "boum.wav", kit.sound(0.6, kind="WAV"))
+    assert all(box.isChecked() for box in details.versions.values())  # sinon l'original s'entendrait encore une fois sur deux
+    noisy.apply()
+    assert set(noisy.active) == set(kit.METAL)
+
+
+def test_traps_and_materials_are_not_offered(noisy):
+    tab = noisy.tab
+    for text, told in (("piège", "un avantage"), ("introuvable", "Rien ne correspond")):
+        tab.search.setText(text)
+        assert pump(noisy.qapp, lambda told=told: told in tab.count.text()) and not tab.view.resources.rows  # noqa: B023
+    tab.btn_advanced.click()
+    for typed in (f"{TRAP}.mdl", beside(SMOKE), "particles/fire_01.pcf"):
+        tab.path_edit.setText(typed)
+        tab.open_path.click()
+        noisy.settle()
+        assert "un avantage" in tab.banner.label.text() and tab.details.resource is None
+
+
+def test_a_gunshot_changes_but_not_its_length_nor_its_volume(noisy):
+    tab, details = noisy.tab, noisy.tab.details
+    tab.search.setText("bow fire")
+    assert pump(noisy.qapp, lambda: kit.SHOT in [r.path for r in tab.view.resources.rows])
+    noisy.replace(kit.SHOT, "boum.wav", kit.sound(5.0, kind="WAV", level=0.9))
+    assert details.rule.isVisible() and "la durée et le volume de l'original" in details.rule.text() and not details.level.isVisible()
+    assert "coupé au bout de" in details.note.text() and "volume baissé de" in details.sounds.notes[RIGHT].text() and not details.error.isVisible()
+    noisy.apply()
+    placed = read_sound((noisy.steam.addons / "!!ressource_sons" / kit.SHOT).read_bytes())
+    assert placed.info.seconds < 0.3 and details.rule.isVisible()
+    tab.open(kit.MUSIC)
+    noisy.settle()
+    assert not details.rule.isVisible()
+
+
+def test_what_helps_to_cheat_stays_out_and_the_rest_goes_in(noisy):
+    tab, details = noisy.tab, noisy.tab.details
+    noisy.replace(kit.MUSIC, "chanson.wav", kit.sound(0.6, kind="WAV"))
+    noisy.replace(kit.SHOT, "muet.wav", kit.sound(0.2, kind="WAV", level=0.0))
+    assert details.error.isVisible() and "muet" in details.error.text()
+    noisy.apply()
+    assert set(noisy.active) == {kit.MUSIC} and set(tab.drafts) == {kit.SHOT} and details.badge.text() == "● Modification en attente"
+    assert tab.banner.label.text().startswith("1 fichier n'a pas été mis en place : ") and "muet" in tab.banner.label.text()
+    assert tab.banner.action.text() == "Fermer" and tab.banner.action.toolTip()
+    before = kit.snapshot(noisy.steam.addons)
+    noisy.apply()  # il ne reste que lui
+    assert "muet" in tab.banner.label.text() and "Rien n'a été changé" in tab.banner.label.text() and kit.snapshot(noisy.steam.addons) == before
+    noisy.replace(SMOKE, "voile.png", kit.png_of(smoke(strength=0.2)))
+    assert details.rule.isVisible() and "doit cacher autant" in details.rule.text() and details.error.isVisible()
+
+
+def test_a_sound_that_no_longer_loops_is_repaired_from_the_banner(noisy):
+    tab = noisy.tab
+    noisy.replace(HEARTH, "feu.wav", kit.sound(1.2, channels=1, kind="WAV"))
+    noisy.apply()
+    placed = noisy.steam.addons / "!!ressource_sons" / HEARTH
+    assert loop_of(placed.read_bytes()) == 0  # comme l'original
+    once = with_loop(placed.read_bytes(), None)  # tel que le posait la version 1.8.0
+    placed.unlink()
+    placed.write_bytes(once)
+    tab.banner.hide()
+    tab._tasks["loops"].request(loops_job(tab.index, tab._addons_dir()))
+    noisy.settle()
+    assert "1 son remplacé ne tourne pas en boucle comme l'original" in tab.banner.label.text()
+    assert tab.banner.action.text() == "Remettre la boucle" and tab.banner.action.toolTip()
+    tab.banner.action.click()
+    noisy.settle()
+    assert loop_of(placed.read_bytes()) == 0 and "de nouveau en boucle" in tab.banner.label.text()
+    assert set(noisy.active) == {HEARTH}
+    tab.banner.hide()
+    tab._tasks["loops"].request(loops_job(tab.index, tab._addons_dir()))
+    noisy.settle()
+    assert not tab.banner.isVisibleTo(tab)  # plus rien à réparer
+
+
 def test_volume_applies_to_the_sound_being_played(qapp):  # noqa: F811
     speaker = Speaker()
     player = SoundPlayer(output=lambda: speaker)
@@ -379,7 +499,7 @@ def furnished(qapp, ready_window, steam, web, monkeypatch) -> Screen:  # noqa: F
     kit.install_game(steam)
     kit.install_resources(steam)
     steam.add_gma(ISLAND, island(), title="Content 4 @ ST")
-    steam.add_gma("778", crate(SOFA, (4, 200, 40), (200, 30, 30), checksum=501) | crate(LAMP, (4, 4, 90), checksum=502, painted=False)
+    steam.add_gma("778", crate(SOFA, (4, 200, 130), (200, 30, 30), checksum=501) | crate(LAMP, (60, 45, 90), checksum=502, painted=False)
                   | kit.player_addon("Miku", arms=False), title="Déco")
     web.add("778", "Déco")
     return Screen(qapp, ready_window, steam, monkeypatch)
@@ -453,36 +573,40 @@ def test_an_object_at_the_right_size(furnished):
     assert details.size_box.isVisible() and details.same_size.isChecked() and details.percent.value() == 100
     assert "3,3 fois plus grand que l'original : il a été réduit" in details.note.text()
     small = details.pair._pictures  # l'original et le nouveau, à la même échelle
-    details.same_size.click()
+    details.same_size.click()  # « celle de son auteur » : un géant reste à la plus grande taille permise
     furnished.settle()
-    assert not details.percent.isVisible() and tab.drafts[path].size == 0.0 and "Il est 3,3 fois plus grand" in details.note.text()
-    assert wide(details.pair._pictures[0]) < 0.5 * wide(small[0])  # à côté d'un géant, le tableau paraît petit
-    details.same_size.click()
+    assert tab.drafts[path].size == 0.0 and details.same_size.isChecked() and details.percent.value() == 150
+    assert wide(details.pair._pictures[0]) < 0.8 * wide(small[0])  # à côté de lui, le tableau paraît plus petit
+    for asked, kept in ((200, 150), (20, 75), (120, 120), (125, 125)):  # jamais au-delà de ce qui reste équitable
+        details.percent.setValue(asked)
+        assert details.percent.value() == kept
+    assert pump(furnished.qapp, lambda: tab.drafts[path].size == 1.25)
     furnished.settle()
-    details.percent.setValue(150)
-    details.percent.setValue(155)
-    assert pump(furnished.qapp, lambda: tab.drafts[path].size == 1.55)
-    furnished.settle()
-    assert details.percent.value() == 155 and details.same_size.isChecked()
-    for size in (0.0, 1.0):  # la case, décochée puis recochée : la taille de l'original, pas le dernier réglage
-        details.same_size.click()
-        furnished.settle()
-        assert tab.drafts[path].size == size and details.percent.value() == 100
-    details.percent.setValue(155)
-    assert pump(furnished.qapp, lambda: tab.drafts[path].size == 1.55)
-    furnished.settle()
+    assert details.percent.value() == 125 and details.same_size.isChecked()
     furnished.apply()
-    assert furnished.active[path].size == 1.55 and not details.size_box.isVisible()
+    assert furnished.active[path].size == 1.25 and not details.size_box.isVisible()
 
     assert details.edit.isVisible() and details.edit.text() == "Régler sa taille"  # sans choisir l'objet à nouveau
     details.edit.click()
     furnished.settle()
-    assert tab.drafts[path].size == 1.55 and details.percent.value() == 155
+    assert tab.drafts[path].size == 1.25 and details.percent.value() == 125
     details.percent.setValue(80)
     assert pump(furnished.qapp, lambda: tab.drafts[path].size == 0.8)
     furnished.settle()
     furnished.apply()
     assert furnished.active[path].size == 0.8 and not furnished.window.replacements_tab.switches.saved  # le même objet : rien à garder de côté
+
+
+def test_an_object_close_enough_keeps_its_own_size(furnished):
+    tab, details, path = furnished.tab, furnished.tab.details, f"{BOARD}.mdl"
+    choose(furnished, path, "Lampe")  # 90 pour un tableau de 60
+    assert details.same_size.isEnabled() and not details.same_size.isChecked() and not details.percent.isVisible()
+    for size in (1.0, 0.0):  # la case donne la taille de l'original, puis rend la sienne
+        details.same_size.click()
+        furnished.settle()
+        assert tab.drafts[path].size == size and details.percent.isVisible() == bool(size) and details.percent.value() == 100
+    furnished.apply()
+    assert furnished.active[path].size == 0.0
 
 
 def wide(picture) -> int:  # noqa: ANN001
@@ -503,15 +627,24 @@ def test_the_size_of_an_object_whose_addon_is_gone(furnished):
 
 
 def test_an_object_that_keeps_its_size(furnished):
-    """Ses animations sont dans un autre fichier : la case le dit, au lieu de promettre."""
-    stuck = crate(SOFA, (4, 200, 40), checksum=503)
-    mdl = bytearray(stuck[f"{SOFA}.mdl"])
-    struct.pack_into("<i", mdl, 352, 1)
-    furnished.steam.add_gma("778", stuck | {f"{SOFA}.mdl": bytes(mdl)}, title="Déco")
-    details = furnished.tab.details
+    """Ses animations sont dans un autre fichier : la case le dit, au lieu de promettre. Trop grand, il est refusé."""
+    found = {}
+    for stem, size in ((SOFA, (4, 200, 130)), (LAMP, (4, 70, 40))):
+        found |= crate(stem, size, checksum=503)
+        mdl = bytearray(found[f"{stem}.mdl"])
+        struct.pack_into("<i", mdl, 352, 1)
+        found[f"{stem}.mdl"] = bytes(mdl)
+    furnished.steam.add_gma("778", found, title="Déco")
+    tab, details = furnished.tab, furnished.tab.details
     choose(furnished, f"{BOARD}.mdl", "Canape")
+    assert "3,3 fois plus grand que l'original, et sa taille ne peut pas changer" in details.error.text() and "autre fichier" in details.error.text()
     assert details.size_box.isVisible() and not details.same_size.isEnabled() and not details.same_size.isChecked()
-    assert "autre fichier" in details.same_size.toolTip() and "Il est 3,3 fois plus grand" in details.note.text()
+    furnished.apply()
+    assert not furnished.active and "Rien n'a été changé" in tab.banner.label.text()
+    choose(furnished, f"{BOARD}.mdl", "Lampe")
+    assert details.size_box.isVisible() and not details.same_size.isEnabled() and "autre fichier" in details.same_size.toolTip()
+    furnished.apply()
+    assert set(furnished.active) == {f"{BOARD}.mdl"}
 
 
 def test_missing_textures_stay_written_next_to_the_object(furnished):
@@ -576,3 +709,42 @@ def test_an_addon_that_replaces_game_objects(furnished):
     furnished.settle()
     furnished.apply()
     assert set(furnished.active) == {f"{BOARD}.mdl", "materials/models/caisses/whiteboard/whiteboard.vtf"}
+
+
+# --------------------------------------------------------------------------- « Enregistrer l'original »
+
+
+def test_save_the_original_sound_and_picture(screen, tmp_path, monkeypatch):
+    """Le son tel quel, l'image en PNG. Et toute une rubrique d'un coup, après confirmation si elle est longue."""
+    from shinri_addon_manager.core.originals import plain_name
+    from shinri_addon_manager.gui import resources_tab
+    from shinri_addon_manager.gui.originals import OriginalSaver
+
+    tab, asked = screen.tab, []
+    monkeypatch.setattr(OriginalSaver, "_ask_file", lambda _saver, original: str(tmp_path / original.file))
+    monkeypatch.setattr(OriginalSaver, "_ask_folder", lambda _saver: str(tmp_path))
+    monkeypatch.setattr(ResourcesTab, "_confirm_copies", lambda _tab, count: asked.append(count) or len(asked) > 1)
+    for path, suffix in ((kit.VOICE, ".mp3"), (kit.ITEM, ".png")):
+        tab.open(path)
+        screen.settle()
+        assert tab.details.copy_original.isVisible() and tab.details.copy_original.toolTip()
+        tab.details.copy_original.click()
+        screen.settle()
+        copy = tmp_path / f"{plain_name(tab.details.resource.title)}{suffix}"
+        assert copy.is_file() and copy.name in tab.banner.label.text()
+        if suffix == ".mp3":
+            assert copy.read_bytes() == tab.index.game.read(path)
+    tab.search.setText("weapon_bow")
+    tab._fill()
+    assert tab.btn_originals.isVisible() and tab.btn_originals.toolTip() and not asked
+    tab.btn_originals.click()
+    screen.settle()
+    folders = [p for p in tmp_path.iterdir() if p.is_dir() and p.name.endswith("(originaux)")]
+    assert len(folders) == 1 and len(list(folders[0].iterdir())) == len(tab._copyable) >= 1
+    monkeypatch.setattr(resources_tab, "_MANY", 0)
+    tab.btn_originals.click()  # le joueur renonce
+    screen.settle()
+    assert asked and len([p for p in tmp_path.iterdir() if p.is_dir() and p.name.endswith("(originaux)")]) == 1
+    tab.search.setText("introuvable partout")
+    tab._fill()
+    assert tab.btn_originals.isHidden()

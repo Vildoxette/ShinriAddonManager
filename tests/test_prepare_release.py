@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import importlib.util
 import io
 import json
@@ -45,9 +46,29 @@ def published(*tags: str) -> list:
     return parse_releases(json.dumps([release(tag) for tag in tags]))
 
 
+def test_the_program_contains_all_that_the_code_uses():
+    """Un module écarté par le .spec se trouve sur ce PC : les tests passent, mais il manquerait dans le programme compilé."""
+    calls = [node for node in ast.walk(ast.parse((ROOT / "ShinriAddonManager.spec").read_text("utf-8"))) if isinstance(node, ast.Call)]
+    (left_out,) = [ast.literal_eval(given.value) for call in calls for given in call.keywords if given.arg == "excludes"]
+    used: dict[str, str] = {}
+    for path in (ROOT / "main.py", *(ROOT / "shinri_addon_manager").rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text("utf-8"))):
+            if isinstance(node, ast.Import):
+                names = [one.name for one in node.names]
+            elif isinstance(node, ast.ImportFrom) and not node.level:
+                names = [f"{node.module}.{one.name}" for one in node.names]
+            elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "np":
+                names = [f"numpy.{node.attr}"]
+            else:
+                continue
+            used.update(dict.fromkeys(names, path.name))
+    assert {"numpy.fft.rfft", "numpy.linalg", "PySide6.QtGui.QImage"} <= set(used)
+    assert {name: where for name, where in used.items() if any(f"{name}.".startswith(f"{one}.") for one in left_out)} == {}
+
+
 def options(**changes) -> argparse.Namespace:
     return argparse.Namespace(**{
-        "version": "", "depot": "", "nouveaute": [], "sans_tests": False, "sans_ouvrir": True, **changes,
+        "version": "", "depot": "", "nouveaute": [], "obligatoire": False, "sans_tests": False, "sans_ouvrir": True, **changes,
     })
 
 
@@ -84,9 +105,17 @@ def test_page_is_filled_in():
     }
 
 
+@pytest.mark.parametrize("mandatory", [True, False])
+def test_mandatory_versions_are_recognized_by_the_software(mandatory):
+    """Ce que l'outil écrit sur la page est bien ce que le logiciel y cherche."""
+    (body,) = parse_qs(urlsplit(tool.release_page("moi/logiciel", (1, 5, 1), ["Mise à jour obligatoire à partir de là"], mandatory=mandatory)).query)["body"]
+    (found,) = parse_releases(json.dumps([release("v1.5.1", body=body)]))
+    assert found.mandatory is mandatory and found.notes == "- Mise à jour obligatoire à partir de là"
+
+
 def test_questions_are_asked_again_until_the_answers_are_right(code, monkeypatch, capsys):
     monkeypatch.setattr(tool, "published", lambda r: published("v1.5.0") if r == "moi/logiciel" else missing(r))
-    answers(monkeypatch, "moi", "moi/absent", "https://github.com/moi/logiciel", "1.5.0", "", "Une nouveauté", "")
+    answers(monkeypatch, "moi", "moi/absent", "https://github.com/moi/logiciel", "1.5.0", "", "Une nouveauté", "", "oui")
     before = code.read_text("utf-8")
     tool.prepare(options())
     text = code.read_text("utf-8")
@@ -94,6 +123,10 @@ def test_questions_are_asked_again_until_the_answers_are_right(code, monkeypatch
     assert text.replace('"1.5.1"', '"1.5.0"', 1).replace('"moi/logiciel"', '""', 1) == before  # rien d'autre n'a changé
     shown = capsys.readouterr().out
     assert "n'existe pas, ou n'est pas public" in shown and "déjà publiée" in shown and "releases/new?tag=v1.5.1" in shown
+    assert "deviendra alors obligatoire" in shown and "obligatoire+--%3E" in shown
+    answers(monkeypatch, "1.5.2", "Une nouveauté", "", "")
+    tool.prepare(options())
+    assert "obligatoire+--%3E" not in capsys.readouterr().out  # sans réponse, elle ne l'est pas
 
 
 def missing(repository: str):

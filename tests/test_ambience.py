@@ -215,7 +215,7 @@ def test_everything_the_game_has(window):
         ("Menu de Shinri Trial", MENU), ("Class 78", f"{BANNERS}_hd/class_78.png"), ("Monokuma", f"{BANNERS}/monokuma.png"),
     ]
     assert box.track.path == DEFAULT_TRACK and box.playing and box.state() == "Wonderful Dead 001"
-    assert scenery.shown == MENU and not scenery.picture.isNull() and not window.home_tab.hero._picture.isNull()
+    assert scenery.shown == MENU and not scenery.picture.isNull() and not window.home_tab.hero._framed.picture.isNull()
 
 
 def test_the_player_is_heard_and_obeys(qapp, furnished, window):  # noqa: F811
@@ -239,16 +239,12 @@ def test_the_player_is_heard_and_obeys(qapp, furnished, window):  # noqa: F811
     assert window.ctx.settings_store.load().music_volume == 80
 
 
-def test_silence_while_listening_or_playing(qapp, window):  # noqa: F811
+def test_silence_while_listening(qapp, window):  # noqa: F811
     box = window.music
     listening.note(window, True)
     assert not box.playing and box.on
     listening.note(window, False)
     assert not box.playing and pump(qapp, lambda: box.playing)  # un court silence, puis elle revient
-    box._on_game_seen(True)
-    assert not box.playing and box.state() == "En pause pendant la partie"
-    box._on_game_seen(False)
-    assert box.playing
     window.setWindowState(Qt.WindowState.WindowMinimized)
     window.changeEvent(QEvent(QEvent.Type.WindowStateChange))
     assert not box.playing
@@ -316,7 +312,7 @@ def test_choose_a_banner(qapp, window, tmp_path, monkeypatch):  # noqa: F811
     assert window.tabs.backdrop._strength == 0.3 and page.strength_note.text() == "30 %"
     page.tiles[NO_BANNER].click()
     settle(qapp, window)
-    assert window.scenery.picture.isNull() and page.tiles[NO_BANNER].isChecked() and window.home_tab.hero._picture.isNull()
+    assert window.scenery.picture.isNull() and page.tiles[NO_BANNER].isChecked() and window.home_tab.hero._framed.picture.isNull()
     mine.write_bytes(kit.plate(500, 300, "#c0c000"))
     monkeypatch.setattr(PersonalizeTab, "_ask_image", lambda _self: str(mine))
     page.own.click()
