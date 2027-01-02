@@ -23,13 +23,14 @@ sys.path.insert(0, str(ROOT))
 
 from shinri_addon_manager.core.errors import NetworkError, SamError  # noqa: E402
 from shinri_addon_manager.core.updates import (  # noqa: E402
-    RELEASES_URL, Release, Version, clean_repository, explain, parse_releases, parse_version, program_version, version_text,
+    RELEASES_URL, REQUIRED_MARK, SETUP_NAME, Release, Version, clean_repository, explain, parse_releases, parse_version, program_version,
+    version_text,
 )
 
 CONSTANTS = ROOT / "shinri_addon_manager" / "constants.py"
 WORK = ROOT / "build" / "publication"
 LOG = WORK / "journal.txt"
-SETUP = "ShinriAddonManager-Setup.exe"
+SETUP = SETUP_NAME
 PYTHONS = ((3, 10), (3, 13))  # versions pour lesquelles toutes les bibliothèques existent
 
 
@@ -85,10 +86,10 @@ def check_version(text: str, releases: list[Release]) -> Version:
     return version
 
 
-def release_page(repository: str, version: Version, news: list[str]) -> str:
+def release_page(repository: str, version: Version, news: list[str], *, mandatory: bool = False) -> str:
     """Page « Draft a new release » de GitHub, déjà remplie et réglée sur « version d'essai »."""
     label = version_text(version)
-    body = "\n".join(f"- {line.lstrip('-•* ')}" for line in news)
+    body = "\n".join(f"- {line.lstrip('-•* ')}" for line in news) + (f"\n\n{REQUIRED_MARK}" if mandatory else "")
     return f"https://github.com/{repository}/releases/new?" + urlencode(
         {"tag": f"v{label}", "title": f"Version {label}", "body": body, "prerelease": 1}
     )
@@ -208,6 +209,11 @@ def ask_news() -> list[str]:
     return lines
 
 
+def ask_mandatory() -> bool:
+    print("\nMise à jour obligatoire ? Le logiciel ne marche alors plus chez ceux qui ne l'ont pas. À garder pour les défauts graves.")
+    return ask("Obligatoire (o/n)", "n").lower().startswith("o")
+
+
 def check_tools() -> Path:
     """L'outil NSIS. Lève Stop si quelque chose manque pour fabriquer l'installateur."""
     if not PYTHONS[0] <= sys.version_info[:2] <= PYTHONS[1] or sys.maxsize < 2**32:
@@ -236,6 +242,7 @@ def prepare(options: argparse.Namespace) -> None:
     repository, releases = ask_repository(options.depot)
     version = ask_version(options.version, releases)
     news = options.nouveaute if options.version else ask_news()
+    mandatory = options.obligatoire or (not options.version and ask_mandatory())
     label, before = version_text(version), read_constant("APP_VERSION")
 
     WORK.mkdir(parents=True, exist_ok=True)
@@ -256,7 +263,7 @@ def prepare(options: argparse.Namespace) -> None:
         write_constant("APP_VERSION", before)
         raise
 
-    page = release_page(repository, version, news)
+    page = release_page(repository, version, news, mandatory=mandatory)
     print(f"""
 La version {label} est prête, mais pas encore publiée :
     {out}
@@ -268,6 +275,8 @@ Sur la page GitHub qui s'ouvre (connectez-vous si besoin) :
 
 Elle n'est alors proposée qu'à ceux qui ont coché « Recevoir aussi les versions d'essai » : essayez-la.
 Pour la proposer à tout le monde : le crayon, « Release label » sur Latest, puis Update release.""")
+    if mandatory:
+        print(f"Elle deviendra alors obligatoire. Pour y renoncer : retirez la ligne {REQUIRED_MARK} de sa description.")
     print(f"\nSi la page ne s'ouvre pas, copiez cette adresse dans votre navigateur :\n{page}")
     if options.sans_ouvrir:
         return
@@ -281,6 +290,7 @@ def main() -> int:
     parser.add_argument("--version", default="", help="numéro de la nouvelle version, sans poser de question")
     parser.add_argument("--depot", default="", help="adresse du dépôt GitHub")
     parser.add_argument("--nouveaute", action="append", default=[], help="une nouveauté (option répétable, avec --version)")
+    parser.add_argument("--obligatoire", action="store_true", help="bloquer le logiciel chez ceux qui n'auront pas cette version")
     parser.add_argument("--sans-tests", action="store_true", help="ne pas lancer les tests")
     parser.add_argument("--sans-ouvrir", action="store_true", help="ne pas ouvrir le dossier ni la page GitHub")
     parser.add_argument("--fabriquer", action="store_true", help="fabriquer seulement l'installateur du code actuel, avec ce Python")
