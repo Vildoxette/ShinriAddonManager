@@ -6,19 +6,20 @@ from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPaintEvent, QPixmap, QPolygonF, QRegion, QResizeEvent, QShowEvent,
 )
-from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractButton, QFrame, QHBoxLayout, QVBoxLayout, QWidget
 
 from ..constants import APP_NAME, AUTHOR
 from ..core.environment import check_environment, normalize_addons_dir
 from ..core.overrides import resource_changes, together
 from ..core.replacements import active_replacements, deaf_to_emotes, stuck_accessories
 from ..i18n import counted, listed, tr
+from .banner_view import Framed, Place, View
 from .context import AppContext
 from .palette import mix
 from .renewal import SourceWatcher
 from .scenery import Scenery
 from .theme import COLORS, picture_icon, set_icon, title_font
-from .widgets import FlowLayout, make_button, set_tip, text_label
+from .widgets import FlowLayout, make_button, scroll_area, set_tip, text_label
 
 _LEAN = 22  # biais des cartes
 _GAP = 10
@@ -30,21 +31,21 @@ class Hero(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setMinimumHeight(190)
-        self._picture = QPixmap()
+        self.setMinimumHeight(124)
+        self._framed = Framed(Place.HOME)
         column = QVBoxLayout(self)
-        column.setContentsMargins(34, 20, 34, 22)
+        column.setContentsMargins(34, 14, 34, 14)
         column.setSpacing(6)
         column.addStretch(1)
         self.title = text_label(APP_NAME, "hero", wrap=False)
         self.subtitle = text_label(tr("Addons du Workshop, personnages, musiques, voix et interface de Shinri Trial."))
-        self.subtitle.setMaximumWidth(430)
+        self.subtitle.setMaximumWidth(640)
         self.credit = text_label(tr("Fait par {0}", AUTHOR), "credit", wrap=False)
         for label in (self.title, self.subtitle, self.credit):
             column.addWidget(label)
 
-    def set_picture(self, picture: QPixmap) -> None:
-        self._picture = picture
+    def set_picture(self, picture: QPixmap, view: View = View()) -> None:
+        self._framed.set(picture, view)
         self.update()
 
     def paintEvent(self, _event: QPaintEvent) -> None:  # noqa: N802
@@ -53,10 +54,8 @@ class Hero(QWidget):
         width, height = self.width(), self.height()
         painter.fillRect(self.rect(), QColor(COLORS["side"]))
         painter.setPen(Qt.PenStyle.NoPen)
-        if not self._picture.isNull():
-            across = max(width * 0.82, height * self._picture.width() / self._picture.height())
-            down = across * self._picture.height() / self._picture.width()
-            painter.drawPixmap(QRectF(width - across, -(down - height) * 0.25, across, down), self._picture, QRectF(self._picture.rect()))
+        if not self._framed.picture.isNull():
+            painter.drawPixmap(0, 0, self._framed.at(self.size(), self.devicePixelRatioF()))
         else:
             for place, share in ((0.62, 0.22), (0.76, 0.43), (0.90, 0.63)):
                 left = width * place
@@ -168,6 +167,29 @@ class ActionStrip(QWidget):
             card.setGeometry(round(number * (share - _LEAN + _GAP)), 0, round(share), self.height())
 
 
+class FairPlay(QFrame):
+    """Rappel bien visible : ce logiciel n'est pas fait pour tricher."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setProperty("role", "banner")
+        self.setProperty("tone", "warn")
+        row = QHBoxLayout(self)
+        row.setContentsMargins(14, 9, 14, 10)
+        row.setSpacing(14)
+        row.addWidget(text_label("⚠", "caution", wrap=False), 0, Qt.AlignmentFlag.AlignVCenter)
+        texts = QVBoxLayout()
+        texts.setSpacing(2)
+        self.title = text_label(tr("N'utilisez pas ce logiciel pour tricher."), "caution")
+        self.text = text_label(tr(
+            "Modifier le jeu pour prendre l'avantage sur les autres joueurs, par exemple avec un son amplifié, peut vous valoir une "
+            "sanction dans Shinri Trial."
+        ))
+        texts.addWidget(self.title)
+        texts.addWidget(self.text)
+        row.addLayout(texts, 1)
+
+
 class HomeTab(QWidget):
     opened = Signal(str)  # « installer », « ressources », « communaute », « personnages », « modifications »…
 
@@ -175,7 +197,10 @@ class HomeTab(QWidget):
         super().__init__(parent)
         self.ctx, self._scenery, self._sources = ctx, scenery, sources
         sources.changed.connect(self.refresh)
-        root = QVBoxLayout(self)
+        whole = QVBoxLayout(self)
+        whole.setContentsMargins(0, 0, 0, 0)
+        page = QWidget()
+        root = QVBoxLayout(page)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         self.hero = Hero()
@@ -185,6 +210,8 @@ class HomeTab(QWidget):
         body = QVBoxLayout()
         body.setContentsMargins(34, 4, 34, 18)
         body.setSpacing(10)
+        self.fair_play = FairPlay()
+        body.addWidget(self.fair_play)
         body.addWidget(text_label(tr("Que voulez-vous faire ?"), "title"))
         self.characters = ActionCard(
             tr("Changer un personnage"), tr("Son modèle 3D, ses expressions de procès, son image d'interruption."), "personnages", strong=True,
@@ -223,9 +250,11 @@ class HomeTab(QWidget):
         foot.addWidget(self.about, 0, Qt.AlignmentFlag.AlignTop)
         body.addLayout(foot)
         root.addLayout(body)
+        self.area = scroll_area(page)  # petite fenêtre, et un bandeau au-dessus : on fait défiler, rien ne se chevauche
+        whole.addWidget(self.area)
         for button, goal, tip in (
             (self.characters, "personnages", tr("Choisir un personnage, puis lui donner un autre modèle 3D ou d'autres sprites")),
-            (self.resource, "ressources", tr("Remplacer n'importe quelle musique, voix, bruitage ou image du jeu par la vôtre")),
+            (self.resource, "ressources", tr("Remplacer une musique, une voix, un son ou une image du jeu par les vôtres")),
             (self.install, "installer", tr("Installer dans Shinri Trial des addons de Garry's Mod auxquels vous êtes abonné sur Steam")),
             (self.changes, "modifications", tr("Voir tout ce que vous avez changé, l'activer, le désactiver ou retrouver l'original")),
             (self.sharing, "partager", tr("Partager par un fichier, un code ou le Workshop communautaire, et ouvrir ce que vous avez reçu")),
@@ -246,7 +275,7 @@ class HomeTab(QWidget):
         self.refresh()
 
     def _show_banner(self) -> None:
-        self.hero.set_picture(self._scenery.picture)
+        self.hero.set_picture(self._scenery.picture, self._scenery.view(Place.HOME))
 
     def showEvent(self, event: QShowEvent) -> None:  # noqa: N802
         super().showEvent(event)
@@ -288,4 +317,4 @@ class HomeTab(QWidget):
         self.pending.setText(tr("{0} modification{1} en attente : voir et appliquer", count, 's' if many else ''))
 
 
-__all__ = ["ActionCard", "ActionStrip", "Hero", "HomeTab"]
+__all__ = ["ActionCard", "ActionStrip", "FairPlay", "Hero", "HomeTab"]

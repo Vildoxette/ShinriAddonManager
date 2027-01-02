@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
-from typing import Callable, Collection
+from typing import Any, Callable, Collection
 
-from PySide6.QtCore import QPoint, Qt, Signal
+from PySide6.QtCore import QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QImage, QShowEvent
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QMessageBox, QPushButton, QStackedLayout, QVBoxLayout, QWidget
 
@@ -53,6 +54,8 @@ from .workers import Job, LatestTask
 
 
 MAX_SAVED_TILES = 8  # miniatures d'un jeu de sprites désactivé : de quoi le reconnaître
+_AT_ONCE = 8  # sons et images présents dès l'ouverture : de quoi remplir l'écran, les autres suivent
+_SLICE, _PAUSE = 0.01, 12  # secondes de travail d'affilée, puis millisecondes laissées à la fenêtre pour répondre
 FIGURE = 78, 104  # personnage en 3D, à côté de son nom
 _RENEWED = tr("Son auteur l'a modifié depuis : une nouvelle version est disponible.")
 
@@ -112,11 +115,17 @@ class ReplacementsTab(QWidget):
         self._miniatures.item.connect(self._on_thumb)
         self._figures: list[tuple[Figure, Thumb]] = []  # modèles 3D affichés
         self._drawn: dict[tuple, QImage] = {}  # leurs images : elles ne changent pas quand on actualise la page
+        self._shown: tuple | None = None  # ce que la page montre
+        self._later: list[tuple[QVBoxLayout, Callable[[Any], QHBoxLayout], Any]] = []  # lignes pas encore faites
+        self._room = 0  # lignes à faire tout de suite
+        self._slices = QTimer(self)
+        self._slices.setInterval(_PAUSE)
+        self._slices.timeout.connect(self._go_on)
         self._sculptor = LatestTask(ctx, self)
         self._sculptor.item.connect(self._on_figure)
         self._build()
-        ctx.replacementsChanged.connect(self.refresh)
-        ctx.settingsChanged.connect(self.refresh)
+        ctx.replacementsChanged.connect(self._on_changed)
+        ctx.settingsChanged.connect(self._on_changed)
         ctx.busyChanged.connect(self._on_busy)
         sources.changed.connect(self._on_sources)
         game.loaded.connect(self._on_game)
@@ -214,8 +223,15 @@ class ReplacementsTab(QWidget):
 
     def showEvent(self, event: QShowEvent) -> None:  # noqa: N802
         super().showEvent(event)
-        self.refresh()
+        self.banner.hide()
+        if self._shown != self._content():
+            self._redraw()
         self._game.refresh()
+
+    def _on_changed(self) -> None:
+        """Cachée, la page attend : elle se refera à son retour, au lieu de figer celle que le joueur regarde."""
+        if self.isVisible():
+            self.refresh()
 
     def _on_sources(self) -> None:
         """L'auteur d'un addon l'a mis à jour, ou ses nouveautés viennent d'être prises. Le message affiché reste valable."""
@@ -255,18 +271,26 @@ class ReplacementsTab(QWidget):
         with same_place(self.area):
             self._fill()
 
-    def _fill(self) -> None:
+    def _content(self) -> tuple:
+        """Tout ce que la page montre. Tant que rien n'y change, elle reste telle quelle : la refaire prend un tiers de seconde."""
         addons_dir = normalize_addons_dir(self.ctx.settings.shinri_addons_dir)
-        self._active = active_replacements(addons_dir)
-        self.resources = resource_changes(addons_dir)
-        self.saved = self.switches.saved
+        return (
+            addons_dir, active_replacements(addons_dir), resource_changes(addons_dir), self.switches.saved, installed_packs(self.ctx.store.data_dir),
+            len(Trash(self.ctx.data_dir).folders()), sorted(self._sources.stale), self._sources.count(), id(self._game.catalog), id(self._game.resources),
+        )
+
+    def _fill(self) -> None:
+        self._shown = self._content()
+        addons_dir, self._active, self.resources, self.saved, self.installed, thrown, *_rest = self._shown
         clear_layout(self._list)
+        self._later.clear()
+        kept = self._eye is not None or self.area.verticalScrollBar().value() > 0  # rester au même endroit demande la page entière
+        self._room = len(self.resources) + len(self.saved) if kept else _AT_ONCE
         self._tiles.clear()
         self._portraits.clear()
         self._thumbs.clear()
         self._figures.clear()
         self.cards.clear()
-        self.installed = installed_packs(self.ctx.store.data_dir)
         if self.installed:
             self.cards["packs"] = self._packs_card()
             self._list.addWidget(self.cards["packs"])
@@ -297,18 +321,16 @@ class ReplacementsTab(QWidget):
         self._stack.setCurrentIndex(1 if names or kinds or apart or self.installed else 0)
         sprites = sum(r.layer is Layer.SPRITES for r in self._active)
         self._show_counts(len(self._models(self._active)) + sprites + len(together(self.resources.values())))
-        thrown = len(Trash(self.ctx.data_dir).folders())
         self.btn_trash.setText(tr("Corbeille ({0})", thrown))
         self.btn_trash.setVisible(bool(thrown))
         self.btn_export.setEnabled(bool(groups or kinds) and not self.ctx.busy)
         self._show_portraits()
         self._on_busy(self.ctx.busy)
-        pictures = {
-            one.id: (one.root / folder_of(one.resource.path), one.resource.path) for one in self.saved if one.id in self._thumbs and one.resource
-        }
-        if self._thumbs and addons_dir is not None:
-            index = self._game.resources or ResourceIndex()
-            self._miniatures.request(thumbs_job(index, [path for path in self._thumbs if path not in pictures], addons_dir, pictures))
+        if self._later:
+            self._slices.start()
+        else:
+            self._slices.stop()
+            self._ask_thumbs(addons_dir)
         self._drawn = {figure.key: self._drawn[figure.key] for figure, _thumb in self._figures if figure.key in self._drawn}
         missing = [figure for figure, _thumb in self._figures if figure.key not in self._drawn]
         if missing:
@@ -318,6 +340,32 @@ class ReplacementsTab(QWidget):
             places = [(r.folder, addons_dir, r) for r in self._active if r.sprites]
             places += [(one.id, one.root, one.sprites) for one in self.saved if one.sprites is not None]
             self._viewer.request(applied_previews_job(places))
+
+    def _go_on(self) -> None:
+        """Fait les lignes suivantes, quelques-unes à la fois."""
+        end = time.perf_counter() + _SLICE
+        while self._later and time.perf_counter() < end:
+            card = self._later[0][0]
+            block = QWidget()  # monté à part : posée sur une page visible, chaque pièce en ferait refaire toute la mise en page
+            rows = QVBoxLayout(block)
+            rows.setContentsMargins(0, 0, 0, 0)
+            rows.setSpacing(card.spacing())
+            while self._later and self._later[0][0] is card and (not rows.count() or time.perf_counter() < end):
+                _card, build, content = self._later.pop(0)
+                rows.addLayout(build(content))
+            card.addWidget(block)
+        if not self._later:
+            self._slices.stop()
+            self._ask_thumbs(normalize_addons_dir(self.ctx.settings.shinri_addons_dir))
+
+    def _ask_thumbs(self, addons_dir: Path | None) -> None:
+        if not self._thumbs or addons_dir is None:
+            return
+        pictures = {
+            one.id: (one.root / folder_of(one.resource.path), one.resource.path) for one in self.saved if one.id in self._thumbs and one.resource
+        }
+        index = self._game.resources or ResourceIndex()
+        self._miniatures.request(thumbs_job(index, [path for path in self._thumbs if path not in pictures], addons_dir, pictures))
 
     def _figure(self, replacement: Replacement, root: Path) -> Thumb:
         """Emplacement du modèle en 3D ; son image arrive dès qu'elle est dessinée."""
@@ -551,7 +599,11 @@ class ReplacementsTab(QWidget):
         rows = [(natural(Resource.of(group[0].path).title), 0, self._resource_row, group) for group in groups]
         rows += [(natural(Resource.of(one.resource.path).title), 1, self._saved_row, one) for one in saved if one.resource is not None]
         for _title, _off, build, content in sorted(rows, key=lambda row: row[:2]):  # chacune garde sa place, activée ou non
-            layout.addLayout(build(content))
+            if self._room > 0:
+                self._room -= 1
+                layout.addLayout(build(content))
+            else:
+                self._later.append((layout, build, content))
         return card
 
     def _resource_row(self, group: list[ResourceChange]) -> QHBoxLayout:

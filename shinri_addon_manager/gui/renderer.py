@@ -80,6 +80,12 @@ class Renderer(QObject):
         self._framings[key] = source, framing
         self._stale.add(key)
 
+    def drop_framing(self, slot: Slot, source: SpriteSource) -> None:
+        """Cette image n'a plus de cadrage choisi : il sera recalculé, comme la première fois."""
+        for table in (self._framings, self._tweaks):
+            table.pop((slot, id(source)), None)
+        self._stale.add((slot, id(source)))
+
     def set_tweak(self, slot: Slot, source: SpriteSource, tweak: Tweak) -> None:
         """Même réglage que pour une autre image, à partir du placement automatique de celle-ci."""
         known = self.framing(slot, source)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from PySide6.QtCore import QAbstractListModel, QModelIndex, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QAbstractListModel, QModelIndex, QPoint, QPointF, QRectF, QSize, QStringListModel, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QMouseEvent, QPainter, QPen, QPolygonF, QResizeEvent
 from PySide6.QtWidgets import QListView, QListWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QWidget
 
@@ -41,7 +41,9 @@ class KindList(QListWidget):
                 self.item(row).setSizeHint(QSize(0, height))
 
 
-class ResourceModel(QAbstractListModel):
+class ResourceModel(QStringListModel):
+    """Qt compte lui-même les lignes : pour chaque mise en page, il pose la question deux fois par ligne, et il y en a 24 000."""
+
     def __init__(self, state: Callable[[str], str], parent: QWidget | None = None) -> None:
         """``state`` : chemin → « wait », « on » ou « »."""
         super().__init__(parent)
@@ -50,8 +52,8 @@ class ResourceModel(QAbstractListModel):
         self.state = state
         self.playing = ""
 
-    def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:  # noqa: N802, B008
-        return 0 if parent.isValid() else len(self.rows)
+    def flags(self, index: QModelIndex) -> Qt.ItemFlag:
+        return QAbstractListModel.flags(self, index)  # rien à écrire ni à déplacer dans cette liste
 
     def data(self, index: QModelIndex, role: int = Qt.ItemDataRole.DisplayRole) -> object:
         if not index.isValid():
@@ -62,9 +64,8 @@ class ResourceModel(QAbstractListModel):
         return f"{resource.title}\n{resource.path}" if role == Qt.ItemDataRole.ToolTipRole else None
 
     def fill(self, rows: list[Resource]) -> None:
-        self.beginResetModel()
         self.rows = rows
-        self.endResetModel()
+        self.setStringList([""] * len(rows))  # leurs textes viennent de ``data``
 
     def image(self, path: str) -> QImage | None:
         """Vignette de cette ressource, si elle est prête."""

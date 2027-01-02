@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Callable, Protocol
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QKeyEvent
@@ -31,6 +31,7 @@ class Pair:
     has_original: bool = True
     included: bool | None = None  # None : fiche du personnage ; sinon, import d'un pack
     adjustable: bool = False  # on peut régler son cadrage
+    copy_original: Callable[[], None] | None = None  # enregistrer l'image d'origine sur le PC
 
 
 class PairSource(Protocol):
@@ -86,6 +87,9 @@ class CompareDialog(QDialog):
         self.undo = make_button("", tooltip=tr("Oublier ce changement et revenir à l'image d'avant"))
         self.adjust = make_button(tr("Ajuster le cadrage"), tooltip=tr("Taille et place du personnage en jeu"))
         self.pick = make_button("", "accent", tooltip=tr("Prendre une autre image pour cet emplacement"))
+        self.copy_original = make_button(tr("Enregistrer l'original"), "link", tooltip=tr(
+            "Copier l'image du jeu sur votre PC, en PNG, à sa vraie taille et avec sa transparence"
+        ))
         for widget in (self.previous, self.names, self.next, self.count, self.badge):
             head.addWidget(widget)
         head.addStretch(1)
@@ -94,7 +98,11 @@ class CompareDialog(QDialog):
         root.addLayout(head)
         titles = QHBoxLayout()
         self.right_title = section_label("")
-        titles.addWidget(section_label(tr("Original")), 1)
+        original = QHBoxLayout()
+        original.addWidget(section_label(tr("Original")))
+        original.addWidget(self.copy_original)
+        original.addStretch(1)
+        titles.addLayout(original, 1)
         titles.addSpacing(SyncView.GAP)
         titles.addWidget(self.right_title, 1)
         root.addLayout(titles)
@@ -135,11 +143,17 @@ class CompareDialog(QDialog):
         self.pick.clicked.connect(lambda: self._change(self._source.pick))
         self.undo.clicked.connect(lambda: self._change(self._source.undo))
         self.adjust.clicked.connect(lambda: self._change(self._source.adjust))
+        self.copy_original.clicked.connect(self._on_copy)
         close.clicked.connect(self.accept)
         if faces:
             self.view.face()
         self.view.setFocus()
         self.show_slot(slot)
+
+    def _on_copy(self) -> None:
+        copy = self._source.pair(self._slot).copy_original
+        if copy is not None:
+            copy()
 
     # ------------------------------------------------------------------ navigation
 
@@ -187,6 +201,7 @@ class CompareDialog(QDialog):
             tr("Annuler ce choix") if pair.state is State.PENDING else tr("Restaurer l'original") if pair.has_original else tr("Retirer")
         )
         self.adjust.setVisible(pair.adjustable)
+        self.copy_original.setVisible(pair.copy_original is not None)
         self.window_box.setVisible(self._source.visible_part(self._slot) is not None)
         self._show(pair, pair.left, pair.right)
         self._show_window()

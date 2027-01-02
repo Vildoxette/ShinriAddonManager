@@ -20,6 +20,7 @@ from ..core.drawing import Sketch, View, body_of
 from ..core.errors import SamError
 from ..core.game_files import GameFiles
 from ..core.models import ModelInfo
+from ..core.pack_sample import Worn
 from ..core.replacements import Replacement
 from ..core.reporter import CancelToken, Reporter
 from ..core.things import reader
@@ -58,6 +59,11 @@ def _sketch(path: str, contents: Iterable[Content], game: GameFiles) -> Sketch:
 def figure_of_addon(addon: OpenedAddon, info: ModelInfo, game: GameFiles) -> Figure:
     """Modèle d'un addon que l'on regarde."""
     return Figure(("addon", id(addon), info.path), lambda _cancel: _sketch(info.path, [addon.content, *addon.extra], game))
+
+
+def figure_of(worn: Worn, game: GameFiles) -> Figure:
+    """Personnage d'un pack que l'on n'a pas encore installé, ou celui qu'il remplacerait."""
+    return Figure(worn.key, lambda _cancel: _sketch(worn.path, worn.contents, game))
 
 
 def figure_of_game(path: str, game: GameFiles) -> Figure:

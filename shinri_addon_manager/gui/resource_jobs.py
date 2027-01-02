@@ -12,19 +12,22 @@ from PySide6.QtGui import QImage
 from ..core.content import Content, FolderContent
 from ..core.drawing import draw, picture_of
 from ..core.errors import InstallError, SamError
+from ..core.fair_play import UnfairError, watched
 from ..core.game_files import Catalog, GameFiles
 from ..core.images import shrink
 from ..core.kept_images import FOLDER as IMAGES, KeptImages
+from ..core.likeness import settled
+from ..core.loops import out_of_step, relooped
 from ..core.models import Issue
 from ..core.overrides import ResourceChange, ResourceEngine, folder_of, resource_changes, together
 from ..core.placement import Framing
 from ..core.replacements import Origin
 from ..core.reporter import CancelToken, Reporter
 from ..core.reserve import Target, Trash, displaced
-from ..core.resource_builder import Fit, ResourceBuilder, ResourceOrder, ResourceSource, check_kinds
+from ..core.resource_builder import Fit, ResourceBuilder, ResourceOrder, ResourceSource, as_played, check_kinds
 from ..core.resources import MODEL_SUFFIX, Resource, ResourceIndex, build_index, is_model, is_picture, is_sound
-from ..core.sound_edit import SoundEdit, prepared
-from ..core.sounds import Sound, read_sound
+from ..core.sound_edit import SoundEdit, trimmed
+from ..core.sounds import Sound, duration, read_sound
 from ..core.sprite_builder import Preview, Proof, load_preview
 from ..core.things import reader
 from ..core.vtf import HEAD_SIZE, read_info
@@ -200,6 +203,7 @@ def render_job(index: ResourceIndex, path: str, draft: ResourceDraft) -> Job:
                 found.issues = builder.check_picture(path, order.source, order.fit, proof)
                 size = proof.seen.size
                 found.note = tr("Votre image : {0} × {1}", size[0], size[1])
+                builder.check_alike(path, order.source, order.fit, proof.image)
             elif is_model(path):
                 _render_thing(builder, order, found, index.game)
         except SamError as exc:
@@ -226,11 +230,14 @@ def _render_thing(builder: ResourceBuilder, order: ResourceOrder, found: Rendere
 
 
 def _render_sound(builder: ResourceBuilder, order: ResourceOrder, found: Rendered) -> None:
-    like = builder.original_sound(order.path)
-    found.sound, gain = prepared(read_sound(order.source.read()), like, order.edit, order.level)
+    original, mine = builder.original_sound(order.path), read_sound(order.source.read())
+    found.sound, gain = settled(order.path, mine, original, order.edit, order.level)
     if abs(gain) >= 0.5:
         found.note = tr("volume monté de {0:.0f} dB", abs(gain)) if gain > 0 else tr("volume baissé de {0:.0f} dB", abs(gain))
-    if like is not None and found.sound.info.seconds > 3 * like.seconds + 5:
+    heard = found.sound.info.seconds
+    if watched(order.path) and heard < trimmed(mine, order.edit).info.seconds - 0.05:
+        found.issues.append(Issue("info", tr("Il est coupé au bout de {0}, comme l'original. Vous pouvez choisir le passage gardé.", duration(heard))))
+    elif original is not None and heard > 3 * original.info.seconds + 5:
         found.issues.append(Issue(
             "info", tr("Ce son est bien plus long que l'original : le jeu peut le couper avant la fin. Vous pouvez n'en garder qu'un morceau."),
         ))
@@ -240,6 +247,7 @@ def _render_sound(builder: ResourceBuilder, order: ResourceOrder, found: Rendere
 class Bench:
     """De quoi découper un son : l'original et le fichier du joueur, en entier."""
 
+    path: str  # fichier du jeu remplacé
     original: Sound | None
     source: Sound
 
@@ -248,10 +256,10 @@ def bench_job(index: ResourceIndex, path: str, draft: ResourceDraft) -> Job:
     def job(_reporter: Reporter, _cancel: CancelToken) -> Bench:
         source, original = index.source(path), None
         try:
-            original = read_sound(source.read(path)) if source is not None else None
+            original = as_played(path, read_sound(source.read(path))) if source is not None else None
         except (SamError, OSError) as exc:
             log.info("Original illisible : %s (%s)", path, exc)
-        return Bench(original, read_sound(draft.source.read()))
+        return Bench(path, original, read_sound(draft.source.read()))
 
     return job
 
@@ -260,7 +268,7 @@ def mix_job(bench: Bench, edit: SoundEdit, level: bool) -> Job:
     """Résultat de ce réglage, à écouter : (son, correction de volume)."""
 
     def job(_reporter: Reporter, _cancel: CancelToken) -> tuple[Sound, float]:
-        return prepared(bench.source, bench.original.info if bench.original is not None else None, edit, level)
+        return settled(bench.path, bench.source, bench.original, edit, level)
 
     return job
 
@@ -299,16 +307,42 @@ def plan_job(shop: Workshop, orders: list[ResourceOrder]) -> Job:
     return job
 
 
-def apply_job(shop: Workshop, index: ResourceIndex, orders: list[ResourceOrder]) -> Job:
+def apply_job(shop: Workshop, index: ResourceIndex, orders: list[ResourceOrder], unfair: dict[str, str] | None = None) -> Job:
+    """``unfair`` : reçoit ce qui donnerait un avantage (fichier du jeu → raison), et le reste est mis en place. Sans lui, tout ou rien."""
+
     def job(reporter: Reporter, cancel: CancelToken) -> list[ResourceChange]:
         kept = KeptImages(shop.store.data_dir / IMAGES)
         engine = _engine(shop, reporter, cancel)
         reporter.step(tr("Conversion de {0} ressource{1}...", len(orders), 's' if len(orders) > 1 else ''))
-        changes, files = ResourceBuilder(index, reporter, cancel).build(orders)
+        refused: list[tuple[ResourceOrder, str]] = []
+        changes, files = ResourceBuilder(index, reporter, cancel).build(orders, refused if unfair is not None else None)
+        if not changes:
+            raise UnfairError(refused[0][1])
+        if unfair is not None:
+            unfair.update({order.path: why for order, why in refused})
         reporter.progress(0.97, tr("Mise en place..."))
-        plan = engine.plan([keep(c, o, kept) for c, o in zip(changes, orders)], files)
+        made = {order.path: order for order in orders}
+        plan = engine.plan([keep(change, made[change.path], kept) for change in changes], files)
         with reserve_engine(shop, reporter, cancel).keeping(displaced(plan)):
             return engine.apply(plan)
+
+    return job
+
+
+def loops_job(index: ResourceIndex, addons_dir: Path | None) -> Job:
+    """Sons en place dont la boucle n'est pas celle de l'original."""
+    return lambda _reporter, cancel: out_of_step(index, addons_dir, cancel)
+
+
+def reloop_job(shop: Workshop, index: ResourceIndex, paths: Iterable[str]) -> Job:
+    """Donne à ces sons la boucle de l'original. Rien d'autre ne change : ni le son, ni ses réglages."""
+    paths = list(paths)
+
+    def job(reporter: Reporter, cancel: CancelToken) -> list[ResourceChange]:
+        engine = _engine(shop, reporter, cancel)
+        placed = resource_changes(engine.addons_dir)
+        files = relooped(index, engine.addons_dir, [path for path in paths if path in placed])
+        return engine.apply(engine.plan([placed[path] for path in files], files))
 
     return job
 

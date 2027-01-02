@@ -44,6 +44,7 @@ class AppContext(QObject):
         self.active_worker = None  # JobWorker en cours (pour la fermeture de la fenêtre)
         self.background: set = set()  # lectures en arrière-plan, sans effet sur « busy »
         self.workers: set = set()  # tous les threads en marche : un thread oublié avant sa fin arrêterait le logiciel
+        self.closing = False  # le logiciel se ferme : plus rien ne commence
         self.pages = SteamPages(store.data_dir / "steam_pages.json", fetch or fetch_pages)
         self.catalog: tuple[object, Catalog] | None = None  # personnages et fichiers du jeu, lus par GameWatcher
         self._segmenter: Segmenter | None = None
@@ -76,7 +77,7 @@ class AppContext(QObject):
 
     def begin_job(self) -> bool:
         """Réserve l'exécution : une seule opération longue à la fois (évite les conflits sur le disque)."""
-        if self._busy:
+        if self._busy or self.closing:
             return False
         self._busy = True
         self.busyChanged.emit(True)

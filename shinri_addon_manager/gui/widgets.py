@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..i18n import tr
+from ..i18n import decimal, tr
 from .theme import COLORS, repolish
 
 
@@ -77,6 +77,10 @@ def hint_label(text: str = "", *, wrap: bool = True) -> QLabel:
     return text_label(text, "hint", wrap=wrap)
 
 
+def megabytes(size: int) -> str:
+    return decimal(tr("{0:.1f} Mo", max(size / 1e6, 0.1)))
+
+
 def format_date(iso_text: str) -> str:
     try:
         return datetime.fromisoformat(iso_text).strftime(tr("%d/%m/%Y %H:%M"))
@@ -94,6 +98,13 @@ def rule() -> QFrame:
 # Ce que font les boutons des bandeaux
 _BANNER_TIPS = {
     tr("Fermer"): tr("Masquer ce message"),
+    tr("Plus tard"): tr("Ne rien changer maintenant. Vous serez prévenu à la prochaine ouverture."),
+    tr("Tout mettre à jour"): tr("Télécharger ces nouvelles versions et les mettre en place. Ce que vous avez changé vous-même ne bouge pas."),
+    tr("Voir la fiche"): tr("Ouvrir ce pack dans le Workshop communautaire, pour voir ce qu'il lui faut"),
+    tr("Remettre la boucle"): tr("Réparer ces sons pour qu'ils se répètent comme l'original. Rien d'autre ne change."),
+    tr("Vérifier à nouveau"): tr("Demander tout de suite à GitHub s'il existe une mise à jour"),
+    tr("Voir la mise à jour"): tr("Lire ce qui change, et l'installer"),
+    tr("Taper une autre clé"): tr("Recommencer avec la bonne clé d'administration"),
     tr("Ignorer"): tr("Ne plus proposer ces addons"),
     tr("Voir"): tr("Ouvrir « Mes modifications », où un bouton fait la correction"),
     tr("Réactiver aussi"): tr("Remettre en jeu les addons dont celui-ci a besoin"),
@@ -108,6 +119,8 @@ _BANNER_TIPS = {
     tr("Relancer la détection"): tr("Vérifier tout de suite si Steam a terminé le téléchargement"),
     tr("Rendre prioritaire"): tr("En cas de désaccord entre deux addons, le jeu suivra celui-ci"),
     tr("Rétablir"): tr("Revenir au choix d'avant"),
+    tr("Revenir au cadrage d'avant"): tr("Remettre la taille et la place que ces images avaient avant « Tout recadrer automatiquement »"),
+    tr("Ouvrir le dossier"): tr("Voir les fichiers qui viennent d'être enregistrés"),
     tr("Revenir en arrière"): tr("Retrouver ce que vous aviez avant ce clic"),
     tr("Signaler le problème"): tr("Prépare un message à coller sur Discord, avec ce qu'il faut pour vous aider"),
     tr("Le décocher"): tr("Ne pas le mettre dans le pack"),

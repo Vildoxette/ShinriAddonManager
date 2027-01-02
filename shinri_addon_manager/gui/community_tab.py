@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
+from typing import Callable
 
 from PySide6.QtCore import QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QImage, QMouseEvent, QShowEvent
@@ -12,8 +14,11 @@ from PySide6.QtWidgets import (
 
 from ..core.community import CATEGORIES, REASONS, Card, Collection, Page, Sheet, author_key, category, save_key
 from ..core.errors import SamError
+from ..core.packs import DOWNLOADS
 from ..core.resources import Kind
-from ..i18n import decimal, tr
+from ..core.vault import forget_admin, save_admin, saved_admin
+from ..i18n import tr
+from .admin import AdminDialog, AdminKeyDialog
 from .community_api import (
     CommunityApi, Download, OpenedSheet, Place, Search, count_job, covers_job, download_job, mine_job, place_job, publish_job, remembered,
     report_job, search_job, sheet_job, withdraw_job,
@@ -29,17 +34,14 @@ from .replace_widgets import JobBar
 from .resource_list import icon_of
 from .theme import COLORS, picture_icon, search_icon, set_property
 from .widgets import (
-    Banner, FlowLayout, Segments, Thumb, clear_layout, format_date, hint_label, make_button, scroll_area, section_label, set_tip, text_label,
+    Banner, FlowLayout, Segments, Thumb, clear_layout, format_date, hint_label, make_button, megabytes, scroll_area, section_label, set_tip,
+    text_label,
 )
 from .workers import LatestTask, start_background
 
 log = logging.getLogger("sam.gui")
 
 COVER = (272, 153)
-
-
-def megabytes(size: int) -> str:
-    return decimal(tr("{0:.1f} Mo", max(size / 1e6, 0.1)))
 
 
 def times(count: int) -> str:
@@ -152,12 +154,18 @@ class SheetDialog(QDialog):
                 strip.addWidget(small)
             strip.addStretch(1)
             column.addLayout(strip)
+        self.look = make_button(tr("Tout voir avant d'installer"), "accent", tooltip=tr(
+            "Télécharger, puis regarder chaque image en grand, avant et après, écouter les sons et tourner autour des personnages en 3D. "
+            "Rien n'est installé sans votre accord."
+        ))
+        self.look.clicked.connect(lambda: self._choose("installer"))
         column.addWidget(text_label(card.title, "page"))
         facts = (
             tr("Par {0}", card.author), tr("mis à jour le {0}", format_date(card.updated_at)), tr("version {0}", card.version),
             "" if card.collection else megabytes(card.size), times(card.downloads),
         )
         column.addWidget(hint_label(" · ".join(fact for fact in facts if fact)))
+        column.addWidget(self.look, 0, Qt.AlignmentFlag.AlignLeft)
         if sheet.description:
             text = text_label(sheet.description)
             text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -327,6 +335,8 @@ class CommunityTab(QWidget):
         self.cards: dict[str, PackCard] = {}
         self._page = Page()
         self._number = 0
+        self._then: Callable[[], None] | None = None  # à faire dès que le Workshop aura répondu
+        self._admin = ("", "")  # (adresse, clé d'administration), une fois reconnue par le serveur
         self._places = LatestTask(ctx, self)
         self._places.done.connect(self._on_place)
         self._searcher = LatestTask(ctx, self, delay=0)
@@ -351,7 +361,9 @@ class CommunityTab(QWidget):
             (tr("Installez"), tr("Vous verrez tout ce qui va changer avant de l'accepter, et pourrez le retirer ensuite.")),
             (tr("Publiez"), tr("Partagez vos propres modifications avec tous les joueurs, si vous en avez le droit.")),
         ])
-        for button in (self.guide.button, self.btn_key, self.btn_collect, self.btn_publish):
+        self.btn_admin = make_button(tr("Administration"), "flat", tooltip=tr("Voir les signalements, masquer, remettre ou supprimer un pack"))
+        self.btn_admin.hide()  # seulement pour la personne qui a donné sa clé
+        for button in (self.guide.button, self.btn_admin, self.btn_key, self.btn_collect, self.btn_publish):
             top.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
         root.addLayout(top)
         root.addWidget(self.guide)
@@ -449,6 +461,7 @@ class CommunityTab(QWidget):
         self.btn_publish.clicked.connect(lambda: self.packs.share(publishing=True))
         self.btn_collect.clicked.connect(lambda: self.collect())
         self.btn_key.clicked.connect(lambda: self._run_dialog(KeyDialog(self.ctx, self)))
+        self.btn_admin.clicked.connect(self.administer)
         self.ctx.busyChanged.connect(self._show_place)
         self._show_place()
 
@@ -468,6 +481,14 @@ class CommunityTab(QWidget):
         if self.place is None or not self.place.address:
             return None
         return CommunityApi(self.place.address, author_key(self.ctx.data_dir))
+
+    @property
+    def admin_key(self) -> str:
+        """Clé d'administration de ce serveur, si elle est connue. Elle n'est jamais envoyée à un autre."""
+        address = self.place.address if self.place is not None else ""
+        if address and self._admin[0] != address:
+            self._admin = address, saved_admin(self.ctx.data_dir, address)
+        return self._admin[1] if address else ""
 
     def showEvent(self, event: QShowEvent) -> None:  # noqa: N802
         super().showEvent(event)
@@ -497,6 +518,9 @@ class CommunityTab(QWidget):
         if place.address:
             self.refresh()
         self.opened.emit(self.api is not None)
+        then, self._then = self._then, None
+        if then is not None and self.api is not None:
+            then()
 
     def look_up(self) -> None:
         """Cherche si le Workshop communautaire est ouvert, à moins qu'on le sache déjà. Réponse : ``opened``."""
@@ -510,6 +534,7 @@ class CommunityTab(QWidget):
         self.retry.setVisible(self.place is not None)
         for button in (self.btn_publish, self.btn_collect):
             button.setEnabled(ready and not self.ctx.busy)
+        self.btn_admin.setVisible(bool(self.admin_key))
 
     # ------------------------------------------------------------------ liste
 
@@ -584,32 +609,46 @@ class CommunityTab(QWidget):
     def _on_failed(self, message: str, cancelled: bool) -> None:
         self.banner.show_message("info" if cancelled else "err", message)
 
-    def open(self, pack_id: str) -> None:
+    def open(self, pack_id: str, *, admin: bool = False) -> None:
+        """``admin`` : même si ce pack est masqué."""
         api = self.api
         if api is not None and not self.ctx.busy:
+            api = replace(api, admin=self.admin_key) if admin else api
             self.banner.hide()
-            self.bar.run(sheet_job(api, pack_id), self._show_sheet, self._on_failed)
+            self.bar.run(sheet_job(api, pack_id), lambda opened: self._show_sheet(opened, api), self._on_failed)
+
+    def show_pack(self, pack_id: str) -> None:
+        """Ouvre cette fiche, au besoin dès que le Workshop aura répondu."""
+        if self.api is not None:
+            self.open(pack_id)
+            return
+        self._then = lambda: self.open(pack_id)
+        self.look_up()
+
+    def on_renewed(self) -> None:
+        """Des packs installés viennent d'être mis à jour : leur carte doit le dire."""
+        if self.cards:
+            self._request()
 
     def _here(self) -> dict[str, int]:
         """Packs publiés en place sur ce PC : {numéro de fiche: version}."""
         return {p.published: p.version for p in installed_packs(self.ctx.data_dir) if p.published}
 
-    def _show_sheet(self, opened: OpenedSheet) -> None:
+    def _show_sheet(self, opened: OpenedSheet, api: CommunityApi) -> None:
         card = opened.sheet.card
         dialog = SheetDialog(opened, self._here().get(card.id, 0), self)
         accepted, choice, wanted = self._run_dialog(dialog), dialog.choice, dialog.wanted
         dialog.deleteLater()
         if accepted:
             {
-                "installer": self._install, "signaler": self._report, "retirer": self._withdraw, "ajouter": self._put_aside,
-                "modifier": self.collect if card.collection else self._update, "voir": lambda _sheet: self.open(wanted),
-            }[choice](opened.sheet if choice != "installer" else opened)
+                "installer": lambda _sheet: self._install(opened, api), "signaler": self._report, "retirer": self._withdraw,
+                "ajouter": self._put_aside, "modifier": self.collect if card.collection else self._update,
+                "voir": lambda _sheet: self.open(wanted, admin=bool(api.admin)),
+            }[choice](opened.sheet)
 
-    def _install(self, opened: OpenedSheet) -> None:
+    def _install(self, opened: OpenedSheet, api: CommunityApi) -> None:
         """Un pack, ou tous ceux d'une collection."""
-        api, sheet = self.api, opened.sheet
-        if api is None:
-            return
+        sheet = opened.sheet
 
         def finish(found: list[Download]) -> None:
             received = [Received(d.path, d.sheet.card.title, d.sheet.card.id, d.sheet.card.version, d.error) for d in found]
@@ -620,7 +659,7 @@ class CommunityTab(QWidget):
             heading = Heading(sheet.card.title, sheet.card.author, sheet.description, image)
             self.packs.open_all(received, heading, (sheet.card.id, sheet.card.title))
 
-        self.bar.run(download_job(api, sheet, self.ctx.data_dir / "packs_travail" / "telecharges"), finish, self._on_failed)
+        self.bar.run(download_job(api, sheet, self.ctx.data_dir.joinpath(*DOWNLOADS)), finish, self._on_failed)
 
     def _on_installed(self, published: list[str]) -> None:
         api = self.api
@@ -636,6 +675,53 @@ class CommunityTab(QWidget):
             job = report_job(api, sheet.card.id, dialog.reason.currentData(), dialog.note.toPlainText().strip())
             self.bar.run(job, lambda _r: self.banner.show_message("ok", tr("Merci : votre signalement a été envoyé.")), self._on_failed)
         dialog.deleteLater()
+
+    # ------------------------------------------------------------------ administrer
+
+    def administer(self) -> None:
+        """Signalements, packs masqués : pour la personne qui gère le Workshop. Sa clé est demandée si on ne la connaît pas."""
+        api = self.api
+        if api is None:
+            if self.place is None:
+                self._then = self.administer
+                self.look_up()
+            return
+        key, remember = self.admin_key, False
+        if not key:
+            asked = AdminKeyDialog(self)
+            accepted, key, remember = self._run_dialog(asked), asked.key, asked.remember
+            asked.deleteLater()
+            if not accepted or not key:
+                return
+        dialog = AdminDialog(self.ctx, replace(api, admin=key), self)
+        dialog.accepted_key.connect(lambda: self._on_admin_key(api.address, key, remember))
+        dialog.refused_key.connect(lambda: self._on_admin_key(api.address, "", False))
+        accepted = self._run_dialog(dialog)
+        wanted, forgotten, again, touched = dialog.wanted, dialog.forgotten, dialog.again_key, dialog.touched
+        dialog.deleteLater()
+        if again:
+            self.administer()
+            return
+        if forgotten:
+            self._on_admin_key(api.address, "", False)
+            self.banner.show_message("ok", tr("La clé d'administration est oubliée : ce PC ne la connaît plus."))
+        if touched:
+            self.refresh()
+        if accepted and wanted:
+            self.open(wanted, admin=True)
+
+    def _on_admin_key(self, address: str, key: str, remember: bool) -> None:
+        """La clé vient d'être reconnue par ce serveur, ou elle ne vaut plus rien (« »)."""
+        new, self._admin = (address, key) != self._admin, (address, key)
+        self.btn_admin.setVisible(bool(key))
+        try:
+            if not key:
+                forget_admin(self.ctx.data_dir)
+            elif remember and new:
+                save_admin(self.ctx.data_dir, address, key)
+        except OSError as exc:
+            log.warning("Clé d'administration non retenue : %s", exc)
+            self.banner.show_message("warn", tr("Votre clé n'a pas pu être retenue sur ce PC : il faudra la retaper la prochaine fois."))
 
     # ------------------------------------------------------------------ publier
 

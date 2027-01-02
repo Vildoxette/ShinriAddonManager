@@ -9,8 +9,8 @@ from __future__ import annotations
 
 from string import Template
 
-from PySide6.QtCore import QObject, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPalette, QPixmap
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QImage, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import QApplication, QLineEdit, QPushButton, QToolTip, QWidget
 
 from ..i18n import tr
@@ -18,6 +18,30 @@ from ..resources import resource_path
 from .palette import ORIGINAL, Look, colors_of
 
 COLORS = dict(ORIGINAL)  # celles du moment : lues à chaque dessin, elles changent avec ``apply_look``
+
+_Role = QPalette.ColorRole
+# Couleur → son nom dans la feuille de style, et les rôles qui la portent dans la palette. La feuille nomme des rôles et ne change
+# donc jamais : en poser une autre prendrait près de deux secondes, car Qt reprend alors chaque widget autant de fois qu'il est profond.
+# Les rôles détournés (Light, Mid…) sont ceux que rien d'autre n'utilise ici, choisis pour rester discrets s'ils servaient quand même.
+_ROLES: dict[str, tuple[str, tuple[QPalette.ColorRole, ...]]] = {
+    "ink": ("window", (_Role.Window,)),
+    "side": ("light", (_Role.Light,)),
+    "panel": ("base", (_Role.Base,)),
+    "raised": ("button", (_Role.Button,)),
+    "line": ("dark", (_Role.Dark,)),
+    "line_soft": ("midlight", (_Role.Midlight,)),
+    "select": ("mid", (_Role.Mid,)),
+    "text": ("tooltip-text", (_Role.ToolTipText, _Role.Text, _Role.WindowText, _Role.ButtonText)),  # les trois derniers pâlissent si l'élément est grisé
+    "dim": ("placeholder-text", (_Role.PlaceholderText,)),
+    "dim_off": ("shadow", (_Role.Shadow,)),
+    "accent": ("highlight", (_Role.Highlight, _Role.Accent)),
+    "accent_hover": ("tooltip-base", (_Role.ToolTipBase,)),
+    "accent_press": ("alternate-base", (_Role.AlternateBase,)),
+    "on_accent": ("highlighted-text", (_Role.HighlightedText,)),
+    "accent_text": ("bright-text", (_Role.BrightText,)),
+    "amber": ("link-visited", (_Role.LinkVisited,)),
+    "link": ("link", (_Role.Link,)),
+}
 
 
 class _Signals(QObject):
@@ -134,6 +158,7 @@ QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 
 QFrame[role="banner"] { background: $panel; border: 1px solid $line; border-left: 3px solid $dim_off; border-radius: 4px; }
+QFrame[role="banner"][place="top"] { margin-top: 10px; }
 QFrame[role="banner"][tone="ok"] { border-left-color: $ok; }
 QFrame[role="banner"][tone="warn"] { border-left-color: $warn; }
 QFrame[role="banner"][tone="err"] { border-left-color: $err; }
@@ -184,6 +209,7 @@ QFrame[role="recap"][tone="ok"] { border-top-color: $ok; }
 QLabel[role="title"] { font-size: 17px; font-weight: 600; }
 QLabel[role="headline"] { font-size: 14px; font-weight: 600; }
 QLabel[role="credit"] { font-size: 14px; font-weight: 600; color: $link; }
+QLabel[role="caution"] { font-size: 15px; font-weight: 700; color: $warn; }
 QLabel#brandFirst, QLabel#brandSecond { font-family: "$title"; font-style: italic; font-size: 15px; }
 QLabel#brandSecond { color: $accent_text; }
 QLabel[role="off"] { font-size: 14px; font-weight: 600; color: $dim; }
@@ -224,43 +250,78 @@ QMessageBox QLabel { color: $text; }
 
 
 def build_stylesheet() -> str:
+    """Toujours la même, quelles que soient les couleurs choisies : elle les nomme par leur rôle dans la palette."""
     return _QSS.substitute(
-        **COLORS, ui=UI_FAMILIES, mono=MONO_FAMILIES, title=TITLE_FAMILY,
+        {name: value for name, value in ORIGINAL.items() if name not in _ROLES} | {name: f"palette({role})" for name, (role, _all) in _ROLES.items()},
+        ui=UI_FAMILIES, mono=MONO_FAMILIES, title=TITLE_FAMILY,
         check=resource_path("assets/coche.png").as_posix(), arrow=resource_path("assets/fleche.png").as_posix(),
         arrow_up=resource_path("assets/fleche_haut.png").as_posix(),
     )
 
 
 def build_palette() -> QPalette:
-    """Palette Qt cohérente : les boîtes de dialogue natives (QMessageBox…) héritent du thème sombre."""
-    c = {name: QColor(value) for name, value in COLORS.items()}
+    """Les couleurs du moment. La feuille de style y puise les siennes, et les boîtes de dialogue de Qt (QMessageBox…) aussi."""
     palette = QPalette()
-    palette.setColor(QPalette.ColorRole.Window, c["ink"])
-    palette.setColor(QPalette.ColorRole.WindowText, c["text"])
-    palette.setColor(QPalette.ColorRole.Base, c["panel"])
-    palette.setColor(QPalette.ColorRole.AlternateBase, c["raised"])
-    palette.setColor(QPalette.ColorRole.Text, c["text"])
-    palette.setColor(QPalette.ColorRole.Button, c["raised"])
-    palette.setColor(QPalette.ColorRole.ButtonText, c["text"])
-    palette.setColor(QPalette.ColorRole.ToolTipBase, c["raised"])
-    palette.setColor(QPalette.ColorRole.ToolTipText, c["text"])
-    palette.setColor(QPalette.ColorRole.Highlight, c["accent"])
-    palette.setColor(QPalette.ColorRole.HighlightedText, c["on_accent"])
-    palette.setColor(QPalette.ColorRole.PlaceholderText, c["dim"])
-    palette.setColor(QPalette.ColorRole.Link, c["link"])
-    for role in (QPalette.ColorRole.Text, QPalette.ColorRole.WindowText, QPalette.ColorRole.ButtonText):
-        palette.setColor(QPalette.ColorGroup.Disabled, role, c["dim_off"])
+    for name, (_called, roles) in _ROLES.items():
+        for role in roles:
+            palette.setColor(role, QColor(COLORS[name]))
+    for role in (_Role.Text, _Role.WindowText, _Role.ButtonText):
+        palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(COLORS["dim_off"]))
     return palette
+
+
+_turn = 0  # nombre de changements de couleurs depuis le démarrage
+
+
+def rest(page: QWidget) -> None:
+    """Une page souvent cachée : tant qu'elle l'est, elle ne suit pas les couleurs. ``wake`` les lui donne quand elle revient."""
+    page._turn = _turn  # type: ignore[attr-defined]
+
+
+def wake(page: QWidget) -> None:
+    """À appeler avant de montrer une page confiée à ``rest``."""
+    if getattr(page, "_turn", _turn) != _turn:
+        _dress(page)
+
+
+class _SameFont(QObject):
+    """En reprenant un élément, Qt lui retire sa police puis la lui rend. Il l'annonce deux fois, et toute la mise en page est refaite, y
+    compris celle des 24 000 lignes de sons, pour arriver au même point : ces annonces-là s'arrêtent ici."""
+
+    def eventFilter(self, _target: QObject, event: QEvent) -> bool:
+        return event.type() == QEvent.Type.FontChange
+
+
+def _dress(top: QWidget) -> None:
+    """Donne les couleurs du moment à ce widget et à tout ce qu'il contient, sans refaire aucune mise en page."""
+    app, style, todo, quiet = QApplication.instance(), QApplication.style(), [top], _SameFont()
+    app.installEventFilter(quiet)
+    try:
+        while todo:
+            widget = todo.pop()
+            if hasattr(widget, "_turn"):
+                if widget is not top and widget.isHidden():
+                    continue  # page cachée : à son retour
+                widget._turn = _turn
+            if widget.testAttribute(Qt.WidgetAttribute.WA_WState_Polished):  # sinon, Qt s'en chargera en le montrant
+                style.polish(widget)
+                QWidget.update(widget)  # une liste a sa propre fonction « update », pour une seule ligne
+            todo.extend(child for child in widget.children() if isinstance(child, QWidget))
+    finally:
+        app.removeEventFilter(quiet)
 
 
 def apply_look(app: QApplication, look: Look) -> None:
     """Change les couleurs, tout de suite et partout. Les états (réussite, erreur…) gardent les leurs."""
+    global _turn
     wanted = colors_of(look)
     if wanted == COLORS:
         return
     COLORS.update(wanted)
+    _turn += 1
     app.setPalette(build_palette())
-    app.setStyleSheet(build_stylesheet())
+    for window in app.topLevelWidgets():
+        _dress(window)
     signals.changed.emit()
 
 
@@ -300,21 +361,36 @@ def title_font(size: int) -> QFont:
     return font
 
 
+_shapes: dict[tuple[str, int], QImage] = {}  # icônes blanches, à la bonne taille
+_icons: dict[tuple[str, str, int], QPixmap] = {}  # les mêmes, teintées
+_MOST_ICONS = 400  # en cherchant une couleur, on en fabrique beaucoup : les plus anciennes s'en vont
+
+
 def picture_icon(name: str, color: str = "", size: int = 20) -> QPixmap:
-    """Icône blanche de ``assets/icones``, teintée. « » : comme le texte."""
-    ratio = 2
-    pixmap = QPixmap(str(resource_path(f"assets/icones/{name}.png")))
-    if pixmap.isNull():
-        return pixmap
-    pixmap = pixmap.scaled(
-        size * ratio, size * ratio, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
-    )
-    painter = QPainter(pixmap)
-    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
-    painter.fillRect(pixmap.rect(), QColor(color or COLORS["text"]))
-    painter.end()
-    pixmap.setDevicePixelRatio(ratio)
-    return pixmap
+    """Icône blanche de ``assets/icones``, teintée. « » : comme le texte. Elle est partagée : ne pas la modifier."""
+    ratio, key = 2, (name, color or COLORS["text"], size)
+    found = _icons.pop(key, None)
+    if found is None:
+        shape = _shapes.get((name, size))
+        if shape is None:
+            shape = QImage(str(resource_path(f"assets/icones/{name}.png")))
+            if not shape.isNull():
+                shape = shape.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+                shape = shape.scaled(size * ratio, size * ratio, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            _shapes[name, size] = shape
+        if shape.isNull():
+            return QPixmap()
+        tinted = shape.copy()
+        painter = QPainter(tinted)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+        painter.fillRect(tinted.rect(), QColor(key[1]))
+        painter.end()
+        found = QPixmap.fromImage(tinted)
+        found.setDevicePixelRatio(ratio)
+        while len(_icons) >= _MOST_ICONS:
+            del _icons[next(iter(_icons))]
+    _icons[key] = found
+    return found
 
 
 class _Tint(QObject):

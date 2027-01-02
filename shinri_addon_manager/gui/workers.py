@@ -27,17 +27,19 @@ from ..core.pipeline import (
     recover_interrupted_installs,
     settle_parked,
 )
+from ..core.overrides import named
 from ..core.pack_store import PackStore
 from ..core.priority import ConflictReport
-from ..core.repair import Repairs, repair_all
+from ..core.repair import Repairs, hide_behind_walls, repair_all, sort_out
 from ..core.reporter import CancelToken, Reporter
-from ..core.reserve import Reserve, Trash
+from ..core.reserve import Reserve, Trash, withdraw_blocked
 from ..core.safefs import describe_oserror
 from ..core.steam_locator import detect_all
 from ..core.environment import normalize_addons_dir
 from ..core.steam_pages import SteamPages
 from ..core.store import InstallStore
 from ..core.updates import clean_leftovers
+from ..core.packs import forget_downloads
 from ..core.workshop_addon import clean_previews
 from ..i18n import tr
 from .context import AppContext
@@ -116,6 +118,9 @@ def launch(ctx: AppContext, worker: JobWorker, owner: QObject) -> None:
         ctx.workers.discard(worker)
         worker.deleteLater()
 
+    if ctx.closing:
+        ctx.background.discard(worker)
+        return
     ctx.workers.add(worker)
     owner.destroyed.connect(worker.request_cancel)
     worker.finished.connect(cleanup)
@@ -182,6 +187,17 @@ def stop_background(ctx: AppContext) -> None:
         reader.wait(10000)
 
 
+def stop_all(ctx: AppContext) -> None:
+    """Le logiciel se ferme : aucune lecture ne commence plus, et celles qui tournent finissent avant lui. Windows arrêterait
+    brutalement un logiciel qui s'en va en laissant un thread en marche."""
+    ctx.closing = True
+    stop_background(ctx)
+    for worker in list(ctx.workers):
+        worker.request_cancel()
+    for worker in list(ctx.workers):
+        worker.wait(10000)
+
+
 def start_background(
     ctx: AppContext,
     job: Job,
@@ -240,7 +256,7 @@ class LatestTask(QObject):
             self._worker = None
 
     def _start(self) -> None:
-        if self._ctx.busy or self._job is None:
+        if self._ctx.busy or self._ctx.closing or self._job is None:
             return  # on commencera dès que l'opération en cours sera terminée
         worker = start_background(
             self._ctx, self._job, self, lambda result: self._finish(worker, result),
@@ -455,11 +471,13 @@ class Recovery:
 
     messages: list[str] = field(default_factory=list)
     repairs: Repairs = field(default_factory=Repairs)  # modèles que le jeu refusait
+    withdrawn: list[str] = field(default_factory=list)  # remplacements retirés, ou addons qui en contenaient : ils donnaient un avantage
+    adjusted: list[str] = field(default_factory=list)  # sons ramenés à la durée et au volume de ceux du jeu, ou addons qui en contenaient
 
 
 def startup_job(settings: Settings, store: InstallStore) -> Job:
-    """Au démarrage : restaure ou nettoie les restes d'une installation interrompue, ou d'une mise à jour terminée, et répare
-    les modèles que le jeu refuse."""
+    """Au démarrage : restaure ou nettoie les restes d'une installation interrompue, ou d'une mise à jour terminée, répare les modèles que le
+    jeu refuse, et retire ce qui donnerait un avantage sur les autres joueurs (``fair_play.py``)."""
 
     def job(reporter: Reporter, cancel: CancelToken) -> Recovery:
         clean_leftovers(store.data_dir / "maj")
@@ -469,14 +487,28 @@ def startup_job(settings: Settings, store: InstallStore) -> Job:
         clean_stale_work_dirs(addons)
         settle_parked(store)
         clean_previews(store.data_dir / "apercus")
+        forget_downloads(store.data_dir)
         messages = recover_interrupted_installs(addons, store.data_dir / "recovered")
         for message in messages:
             reporter.warning(message)
         reserve, trash = Reserve(store.data_dir), Trash(store.data_dir)
         reserve.tidy(addons)
         trash.tidy(addons)
-        for later in (*PackStore(store.data_dir).folders(), *reserve.folders(), *trash.folders()):  # ils reviendront peut-être en jeu
-            repair_all(later, cancel)
-        return Recovery(messages, repair_all(addons, cancel))
+        found, pipeline = Recovery(messages, repair_all(addons, cancel)), AddonPipeline(settings, store, reporter, cancel)
+        later = (*PackStore(store.data_dir).folders(), *reserve.folders(), *trash.folders())  # ils reviendront peut-être en jeu
+        for place in (addons, *later):
+            if place != addons:
+                repair_all(place, cancel)
+            hide_behind_walls(place, cancel)
+            changed = sort_out(place, pipeline.check_fair, cancel)
+            found.adjusted += [named(path) for path in changed] if place == addons else []
+        for withdraw in (lambda: (withdraw_blocked(addons, store.data_dir, reporter, cancel), []), pipeline.withdraw_blocked):
+            try:
+                withdrawn, adjusted = withdraw()
+                found.withdrawn += withdrawn
+                found.adjusted += adjusted
+            except (SamError, OSError) as exc:  # le jeu les tient ouverts : ce sera au prochain démarrage
+                reporter.warning(exc.message if isinstance(exc, SamError) else describe_oserror(exc))
+        return found
 
     return job
