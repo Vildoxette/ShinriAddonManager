@@ -4,7 +4,7 @@ from __future__ import annotations
 
 APP_NAME = "Shinri Addon Manager"
 APP_DIR_NAME = "ShinriAddonManager"
-APP_VERSION = "1.8.0"
+APP_VERSION = "1.8.2"
 AUTHOR = "Vildox"
 
 # Dépôt GitHub où sont publiées les mises à jour : « compte/dépôt ». Tant qu'il est vide, l'auteur peut l'indiquer dans
