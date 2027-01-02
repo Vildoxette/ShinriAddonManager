@@ -14,8 +14,9 @@ const secrets = join(store, "secrets.env");
 writeFileSync(secrets, `ADMIN_KEY=${ADMIN}\n`);
 const options = { shell: process.platform === "win32", env: { ...process.env, WRANGLER_SEND_METRICS: "false" } };
 let server = null;
-async function start() {
-  server = spawn("npx", ["wrangler", "dev", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", store, "--env-file", secrets], {
+/** ``least`` : réglage VERSION_MINIMALE. */
+async function start(least = "") {
+  server = spawn("npx", ["wrangler", "dev", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", store, "--env-file", secrets, "--var", `VERSION_MINIMALE:${least}`], {
     ...options, stdio: "ignore", detached: process.platform !== "win32",
   });
   for (let n = 0; n < 120; n++) {
@@ -34,8 +35,9 @@ const hex = (n) => randomBytes(n).toString("hex");
 const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), randomBytes(500)]);
 const alice = hex(32), bob = hex(32);
 
-async function call(method, path, { key, admin, body, from = "10.0.0.1" } = {}) {
+async function call(method, path, { key, admin, body, from = "10.0.0.1", agent } = {}) {
   const headers = { "cf-connecting-ip": from };
+  if (agent) headers["user-agent"] = agent;
   if (key) headers["x-auteur"] = key;
   if (admin) headers.authorization = `Bearer ${admin}`;
   const raw = body instanceof Uint8Array;
@@ -97,6 +99,13 @@ async function scenario() {
   assert.deepEqual(await ids("/api/v1/mes-packs", { key: alice }), [id]);
   assert.deepEqual(await ids("/api/v1/mes-packs", { key: bob }), []);
 
+  // ce que demande le logiciel à son ouverture : où en sont les packs installés ?
+  const latest = async (asked, more) => (await get("/api/v1/versions?ids=" + asked, more)).data.packs;
+  assert.deepEqual((await latest(`${id},${hex(16)},../x,${id}`)).map((p) => [p.id, p.version, p.title, p.members]), [[id, 3, "Yuma, mieux cadré", []]]);
+  assert.deepEqual([await latest(""), (await get("/api/v1/versions")).data.packs], [[], []]);
+  const others = (count) => Array.from({ length: count }, () => hex(16)).join(","); // cent à la fois : le logiciel envoie les suivants à part
+  assert.deepEqual([(await latest(`${others(99)},${id}`)).length, (await latest(`${others(100)},${id}`)).length], [1, 0]);
+
   // envois refusés
   for (const [more, status] of [[{ size: 90 * 1048576 }, 413], [{ title: "a" }, 400], [{ kinds: ["virus"] }, 400], [{ sha256: "x" }, 400], [{ id: "../x" }, 400]])
     assert.equal((await call("POST", "/api/v1/packs", { key: bob, body: sheet(hex(16), data, more), from: "10.9.9.9" })).status, status, JSON.stringify(more));
@@ -115,6 +124,7 @@ async function scenario() {
   await call("POST", `/api/v1/packs/${id}/signaler`, { from: "1.0.0.4", body: { reason: "choquant" } });
   assert.equal((await get(`/api/v1/packs/${id}`)).status, 404);
   assert.equal((await get(`/api/v1/packs/${id}`, { key: alice })).data.state, "masque");
+  assert.deepEqual(await latest(id), []); // personne n'est invité à installer un pack masqué
   assert.equal((await get("/api/v1/admin/tableau", { admin: "faux" })).status, 401);
   let board = (await get("/api/v1/admin/tableau", { admin: ADMIN })).data;
   assert.deepEqual([board.reports.length, board.packs[0].state, board.packs[0].reports], [4, "masque", 4]);
@@ -146,6 +156,7 @@ async function scenario() {
   const whole = (await get(`/api/v1/packs/${group}`)).data;
   assert.deepEqual([whole.type, whole.count, whole.lost, whole.members.map((m) => m.id)], ["collection", 2, 0, [second, id]]);
   assert.deepEqual(whole.kinds, ["voix", "sprites"]);
+  assert.deepEqual((await latest(group)).map((p) => [p.type, p.version, p.members]), [["collection", 1, [second, id]]]);
   assert.deepEqual(await ids("/api/v1/packs?type=collection"), [group]);
   assert.deepEqual((await ids("/api/v1/packs?type=pack")).sort(), [second, id].sort());
   assert.ok((await ids("/api/v1/packs?personnage=Kotoko%20Utsugi")).includes(group) && (await ids("/api/v1/packs?q=voix%20kotoko")).includes(group));
@@ -214,12 +225,39 @@ async function languages() {
   await check();
 }
 
+/** VERSION_MINIMALE : les anciennes versions du logiciel sont invitées à se mettre à jour, l'administrateur garde l'accès. */
+async function minimum() {
+  const address = "github.com/Vildoxette/ShinriAddonManager/releases/latest";
+  const ask = (version) => get("/api/v1/packs", { agent: `Mozilla/5.0 (Windows NT 10.0; Win64; x64) ShinriAddonManager/${version}` });
+  await stop();
+  await start("1.8.1");
+  for (const old of ["1.8.0", "1.7.12", "1.8", "0.9.9"]) { // elles ne savent pas traduire ce refus : il est écrit dans les trois langues
+    const { status, data } = await ask(old);
+    assert.equal(status, 426, old);
+    for (const text of ["mettez le logiciel à jour", "update the software", "обновите программу", address]) assert.ok(data.error.includes(text), `${old}, ${text}`);
+    assert.ok(data.error.length <= 300, `${data.error.length} caractères : la fin serait coupée`);
+  }
+  for (const recent of ["1.8.1", "1.8.2", "1.10.0", "2.0.0"]) assert.equal((await ask(recent)).status, 200, recent);
+  await stop();
+  await start("1.9.0");
+  for (const known of ["1.8.1", "1.8.2"]) { // elles le traduisent : il leur arrive tel qu'elles le connaissent
+    const { status, data } = await ask(known);
+    assert.equal(status, 426, known);
+    assert.ok(data.error.startsWith("Votre version de Shinri Addon Manager est trop ancienne") && data.error.endsWith(address), known);
+  }
+  assert.ok((await ask("1.8.0")).data.error.includes("обновите программу"));
+  assert.equal((await ask("1.9.0")).status, 200);
+  assert.equal((await get("/api/v1/versions?ids=")).status, 426);
+  assert.deepEqual([(await get("/")).status, (await get("/admin")).status, (await get("/api/v1/admin/tableau", { admin: ADMIN })).status], [200, 200, 200]);
+}
+
 let code = 1;
 try {
   await start();
   await languages();
   for (const pack of await ids("/api/v1/packs")) await remove(pack);
   await scenario();
+  await minimum();
   console.log("Tout fonctionne.");
   code = 0;
 } catch (error) {
