@@ -66,7 +66,12 @@ l'adresse d'essai de vos paramètres.
 
 ## L'administrer
 
-Ouvrez l'adresse du serveur suivie de **`/admin`**, et entrez votre ADMIN_KEY.
+**Dans le logiciel** (à partir de la 1.8.1) : *Paramètres* → **Administration du Workshop**, puis tapez votre ADMIN_KEY. Vous y
+voyez les signalements, et vous pouvez masquer, remettre ou supprimer un pack. Cochez « La retenir sur ce PC » pour ne plus avoir à
+la taper : elle est chiffrée par Windows. Elle n'est envoyée qu'à votre serveur.
+
+**Dans un navigateur** : ouvrez l'adresse du serveur suivie de **`/admin`**, et entrez votre ADMIN_KEY. C'est aussi là qu'on bannit
+un auteur.
 
 | Bouton | Effet |
 |---|---|
@@ -109,9 +114,18 @@ cela arrive, passez à l'offre payante de Cloudflare et augmentez `TOTAL_MAX` au
 
 ## Mettre le serveur à jour
 
-Quand ce dossier change, copiez les nouveaux fichiers de `src` dans le dépôt que Cloudflare a créé sur votre compte
-(*Add file* → *Upload files* → *Commit changes*). Le serveur se met à jour tout seul en une ou deux minutes. Les packs, les
-réglages et la clé d'administration ne sont pas touchés.
+Quand ce dossier change, copiez les nouveaux fichiers de `src` dans le dépôt que Cloudflare a créé sur votre compte : ouvrez-y le
+dossier `src`, puis *Add file* → *Upload files* → *Commit changes*. Le serveur se met à jour tout seul en une ou deux minutes. Les packs
+et la clé d'administration ne sont pas touchés. Si vous aviez mis `VALIDATION` sur `oui`, vérifiez ensuite sa valeur.
+
+N'envoyez pas `wrangler.jsonc` : celui de votre dépôt contient les identifiants de vos packs et de votre base.
+
+## Fermer le Workshop aux anciennes versions du logiciel
+
+**Seulement une fois la nouvelle version publiée**, sinon plus personne n'y a accès. Tableau de bord Cloudflare → *Workers & Pages* →
+`shinri-workshop` → *Settings* → *Variables and Secrets* → *Add* : nom `VERSION_MINIMALE`, valeur `1.8.2` par exemple, puis
+**Deploy**. Les versions plus anciennes reçoivent alors un message, en français, en anglais et en russe, qui demande de mettre le
+logiciel à jour et dit où le trouver. Pour rouvrir à tout le monde, videz la valeur. Votre accès d'administrateur n'est pas concerné.
 
 ## Ce que le serveur sait des joueurs
 
@@ -119,6 +133,8 @@ réglages et la clé d'administration ne sont pas touchés.
   n'en conserve que l'empreinte, pour reconnaître l'auteur d'une fiche. Un joueur qui perd cette clé (*Ma clé d'auteur*) ne peut
   plus modifier ses packs : à vous de les supprimer s'il vous le demande.
 - L'adresse IP n'est pas enregistrée : seule une empreinte sert à compter une fois chaque installation et chaque signalement.
+- À son ouverture, le logiciel demande si les packs installés ont une nouvelle version. Il n'envoie que le numéro de ces packs, et
+  le serveur n'en garde rien. Le joueur peut l'éteindre dans *Paramètres*.
 
 ## Pour les développeurs
 

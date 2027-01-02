@@ -5,6 +5,7 @@
   "compatibility_date": "2026-09-01",
   // « oui » : un nouveau pack n'apparaît qu'une fois validé dans la page /admin
   "vars": { "VALIDATION": "non" },
+  // VERSION_MINIMALE s'ajoute dans les réglages Cloudflare, pas ici : une valeur de ce fichier pourrait l'effacer à la mise à jour suivante
   // ce que vous changez dans les réglages Cloudflare est conservé quand le serveur est mis à jour
   "keep_vars": true,
   // une seule adresse : celle de la dernière version du serveur
