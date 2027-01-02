@@ -13,20 +13,21 @@ from typing import Iterable
 from PySide6.QtCore import QStandardPaths, Qt, QTimer, Signal
 from PySide6.QtGui import QCursor, QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QMenu, QStackedLayout, QStackedWidget, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QMenu, QMessageBox, QStackedLayout, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from ..core.characters import Character, Outfit
+from ..core.characters import HOSTS, Character, Outfit
 from ..core.content import FolderContent
 from ..core.environment import normalize_addons_dir
 from ..core.errors import SamError
 from ..core.game_files import Catalog
 from ..core.images import IMAGE_SUFFIXES, UnreadableImageError
 from ..core.kept_images import FOLDER as IMAGES, KeptImages
+from ..core.originals import Original
 from ..core.placement import Framing, Measure
 from ..core.replacements import Layer, Origin, Replacement, SpriteChange, SpritePlan, active_replacements, describe_slots
 from ..core.reserve import Reserve, Target
-from ..core.sprite_builder import SpriteSource, family_of, icon_of
+from ..core.sprite_builder import Reframed, SpriteSource, family_of, icon_of
 from ..core.sprites import (
     HOST_INTERRUPTION_WINDOW, INTERRUPTION_WINDOW, OPTIONAL, TALL, Group, Slot, SpriteFolder, complete_debate,
     fill_interruptions, guess_slots, needs_whole_debate,
@@ -38,12 +39,13 @@ from .context import AppContext
 from .cutout_dialog import CutoutDialog
 from .framing_dialog import FramingDialog
 from .game import GameWatcher
+from .originals import OriginalSaver
 from .photos import Photo, examine_job, read_photo
 from .picture_grid import Choice, ChoiceDialog
 from .renderer import Renderer
 from .replace_jobs import (
     Look, PlanResult, SpriteOrder, Workshop, apply_sprites_job, full_pair_job, look_job, plan_sprites_job, recover_job,
-    restore_job, shown_file, sprite_folder, stage_job,
+    reframe_job, restore_job, shown_file, sprite_folder, stage_job,
 )
 from .replace_widgets import SEE_IN_GAME, JobBar, Recap, origins_text
 from .sprite_cards import CardArea, Draft, LookBar, PairCard, Section, State, dropped_files, origin_text
@@ -52,8 +54,16 @@ from .switch import Row, SwitchActions, SwitchCard
 from .widgets import Banner, FlowLayout, hint_label, make_button, section_label, set_tip
 from .workers import Job, LatestTask
 
+@dataclass(frozen=True)
+class _Before:
+    """Une expression, telle qu'elle était avant « Tout recadrer automatiquement »."""
+
+    draft: Draft
+    framing: Framing | None
+    waiting: bool  # elle était déjà en attente : sinon, c'est l'image en place
+
+
 FROM_PC, FROM_PACK, FROM_OTHER_PACK = "pc", "pack", tr("autre pack")
-HOSTS = tr("Hôtes")  # série des animateurs (Monokuma…) : leur bande d'interruption est plus large
 _FILTER = tr("Images (") + " ".join(f"*{suffix}" for suffix in IMAGE_SUFFIXES) + ")"
 _INTERRUPTION = tr("L'image en biais qui traverse l'écran quand ce personnage interrompt un débat.")
 
@@ -104,6 +114,7 @@ class SpritesPanel(QWidget):
         self._drafts: dict[tuple[str, str], dict[Slot, Draft]] = {}  # gardés quand on change de personnage
         self._wanted: Slot | None = None  # emplacement pour lequel on ouvre un pack
         self._reframe_wanted: tuple[str, str] | None = None  # tenue à recadrer dès que possible
+        self._before: dict[tuple[str, str], dict[Slot, _Before]] = {}  # par tenue : cadrages d'avant « Tout recadrer »
         self._more = False  # montrer aussi les images que le personnage n'a pas
         self._icons: Section | None = None
         self._interruption: Section | None = None
@@ -171,7 +182,11 @@ class SpritesPanel(QWidget):
         self.remove_box = QCheckBox(tr("Supprimer le fond des images"))
         self.remove_box.setChecked(self.ctx.settings.remove_background)
         set_tip(self.remove_box, tr("Automatiquement, pour les images de votre PC. Un fond déjà transparent est conservé tel quel."))
-        for widget in (self.btn_pack, self.btn_files, self.remove_box):
+        self.btn_originals = make_button(tr("Enregistrer tous les originaux…"), "flat", tooltip=tr(
+            "Copier toutes les images de cette tenue dans un nouveau dossier de votre PC, en PNG, à leur vraie taille. Vous pourrez les "
+            "modifier, puis les remettre toutes d'un coup."
+        ))
+        for widget in (self.btn_pack, self.btn_files, self.btn_originals, self.remove_box):
             tools.addWidget(widget)
         layout.addWidget(tools_host)
         self.empty = hint_label("")
@@ -189,6 +204,9 @@ class SpritesPanel(QWidget):
         layout.addWidget(self.recap)
         self.btn_pack.clicked.connect(lambda: self.show_import())
         self.btn_files.clicked.connect(self.choose_files)
+        self.originals = OriginalSaver(self.ctx, self, self.bar, self.banner)
+        self.btn_originals.clicked.connect(self.copy_originals)
+        self.area.copyRequested.connect(self.copy_original)
         self.remove_box.clicked.connect(self.set_removal)
         self.area.enlarged.connect(self.compare)
         self.area.picked.connect(self.pick)
@@ -396,8 +414,14 @@ class SpritesPanel(QWidget):
         self._expressions = self._add_section(
             f"{Group.EXPRESSIONS.label} ({len(groups[Group.EXPRESSIONS])})", groups[Group.EXPRESSIONS]
         )
-        self._reframe = self._expressions.add_action(tr("Recadrer automatiquement"))
-        self._reframe.clicked.connect(self.reframe)
+        self._reframe = self._expressions.add_action(tr("Tout recadrer automatiquement"), tr(
+            "Redonner la taille et la place de l'original à toutes les expressions remplacées, en attente ou déjà en place"
+        ))
+        self._reframe.clicked.connect(self.reframe_all)
+        self._unframe = self._expressions.add_action(tr("Revenir au cadrage d'avant"), tr(
+            "Remettre la taille et la place que ces images avaient avant « Tout recadrer automatiquement »"
+        ))
+        self._unframe.clicked.connect(self.undo_reframe)
         others = self._add_section(Group.OTHERS.label, groups[Group.OTHERS])
         if any(slot not in groups[Group.OTHERS] for slot in sheet.optional()):
             more = others.add_action(tr("Ajouter une image que ce personnage n'a pas"), tr("Objection, débat d'équipe"))
@@ -460,6 +484,7 @@ class SpritesPanel(QWidget):
             None if not possible else found.seen.transparent if found is not None and found.seen is not None else True,
         )
         card.show_framing(possible)
+        card.copy_original.setVisible(slot in self.sheet.target.images and slot.group is not Group.ICONS)
 
     def _adjustable(self, slot: Slot) -> bool:
         """Une petite icône créée avec son expression suit le cadrage de celle-ci."""
@@ -475,7 +500,8 @@ class SpritesPanel(QWidget):
         if self._expressions is None:
             return
         count = len(self._old_framings())
-        self._reframe.setVisible(count > 0)
+        self._reframe.setVisible(bool(self._replaced()))
+        self._unframe.setVisible(self.sheet.key in self._before)
         self._expressions.set_note("", counted(
             count, "1 image en place vient d'une version précédente du logiciel : le personnage peut y être trop petit ou décalé.",
             "{0} images en place viennent d'une version précédente du logiciel : le personnage peut y être trop petit ou décalé.",
@@ -531,6 +557,7 @@ class SpritesPanel(QWidget):
         return Pair(
             sheet.target.title(slot), sheet.look.originals.get(slot), right, name, self.state(slot),
             slot in sheet.target.images, adjustable=self._adjustable(slot),
+            copy_original=(lambda: self.copy_original(slot)) if slot in sheet.target.images else None,
         )
 
     def full_job(self, slot: Slot) -> Job | None:
@@ -698,6 +725,126 @@ class SpritesPanel(QWidget):
         changes = self._old_framings()
         if changes:
             self._recover(changes, prepared)
+
+    def _replaced(self) -> list[Slot]:
+        """Expressions remplacées, en attente ou déjà en place."""
+        return [slot for slot in self._slots_of(Group.EXPRESSIONS) if self._adjustable(slot)]
+
+    def reframe_all(self) -> None:
+        """« Tout recadrer automatiquement » : toutes les expressions d'un coup. Rien ne change en jeu avant « Appliquer »."""
+        slots = self._replaced()
+        waiting = {slot: self.drafts[slot] for slot in slots if slot in self.drafts}
+        placed = [self.sheet.active[slot] for slot in slots if slot not in waiting]
+        if placed:
+            self._recover(placed, lambda found: self._measure_again(waiting, found))
+        elif waiting and not self.ctx.busy:
+            self._measure_again(waiting, {})
+
+    def _measure_again(self, waiting: dict[Slot, Draft], placed: dict[Slot, Draft]) -> None:
+        catalog, outfit, key = self.game.catalog, self.sheet.outfit, self.sheet.key
+        if catalog is None or outfit is None:
+            return
+        drafts = waiting | placed
+        before = {slot: self.renderer.framing(slot, draft.source) for slot, draft in drafts.items()}
+
+        def ready(found: dict[Slot, Reframed]) -> None:
+            if self.sheet.key == key:
+                self._put_again({slot: _Before(drafts[slot], before[slot], slot in waiting) for slot in found}, found)
+
+        self.bar.run(reframe_job(catalog, outfit, {s: (d.source, before[s]) for s, d in drafts.items()}), ready, self._on_failed)
+
+    def _put_again(self, before: dict[Slot, "_Before"], found: dict[Slot, Reframed]) -> None:
+        moved = {slot: again for slot, again in found.items() if again.moved}
+        by_hand = sorted(slot for slot, again in moved.items() if again.by_hand)
+        if by_hand:
+            too = self._ask_by_hand(by_hand)
+            if too is None:
+                return
+            if not too:
+                moved = {slot: again for slot, again in moved.items() if slot not in by_hand}
+        if not moved:
+            self.banner.show_message("info", tr("Rien à recadrer : ces expressions ont déjà la taille et la place de l'original."))
+            return
+        self._before[self.sheet.key] = {slot: before[slot] for slot in moved}
+        for slot, again in moved.items():
+            self.renderer.set_framing(slot, before[slot].draft.source, again.framing)
+        self.add_drafts({slot: before[slot].draft for slot in moved}, fill=False)
+        self.banner.show_message(
+            "ok", counted(len(moved), "1 expression recadrée.", "{0} expressions recadrées.") + " "
+            + tr("Vérifiez-les, puis cliquez sur « Appliquer les changements »."), tr("Revenir au cadrage d'avant"), self.undo_reframe,
+        )
+
+    def _ask_by_hand(self, slots: list[Slot]) -> bool | None:
+        """Vrai : recadrer aussi ces images, que le joueur a réglées lui-même. None : ne toucher à rien."""
+        box = QMessageBox(self._host)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setWindowTitle(tr("Tout recadrer automatiquement"))
+        box.setText(counted(
+            len(slots), "Vous avez réglé vous-même le cadrage d'une expression. La recadrer aussi ?",
+            "Vous avez réglé vous-même le cadrage de {0} expressions. Les recadrer aussi ?",
+        ))
+        box.setInformativeText(describe_slots(slots, self.sheet.target) + "\n" + tr("Vous pourrez revenir au cadrage d'avant."))
+        too = box.addButton(tr("Tout recadrer"), QMessageBox.ButtonRole.AcceptRole)
+        set_tip(too, tr("Vos réglages sont remplacés par le placement automatique"))
+        rest = box.addButton(tr("Garder mes réglages"), QMessageBox.ButtonRole.ActionRole)
+        set_tip(rest, tr("Recadrer seulement les autres expressions"))
+        box.addButton(tr("Annuler"), QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(rest)
+        box.exec()
+        return {too: True, rest: False}.get(box.clickedButton())
+
+    def undo_reframe(self) -> None:
+        """Remet les cadrages d'avant, même si les images ont été appliquées entre-temps."""
+        before = self._before.pop(self.sheet.key, {})
+        placed = []
+        for slot, old in before.items():
+            draft, change = self.drafts.get(slot), self.sheet.active.get(slot)
+            if draft is not None and draft.source is old.draft.source:
+                if old.waiting:
+                    self._frame_like(slot, draft, old.framing)
+                else:
+                    del self.drafts[slot]  # l'image en place, elle, n'a pas bougé
+            elif draft is None and change is not None and old.framing is not None and change.framing != old.framing:
+                placed.append(change)
+
+        def recovered(found: dict[Slot, Draft]) -> None:
+            for slot, draft in found.items():
+                self._frame_like(slot, draft, before[slot].framing)
+            self.add_drafts(found, fill=False)
+            self.banner.show_message("info", tr("Ancien cadrage rétabli.") + " " + tr("Cliquez sur « Appliquer les changements » pour le remettre en jeu."))
+
+        self._changed()
+        self.banner.show_message("info", tr("Ancien cadrage rétabli."))
+        if placed:
+            self._recover(placed, recovered)
+
+    def _frame_like(self, slot: Slot, draft: Draft, framing: Framing | None) -> None:
+        if framing is not None:
+            self.renderer.set_framing(slot, draft.source, framing)
+        else:
+            self.renderer.drop_framing(slot, draft.source)
+
+    # ------------------------------------------------------------------ enregistrer les images d'origine
+
+    def _original(self, slot: Slot) -> Original:
+        return Original(self.sheet.target.images[slot], self.sheet.target.copy_name(slot))
+
+    def copy_original(self, slot: Slot) -> None:
+        """« Enregistrer l'original » : l'image du jeu en PNG, à sa vraie taille."""
+        catalog, character = self.game.catalog, self.sheet.character
+        if catalog is not None and character is not None and slot in self.sheet.target.images:
+            original = self._original(slot)
+            self.originals.save_one(catalog.game, replace(original, name=f"{character.name} - {original.name}"))
+
+    def copy_originals(self) -> None:
+        """Toutes les images de cette tenue. Les petites icônes suivent leur expression : inutile de les copier."""
+        catalog, character, outfit = self.game.catalog, self.sheet.character, self.sheet.outfit
+        if catalog is None or character is None or outfit is None:
+            return
+        slots = sorted(slot for slot in self.sheet.target.images if slot.group is not Group.ICONS)
+        name = character.name if outfit.is_base else f"{character.name} - {outfit.name}"
+        self.originals.save_all(catalog.game, tr("{0} (originaux)", name), [self._original(slot) for slot in slots])
 
     # ------------------------------------------------------------------ choisir une image
 

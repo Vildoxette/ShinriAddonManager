@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QEvent, Qt, QTimer
+from PySide6.QtCore import QByteArray, QEvent, QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QDragEnterEvent, QDropEvent, QGuiApplication, QIcon
-from PySide6.QtWidgets import QMainWindow, QMessageBox
+from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox, QStackedWidget
 
 from ..constants import APP_NAME, APP_VERSION
 from ..core.environment import check_environment
@@ -20,6 +20,7 @@ from ..i18n import counted, language, phrase, system_language, tr
 from ..resources import resource_path
 from .about import AboutDialog
 from .addons_tab import AddonsTab
+from .banner_view import Place
 from .community_tab import CommunityTab
 from .context import AppContext
 from .game import GameWatcher
@@ -27,10 +28,11 @@ from .home_tab import HomeTab
 from .install_tab import InstallTab
 from .language import LanguageMenu, restart_wanted
 from .links import LinksWatcher
-from .music import HIDDEN, MusicBox
+from .music import HIDDEN, LOCKED, MusicBox
 from .music_view import MiniPlayer
 from .navigation import Pages
 from .pack_dialogs import ExportDialog
+from .pack_updates import PackUpdates
 from .personalize_tab import MUSIC, PersonalizeTab
 from .problem_dialog import ProblemDialog
 from .renewal import SourceWatcher
@@ -42,9 +44,10 @@ from .settings_tab import SettingsTab
 from .share_tab import ShareTab
 from .text_size import current_size
 from .theme import COLORS, dot_icon
+from .update_gate import UpdateGate
 from .updates import UpdateBadge, UpdateDialog, Updater
 from .widgets import Banner, make_button
-from .workers import Recovery, detect_job, start_job, startup_job, stop_background
+from .workers import Recovery, detect_job, start_job, startup_job, stop_all
 
 LEAST = 1080, 560  # la plus petite fenêtre où tout reste lisible
 CHECKED = [("workshop", tr("Workshop")), ("gmad", "gmad.exe"), ("shinri", tr("Shinri Trial"))]  # ce dont le logiciel a besoin
@@ -53,6 +56,21 @@ CHECKED = [("workshop", tr("Workshop")), ("gmad", "gmad.exe"), ("shinri", tr("Sh
 def _names(models: list[Replacement]) -> str:
     """« « Yuma » (Chihiro Fujisaki) » ; un même modèle sert souvent à plusieurs tenues."""
     return join_names(list(dict.fromkeys(f"{r.model} ({r.character})" for r in models)), limit=3)
+
+
+def _fair_news(found: Recovery) -> list[str]:
+    """Ce que le démarrage a changé pour que personne n'ait d'avantage : une phrase par sujet."""
+    news = []
+    if found.withdrawn:
+        news.append(tr(
+            "Des fichiers du jeu sont revenus à l'original, car leur remplacement pouvait donner un avantage sur les autres joueurs : "
+            "{0}. Ceux que vous aviez choisis restent 30 jours dans la corbeille.", join_names(found.withdrawn, limit=3),
+        ))
+    if found.adjusted:
+        news.append(tr(
+            "Des sons gardent maintenant la durée et le volume de ceux du jeu, pour que personne n'ait d'avantage : {0}.", join_names(found.adjusted, limit=3),
+        ))
+    return news
 
 
 class MainWindow(QMainWindow):
@@ -101,8 +119,21 @@ class MainWindow(QMainWindow):
         self.tabs.top.addWidget(self.news)
         self.repairs = Banner()
         self.tabs.top.addWidget(self.repairs)
-        self.setCentralWidget(self.tabs)
+        self.pack_updates = PackUpdates(ctx, self.share_tab.packs)
+        self.tabs.top.addWidget(self.pack_updates)
+        for banner in (self.news, self.repairs, self.pack_updates.banner):
+            banner.setProperty("place", "top")  # un peu d'air entre le bord de la fenêtre et le bandeau
+        self.gate = UpdateGate(self.updater)  # à la place de tout le reste, quand une mise à jour est obligatoire
+        self.locked = False
+        self._views = QStackedWidget()
+        self._views.addWidget(self.tabs)
+        self._views.addWidget(self.gate)
+        self.setCentralWidget(self._views)
         self.setAcceptDrops(True)
+        self._guard = QTimer(self)  # un travail en cours n'est jamais coupé : l'écran attend qu'il se termine
+        self._guard.setSingleShot(True)
+        self._guard.setInterval(1500)
+        self._guard.timeout.connect(self._enforce)
 
         self.scenery.changed.connect(self._show_backdrop)
         self._show_backdrop()
@@ -120,6 +151,8 @@ class MainWindow(QMainWindow):
         self.replacements_tab.reframeRequested.connect(self._on_reframe)
         for actions in (self.replacements_tab.packs, self.share_tab.packs):
             actions.publishWanted.connect(self._on_publish)
+        self.pack_updates.sheetWanted.connect(self._on_sheet_wanted)
+        self.pack_updates.renewed.connect(self.community_tab.on_renewed)
         self.install_tab.requestSettings.connect(lambda: self.tabs.setCurrentWidget(self.settings_tab))
         self.install_tab.showAddons.connect(lambda: self.tabs.setCurrentWidget(self.addons_tab))
         self.replace_tab.requestSettings.connect(lambda: self.tabs.setCurrentWidget(self.settings_tab))
@@ -137,8 +170,11 @@ class MainWindow(QMainWindow):
         self.settings_tab.textSizeChosen.connect(self.choose_text_size)
         self.settings_tab.problemReported.connect(self.report_problem)
         self.settings_tab.restartWanted.connect(self.restart)
+        self.settings_tab.adminWanted.connect(self._on_admin)
         self.badge.opened.connect(self.search_update)
         self.updater.restarting.connect(self._on_restarting)
+        self.updater.changed.connect(self._enforce)
+        self.gate.leaveWanted.connect(self.close)
         ctx.settingsChanged.connect(self.refresh_environment)
         self._leaving = False
         self._place()
@@ -189,7 +225,13 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ ambiance
 
     def _show_backdrop(self) -> None:
-        self.tabs.backdrop.set_picture(self.scenery.picture, self.scenery.strength)
+        self.tabs.backdrop.set_picture(self.scenery.picture, self.scenery.strength, self.scenery.view(Place.PAGES))
+
+    def banner_frames(self) -> dict[Place, QSize]:
+        """Taille du bandeau de l'accueil et des pages, dans cette fenêtre. L'accueil, caché, n'a pas suivi un changement de taille."""
+        self.home_tab.resize(self.tabs.currentWidget().size())
+        self.home_tab.grab(QRect(0, 0, 1, 1))  # le met en page sans le montrer
+        return {Place.HOME: self.home_tab.hero.size(), Place.PAGES: self.tabs.backdrop.size()}
 
     def _on_music(self) -> None:
         self.tabs.setCurrentWidget(self.personalize_tab)
@@ -206,6 +248,7 @@ class MainWindow(QMainWindow):
 
     def startup(self) -> None:
         ctx = self.ctx
+        self._enforce()  # une version obligatoire déjà connue bloque aussi sans Internet
         ctx.log("info", f"{APP_NAME} {APP_VERSION}.")
         for warning in (ctx.settings_store.load_warning, ctx.store.load_warning):
             if warning:
@@ -246,10 +289,16 @@ class MainWindow(QMainWindow):
     def _after_detection(self) -> None:
         self.refresh_environment()
         start_job(self.ctx, startup_job(self.ctx.snapshot_settings(), self.ctx.store), self, on_done=self._on_recovery)
-        self.links.refresh()  # se lance dès que le démarrage est terminé
-        self.game.refresh()  # de même : la musique et les bannières sont dans les fichiers du jeu
-        self.sources.refresh()
         self.updater.check_if_due()
+        if not self.locked:
+            self._wake()
+
+    def _wake(self) -> None:
+        """Ce qui se lit en arrière-plan, dès que le démarrage est terminé."""
+        self.links.refresh()
+        self.game.refresh()  # la musique et les bannières sont dans les fichiers du jeu
+        self.sources.refresh()
+        self.pack_updates.check()
 
     def _on_recovery(self, found: Recovery) -> None:
         if found.messages:
@@ -265,6 +314,11 @@ class MainWindow(QMainWindow):
                 "warn", tr("Le jeu affiche « ERROR » à la place de {0}. Fermez Shinri Trial s'il est ouvert, puis cliquez sur « Réparer ».", _names(found.repairs.left)),
                 tr("Voir"), self._see_repairs, tr("Fermer"), self.repairs.hide,
             )
+        if found.withdrawn or found.adjusted:
+            self.ctx.replacementsChanged.emit()
+            self.ctx.historyChanged.emit()
+            if self.repairs.isHidden():
+                self.repairs.show_message("info", "\n".join(_fair_news(found)), tr("Fermer"), self.repairs.hide)
 
     def _see_repairs(self) -> None:
         self.repairs.hide()
@@ -323,6 +377,14 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentWidget(self.community_tab)
         self.community_tab.send(dialog)
 
+    def _on_admin(self) -> None:
+        self.tabs.setCurrentWidget(self.community_tab)
+        self.community_tab.administer()
+
+    def _on_sheet_wanted(self, pack_id: str) -> None:
+        self.tabs.setCurrentWidget(self.community_tab)
+        self.community_tab.show_pack(pack_id)
+
     def open_pack(self, path: Path) -> None:
         """Pack ouvert depuis l'Explorateur, ou déposé dans la fenêtre."""
         self.tabs.setCurrentWidget(self.share_tab)
@@ -330,7 +392,7 @@ class MainWindow(QMainWindow):
 
     def open_when_ready(self, path: Path) -> None:
         """Attend la fin du démarrage (détection de Steam et du jeu)."""
-        if self.ctx.busy or self.isHidden():
+        if self.ctx.busy or self.isHidden() or self.locked:
             QTimer.singleShot(150, lambda: self.open_when_ready(path))
         else:
             self.open_pack(path)
@@ -344,12 +406,12 @@ class MainWindow(QMainWindow):
             self.open_when_ready(path)
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
-        if self._dropped_pack(event) is not None:
+        if self._dropped_pack(event) is not None and not self.locked:
             event.acceptProposedAction()
 
     def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
         path = self._dropped_pack(event)
-        if path is not None and not self.ctx.busy:
+        if path is not None and not self.ctx.busy and not self.locked:
             event.acceptProposedAction()
             self.open_pack(path)
 
@@ -429,6 +491,50 @@ class MainWindow(QMainWindow):
             self.updater.check()
         UpdateDialog(self.updater, self.pending_count, self).exec()
 
+    def _enforce(self) -> None:
+        """Une version obligatoire est sortie, ou rien n'a pu être vérifié depuis trop longtemps : il ne reste que l'écran de mise à jour."""
+        self._guard.stop()
+        updater = self.updater
+        if not updater.lock:
+            if self.locked:
+                self._unlock()
+            elif updater.soon_locked and self.news.isHidden():
+                self.news.show_message(
+                    "warn", tr(
+                        "Le logiciel n'a pas pu vérifier ses mises à jour depuis {0} {0|jour|jours}. Sans connexion à Internet, il se bloquera "
+                        "dans {1} {1|jour|jours}.", updater.memory.days(), updater.memory.days_left(),
+                    ), tr("Vérifier à nouveau"), self._check_again, tr("Fermer"), self.news.hide,
+                )
+        elif not self.locked:
+            if self.ctx.busy or self.pending_count() or QApplication.activeModalWidget() is not None:
+                self._guard.start()
+                if self.pending_count() and updater.release is not None:
+                    self.news.show_message(
+                        "warn", tr(
+                            "La version {0} est obligatoire. Appliquez ou retirez vos modifications en attente : le logiciel demandera ensuite "
+                            "la mise à jour.", updater.release.label,
+                        ), tr("Voir la mise à jour"), self.search_update,
+                    )
+                return
+            self._lock()
+
+    def _lock(self) -> None:
+        self.locked = True
+        self.pack_updates.stop()
+        self.music.hush(LOCKED)
+        self._views.setCurrentWidget(self.gate)
+        self.gate.focus()
+
+    def _unlock(self) -> None:
+        self.locked = False
+        self._views.setCurrentWidget(self.tabs)
+        self.music.hush(LOCKED, False)
+        self._wake()
+
+    def _check_again(self) -> None:
+        self.news.hide()
+        self.updater.check()
+
     def announce_update(self, previous: str) -> None:
         self.news.show_message(
             "ok",
@@ -441,11 +547,9 @@ class MainWindow(QMainWindow):
         )
 
     def announce_failed_update(self) -> None:
-        self.news.show_message(
-            "err",
-            tr("La mise à jour n'a pas pu être installée : la version {0} a été conservée. Réessayez plus tard.", APP_VERSION),
-            tr("Fermer"), self.news.hide,
-        )
+        text = tr("La mise à jour n'a pas pu être installée : la version {0} a été conservée. Réessayez plus tard.", APP_VERSION)
+        self.news.show_message("err", text, tr("Fermer"), self.news.hide)
+        self.gate.show_problem(text)  # avec le lien direct, si cette mise à jour est obligatoire
 
     def _on_restarting(self) -> None:
         """La nouvelle version attend la fermeture de celle-ci pour prendre sa place."""
@@ -497,7 +601,7 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
         self.ctx.remember(window=bytes(self.saveGeometry().toBase64().data()).decode())
-        stop_background(self.ctx)  # simples lectures : on les arrête sans rien demander
         self.music.close()
+        stop_all(self.ctx)  # simples lectures : on les arrête sans rien demander
         self.ctx.flush()
         event.accept()

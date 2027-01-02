@@ -4,6 +4,10 @@ Une nouvelle version n'est installée que si le fichier reçu est complet, ident
 fournie par GitHub) et contient bien la version annoncée de ce logiciel. Jusque-là, rien n'est modifié : en cas d'échec,
 la version actuelle continue de fonctionner. Les réglages, l'historique et les remplacements sont rangés ailleurs
 (``%LOCALAPPDATA%`` et dossier du jeu) : une mise à jour n'y touche pas.
+
+L'auteur peut rendre une version obligatoire, d'une ligne dans sa description (``REQUIRED_MARK``). Les logiciels plus anciens ne
+proposent alors plus que la mise à jour. ``UpdateMemory`` s'en souvient sans Internet, et retient la date de la dernière réponse de
+GitHub : sans nouvelle pendant ``GRACE``, le logiciel se bloque jusqu'à la prochaine vérification.
 """
 
 from __future__ import annotations
@@ -11,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -27,13 +32,18 @@ from urllib.parse import urlsplit
 from ..constants import APP_NAME, APP_VERSION, UPDATE_REPOSITORY
 from ..i18n import tr
 from .errors import NetworkError, SamError
-from .safefs import describe_oserror
+from .safefs import atomic_write_json, describe_oserror
 
 log = logging.getLogger("sam.updates")
 
 RELEASES_URL = "https://api.github.com/repos/{}/releases?per_page=20"
 PAGE_URL = "https://github.com/{}/releases"
+SETUP_NAME = "ShinriAddonManager-Setup.exe"
+LATEST_SETUP = "https://github.com/{}/releases/latest/download/" + SETUP_NAME  # toujours celui de la dernière version
 MAX_PACKAGE = 300 * 1024 * 1024
+REQUIRED_MARK = "<!-- obligatoire -->"  # ligne à mettre dans la description d'une version ; GitHub ne la montre pas
+DAY = 86400
+GRACE, WARNED = 7 * DAY, 5 * DAY  # sans réponse de GitHub : le logiciel prévient, puis se bloque
 UNINSTALLER = "Desinstaller.exe"
 OLD_SUFFIX, NEW_SUFFIX = ".ancien", ".nouveau"
 AFTER_UPDATE = "--apres-maj"  # suivi de la version précédente
@@ -45,6 +55,8 @@ _VERSION = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?")
 _FILE_NAME = re.compile(r"[\w][\w .()+-]*\.exe", re.IGNORECASE)
 _FIXED_INFO = struct.Struct("<6I")  # signature, format, version du fichier (2), version du produit (2)
 _FIXED_MARK = struct.pack("<I", 0xFEEF04BD)
+_REQUIRED = re.compile(r"^[^\w\n]*(?:mise à jour )?obligatoire[^\w\n]*$", re.IGNORECASE | re.MULTILINE)  # seule sur sa ligne
+_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 
 Version = tuple[int, int, int]
 
@@ -101,6 +113,7 @@ class Release:
     test: bool  # publiée pour essai, pas encore proposée à tout le monde
     installer: Package | None = None
     portable: Package | None = None
+    mandatory: bool = False  # l'auteur la demande à tout le monde
 
     @property
     def label(self) -> str:
@@ -136,9 +149,10 @@ def parse_releases(text: str) -> list[Release]:
         packages = [p for p in (_package(a) for a in item.get("assets") or () if isinstance(a, dict)) if p is not None]
         installer = next((p for p in packages if "setup" in p.name.lower()), None)
         portable = next((p for p in packages if p is not installer and "setup" not in p.name.lower()), None)
+        text = str(item.get("body") or "").replace("\r\n", "\n")
         found.append(Release(
-            version, str(item.get("body") or "").strip(), str(item.get("html_url") or ""), bool(item.get("prerelease")),
-            installer, portable,
+            version, _COMMENT.sub("", text).strip(), str(item.get("html_url") or ""), bool(item.get("prerelease")),
+            installer, portable, bool(_REQUIRED.search(text)),
         ))
     return sorted(found, key=lambda r: r.version, reverse=True)
 
@@ -149,9 +163,100 @@ def newest(releases: Iterable[Release], *, tests: bool, current: str = APP_VERSI
     return next((r for r in releases if r.version > mine and (tests or not r.test)), None)
 
 
+def required(releases: Iterable[Release], *, current: str = APP_VERSION) -> Release | None:
+    """Version à installer pour pouvoir continuer : la plus récente, si l'une de celles sorties depuis est obligatoire.
+
+    Une version d'essai n'oblige personne. Une version sans installateur non plus : personne ne pourrait l'installer."""
+    mine = parse_version(current) or (0, 0, 0)
+    newer = [r for r in releases if r.version > mine and not r.test and r.installer is not None]
+    return max(newer, key=lambda r: r.version) if any(r.mandatory for r in newer) else None
+
+
+def direct_link(repository: str, release: Release | None) -> str:
+    """Adresse de l'installateur, à ouvrir dans un navigateur quand le logiciel n'arrive pas à le télécharger."""
+    if release is not None and release.installer is not None:
+        return release.installer.url
+    return LATEST_SETUP.format(repository) if repository else ""
+
+
+class UpdateMemory:
+    """Ce que GitHub a répondu la dernière fois, gardé pour les ouvertures sans Internet."""
+
+    def __init__(self, path: Path, *, current: str = APP_VERSION, now: float | None = None) -> None:
+        self._path, self._current = path, current
+        self.checked = time.time() if now is None else now  # première ouverture : les sept jours commencent
+        self.heard = False  # GitHub a déjà répondu à cette version du logiciel
+        self.offered = False  # une version plus récente attend : elle est proposée à chaque ouverture
+        self.required: Release | None = None
+        self._read()
+
+    def _read(self) -> None:
+        try:
+            data = json.loads(self._path.read_text("utf-8"))
+        except (OSError, ValueError):
+            data = None
+        if not isinstance(data, dict):
+            self._write()
+            return
+        kept, checked = data.get("obligatoire"), data.get("verifie")
+        if isinstance(kept, dict):
+            self.required = required(parse_releases(json.dumps([kept])), current=self._current)
+        self.offered = data.get("proposee") is True
+        # une version qui vient d'être installée repart de zéro ; une date à venir vient d'une horloge mal réglée
+        if data.get("logiciel") == self._current and isinstance(checked, (int, float)) and checked <= self.checked:
+            self.checked, self.heard = float(checked), data.get("repondu") is True
+        else:
+            self._write()
+
+    def _write(self) -> None:
+        data = {
+            "logiciel": self._current, "verifie": int(self.checked), "repondu": self.heard, "proposee": self.offered,
+            "obligatoire": _told(self.required),
+        }
+        try:
+            atomic_write_json(self._path, data)
+        except OSError as exc:
+            log.warning("Réponse de GitHub non retenue : %s", exc)
+
+    def note(self, releases: list[Release], *, now: float | None = None) -> None:
+        """GitHub a répondu. Une version qui n'est plus obligatoire ne bloque plus personne."""
+        self.checked, self.heard = time.time() if now is None else now, True
+        self.required = required(releases, current=self._current)
+        self.offered = newest(releases, tests=True, current=self._current) is not None
+        self._write()
+
+    def age(self, now: float | None = None) -> float:
+        """Temps passé, en secondes, depuis la dernière réponse."""
+        return max(0.0, (time.time() if now is None else now) - self.checked)
+
+    def days(self, now: float | None = None) -> int:
+        return int(self.age(now) // DAY)
+
+    def days_left(self, now: float | None = None) -> int:
+        """Jours avant le blocage, un jour commencé comptant pour un."""
+        return max(0, math.ceil((GRACE - self.age(now)) / DAY))
+
+    def expired(self, now: float | None = None) -> bool:
+        return self.age(now) > GRACE
+
+
+def _told(release: Release | None) -> dict | None:
+    """Une version, telle que GitHub la décrirait : elle sera relue avec les mêmes contrôles."""
+    if release is None:
+        return None
+    packages = [p for p in (release.installer, release.portable) if p is not None]
+    return {
+        "tag_name": f"v{release.label}", "html_url": release.page, "body": f"{release.notes}\n\n{REQUIRED_MARK}" if release.mandatory else release.notes,
+        "assets": [{"name": p.name, "browser_download_url": p.url, "size": p.size, "digest": f"sha256:{p.sha256}"} for p in packages],
+    }
+
+
+GONE = (404, 410, 451)  # GitHub répond, mais ce dépôt n'existe pas, a été supprimé, ou n'est plus public
+
+
 def explain(error: NetworkError) -> str:
     """Raison d'une recherche infructueuse, en clair."""
-    if error.status == 404:
+    if error.status in GONE:
         return tr("L'adresse des mises à jour n'existe pas, ou n'est pas publique.")
     if error.status in (403, 429):
         return tr("GitHub limite le nombre de recherches. Réessayez dans une heure.")

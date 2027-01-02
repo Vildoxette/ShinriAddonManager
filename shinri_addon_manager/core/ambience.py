@@ -13,9 +13,11 @@ from pathlib import Path
 
 from ..i18n import phrase, tr
 from .content import Content, file_exists
+from .folder_names import FOLDERS, folder_name
 from .game_files import GameFiles
 from .resources import is_picture, is_sound, natural
 from .safefs import atomic_write_json
+from .sound_names import spoken
 
 MENU = "materials/st/menu/background.png"  # fond du menu de Shinri Trial, posé dans le dossier du jeu
 DEFAULT_TRACK = "sound/dro/bgm/shared/wonderful_dead001.mp3"
@@ -25,10 +27,6 @@ _MENUS = ((MENU, phrase("Menu de Shinri Trial")), ("materials/dro/sprites/main_m
 # Bannières que les joueurs affichent sur leur profil. La version HD l'emporte quand elle existe.
 _BANNERS = ("materials/dro/sprites/user_decoration/banner_hd", "materials/dro/sprites/user_decoration/banner")
 _MUSIC = "sound/dro/bgm"
-_SERIES = {
-    "shared": phrase("Pour toutes les parties"), "dr 1": "Danganronpa 1", "dr 2": "Danganronpa 2", "dr 3": "Danganronpa 3",
-    "dr v3": "Danganronpa V3", "dr ae": "Danganronpa Another Episode", "dr 0": "Danganronpa Zero", "dr s": "Danganronpa S",
-}
 
 
 @dataclass(frozen=True)
@@ -44,12 +42,6 @@ class Track:
     group: str  # jeu d'où elle vient, et moment où on l'entend
 
 
-def spoken(name: str) -> str:
-    """« wonderful_dead001 » → « Wonderful Dead 001 »."""
-    words = re.sub(r"(?<=[a-zA-Z])(?=\d)|(?<=\d)(?=[a-zA-Z])", " ", re.sub(r"[_\-.\s]+", " ", name)).split()
-    return " ".join(word if word.isdigit() else word[0].upper() + word[1:] for word in words)
-
-
 def banners(game: GameFiles | None, garrysmod: Path | None) -> list[Banner]:
     """Toutes les bannières trouvées sur ce PC : le menu d'abord, puis celles du jeu."""
     found = [Banner(path, tr(title)) for path, title in _MENUS if source_of(path, game, garrysmod) is not None]
@@ -63,17 +55,30 @@ def banners(game: GameFiles | None, garrysmod: Path | None) -> list[Banner]:
 
 def tracks(game: GameFiles | None) -> list[Track]:
     """Toutes les musiques d'ambiance du jeu, celle par défaut d'abord dans son groupe."""
-    found = []
-    for path in game.under(_MUSIC) if game is not None else ():
+    if game is None:
+        return []
+    if _MUSIC not in game.lists:
+        game.lists[_MUSIC] = _sorted_tracks(game)
+    return game.lists[_MUSIC]
+
+
+def _sorted_tracks(game: GameFiles) -> list[Track]:
+    found, groups = [], {}
+    for path in game.under(_MUSIC):
         if is_sound(path):
-            folders = path.removeprefix(f"{_MUSIC}/").split("/")[:-1]
-            found.append(Track(path, spoken(path.rpartition("/")[2].rpartition(".")[0]), " · ".join(map(_folder_name, folders))))
-    return sorted(found, key=lambda t: (not t.path.startswith(f"{_MUSIC}/shared/"), natural(t.group), natural(t.title), t.path))
+            folder, _slash, name = path.removeprefix(f"{_MUSIC}/").rpartition("/")
+            if folder not in groups:
+                label = " · ".join(map(_folder_name, folder.split("/") if folder else ()))
+                groups[folder] = label, natural(label)
+            label, order = groups[folder]
+            title = spoken(name.rpartition(".")[0])
+            found.append(((folder.split("/")[0] != "shared", order, natural(title), path), Track(path, title, label)))
+    return [track for _order, track in sorted(found, key=lambda one: one[0])]
 
 
 def _folder_name(folder: str) -> str:
     plain = re.sub(r"[_\-\s]+", " ", folder)
-    return tr(_SERIES[plain]) if plain in _SERIES else spoken(folder)
+    return folder_name(plain) if plain in FOLDERS else spoken(folder)
 
 
 def track_for(path: str, found: list[Track]) -> Track | None:

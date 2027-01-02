@@ -234,9 +234,12 @@ def test_share_by_code_then_paste_it(screen, tmp_path):
     screen.window.home_tab.enter_code.click()
     assert pump(screen.qapp, lambda: not screen.answers)
     screen.settle()
-    assert set(screen.active) == {kit.VOICE} and page.installed[0].title == "Voix de Yuma"
+    assert set(screen.active) == {kit.VOICE}
     desk = screen.window.share_tab
     assert screen.window.tabs.currentWidget() is desk and "appliqué" in desk.banner.label.text() and desk.btn_packs.text() == "1 pack installé"
+    screen.window.tabs.setCurrentWidget(page)  # cette page ne se remplit que quand on la voit
+    assert page.installed[0].title == "Voix de Yuma"
+    screen.window.tabs.setCurrentWidget(desk)
     screen.answers = [lambda dialog: dialog.edit.setPlainText(codes[0][:-4]) or True]
     desk.btn_code.click()
     screen.settle()
@@ -290,6 +293,7 @@ def test_make_a_collection_without_publishing(screen, pack, tmp_path, monkeypatc
     assert pump(screen.qapp, lambda: not screen.answers)
     screen.settle()
     assert "Collection « Mes packs »" in screen.window.share_tab.banner.label.text() and set(screen.active) == {kit.MUSIC, kit.PANEL}
+    screen.window.tabs.setCurrentWidget(page)
     assert {p.collection_title for p in page.installed} == {"Mes packs"} and len(page.installed) == 2
 
 

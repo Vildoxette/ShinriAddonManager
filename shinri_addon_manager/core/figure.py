@@ -23,7 +23,13 @@ WORK_HEIGHT = 512  # hauteur à laquelle on examine le personnage
 _LEAST = 40
 SOLID = 128  # opacité à partir de laquelle un point fait partie du personnage
 _WHOLE = 5.2  # nombre de têtes à partir duquel un personnage est forcément entier, ou presque
+_HUMAN = 4.2, 9.5  # hauteur d'un humain, en têtes. En deçà : une mascotte, ou une coiffure prise pour la tête ; au-delà : une oreille, un poing levé
 EYES = 0.65  # hauteur des yeux entre le sommet de la tête (0) et le menton (1)
+
+
+def likely_human(heads: float) -> bool:
+    """Un personnage haut d'autant de têtes peut être un humain."""
+    return _HUMAN[0] <= heads <= _HUMAN[1]
 
 
 @dataclass(frozen=True)
@@ -52,11 +58,24 @@ class Figure:
     head: Head
     top: float = 0.0  # haut du personnage, chapeau compris, mais sans ce qui est fin
     hat: float = 0.0  # chapeau : hauteur de la tête coiffée. Celle de la tête, estimée d'après le visage, est moins précise
+    centre: float = 0.0  # milieu de la silhouette : lui, on le trouve toujours
+    seen: bool = False  # un visage a confirmé la tête
 
     @property
     def tall(self) -> float:
         """Du sommet de la tête au bas du personnage."""
         return self.floor - self.head.crown
+
+    @property
+    def outline(self) -> float:
+        """Hauteur de la silhouette entière, chapeau et oreilles compris."""
+        return self.floor - self.top
+
+    @property
+    def human(self) -> bool:
+        """La tête trouvée a la taille de celle d'un humain. Sinon, mieux vaut ne pas s'y fier et comparer les silhouettes."""
+        heads = self.tall / max(self.head.size, 0.01)
+        return bool(heads <= _HUMAN[1] if self.cut else likely_human(heads))
 
     def scaled(self, size: tuple[int, int]) -> "Figure":
         """Les mêmes repères, pour une version de l'image d'une autre taille."""
@@ -66,7 +85,7 @@ class Figure:
         return Figure(
             size, (round(left * across), round(top * down), round(right * across), round(bottom * down)),
             self.floor * down, self.cut, Head(head.crown * down, head.chin * down, head.middle * across), self.top * down,
-            self.hat * down,
+            self.hat * down, self.centre * across, self.seen,
         )
 
 
@@ -93,7 +112,7 @@ def find_figure(image: QImage) -> Figure | None:
     return Figure(
         (width, height), (left, top, right, bottom), top + figure.floor * down, figure.cut,
         Head(top + head.crown * down, top + head.chin * down, left + head.middle * across), top + figure.top * down,
-        figure.hat * down,
+        figure.hat * down, left + figure.centre * across, figure.seen,
     )
 
 
@@ -102,7 +121,7 @@ def _examine(pixels: np.ndarray) -> Figure:
     height, width = pixels.shape[:2]
     solid = pixels[..., 3] >= SOLID
     if height < _LEAST:  # trop petite pour y reconnaître quoi que ce soit : proportions habituelles
-        return Figure((width, height), (0, 0, width, height), float(height), False, Head(0.0, height / 6, width / 2))
+        return Figure((width, height), (0, 0, width, height), float(height), False, Head(0.0, height / 6, width / 2), centre=width / 2)
     radius = max(1, round(height * 0.012))
     margin = radius + 1
     thick = opened(np.pad(solid, margin), radius)[margin:-margin, margin:-margin]
@@ -113,12 +132,13 @@ def _examine(pixels: np.ndarray) -> Figure:
     head = _head(body)
     top = float(np.nonzero(body.any(1))[0][0])
     floor, cut = _bottom(solid, body, head)
-    bare = _bare_head(pixels, solid, body, head, floor)
+    bare, seen = _bare_head(pixels, solid, body, head, floor)
     hat = 0.0
     if bare is not None and floor - bare.crown < 8.5 * bare.size:  # personne n'a la tête plus petite que cela
         hat, head = max(bare.chin, head.chin) - head.crown, bare
         floor, cut = _bottom(solid, body, head)
-    return Figure((width, height), (0, 0, width, height), floor, cut, head, top, hat)
+    centre = float(np.average(np.arange(width) + 0.5, weights=body.sum(0)))
+    return Figure((width, height), (0, 0, width, height), floor, cut, head, top, hat, centre, seen)
 
 
 # --------------------------------------------------------------------------- silhouette
@@ -147,9 +167,24 @@ def _runs(row: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _head(body: np.ndarray) -> Head:
-    """La première masse large en partant du haut, suivie jusqu'au cou."""
+    """La première masse large en partant du haut. Bien trop petite pour ce corps, c'est une oreille ou un poing levé : la tête est la suivante."""
+    height, least = len(body), max(3.0, len(body) * 0.085)
+    bottom = float(np.nonzero(body.any(1))[0][-1]) + 1
+    first = None
+    for _turn in range(5):
+        head, breadth = _mass(body, least)
+        first = first or head
+        if (bottom - head.crown) / head.size <= _HUMAN[1]:
+            return head
+        least = 1.25 * max(breadth, least)
+        if least > 0.5 * height:
+            break
+    return first
+
+
+def _mass(body: np.ndarray, least: float) -> tuple[Head, float]:
+    """(première masse d'au moins cette largeur, suivie jusqu'au cou ; sa largeur)."""
     height = len(body)
-    least = max(3, height * 0.085)
     first, track = None, []
     for y in range(height):
         starts, ends = _runs(body[y])
@@ -173,7 +208,7 @@ def _head(body: np.ndarray) -> Head:
         rows, columns = np.nonzero(body.any(1))[0], np.nonzero(body.any(0))[0]
         top, bottom = int(rows[0]), int(rows[-1]) + 1
         side = min(bottom - top, int(columns[-1]) + 1 - int(columns[0]))
-        return Head(top, top + side, (columns[0] + columns[-1] + 1) / 2)
+        return Head(top, top + side, (columns[0] + columns[-1] + 1) / 2), float(side)
     edges = np.array(track, np.float32)
     spans = edges[:, 1] - edges[:, 0]
     breadth, y = float(spans[0]), 0
@@ -185,7 +220,7 @@ def _head(body: np.ndarray) -> Head:
         chin = min(float(breadth), len(spans) - 1.0)
     upper = slice(round(chin * 0.25), max(round(chin * 0.25) + 1, round(chin * 0.9)))
     middle = float(np.median(edges[upper].mean(1)))
-    return Head(float(first), first + max(chin, 2.0), middle)
+    return Head(float(first), first + max(chin, 2.0), middle), float(breadth)
 
 
 def _neck(spans: np.ndarray, breadth: float) -> float | None:
@@ -245,8 +280,9 @@ _TALL = 1.17  # au-delà, ce que l'on a pris pour la tête est trop haut pour ce
 _EYES, _CHIN = 0.42, 0.72  # hauteur des yeux et du menton dans le carré qui encadre un visage
 
 
-def _bare_head(pixels: np.ndarray, solid: np.ndarray, body: np.ndarray, head: Head, floor: float) -> Head | None:
-    """La tête sous un chapeau ou une coiffure démesurée, d'après son visage. None si la silhouette a déjà la bonne taille."""
+def _bare_head(pixels: np.ndarray, solid: np.ndarray, body: np.ndarray, head: Head, floor: float) -> tuple[Head | None, bool]:
+    """(la tête sous un chapeau ou une coiffure démesurée, d'après son visage ; vrai si un visage a été vu). None si la silhouette a
+    déjà la bonne taille."""
     size, middle = head.size, head.middle
     centres = (middle - 0.7 * size, head.crown + 0.2 * size, middle + 0.7 * size, min(0.75 * len(body), head.crown + 1.9 * size))
     spots = find_faces(pixels, centres, 0.35 * size, 1.4 * size)
@@ -259,13 +295,13 @@ def _bare_head(pixels: np.ndarray, solid: np.ndarray, body: np.ndarray, head: He
             real = (real * across) ** 0.5
         below = eyes > head.chin and face.votes >= _CLEAR and face.side > 0.85 * size  # la silhouette s'est arrêtée au chapeau
         if size < _TALL * real and not below:
-            return None
+            return None, True
         chin = head.chin if 0.55 < (head.chin - face.top) / face.side < 0.95 else face.top + _CHIN * face.side
-        return Head(chin - real, chin, centre)
+        return Head(chin - real, chin, centre), True
     seen = _face(pixels, solid, body)  # visage trop simple ou trop caché : on se fie à la couleur de la peau
     if seen is None or not _under_hat(head, seen, floor - head.crown):
-        return None
-    return Head(seen.chin - 1.4 * seen.size, seen.chin, seen.middle)
+        return None, seen is not None
+    return Head(seen.chin - 1.4 * seen.size, seen.chin, seen.middle), True
 
 
 def _across(body: np.ndarray, y: float, x: float) -> float:

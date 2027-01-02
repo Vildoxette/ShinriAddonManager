@@ -142,6 +142,11 @@ class SpriteFolder:
         """Nom affiché : inutile de numéroter un visuel d'interruption unique."""
         return Group.INTERRUPTION.label if slot.kind == "ct_argue" and len(self.interruptions) < 2 else slot.label
 
+    def copy_name(self, slot: Slot) -> str:
+        """Nom d'une copie de cette image : lisible pour le joueur, et reconnu quand il la remet (voir ``name_slots``)."""
+        name = slot.kind if slot.kind == "ct_objection" else f"{slot.kind}_{slot.index}"
+        return f"{self.title(slot)} - {name}"
+
     def file_for(self, slot: Slot) -> str:
         """Fichier à écrire pour ce rôle : celui du jeu, ou un nouveau si le personnage n'en a pas."""
         name = slot.kind if slot.kind == "ct_objection" else f"{slot.kind}_{slot.index}"
@@ -231,13 +236,14 @@ def guess_numbers(names: list[str]) -> list[int | None]:
 
 
 def name_slots(names: list[str]) -> list[tuple[Slot | None, bool]]:
-    """Rôle de chaque image d'après son nom : celui du jeu (« ct_argue_1.png »), ou un simple numéro (« kotoko 3.png »).
+    """Rôle de chaque image d'après son nom : celui du jeu (« ct_argue_1.png », ou « Interruption - ct_argue_1.png » pour un original
+    enregistré par le logiciel), ou un simple numéro (« kotoko 3.png »).
 
     Le booléen est vrai si le nom est celui du jeu : ce n'est alors pas une supposition.
     """
     exact: dict[str, Slot] = {}
     for name in names:
-        match = _GAME_NAME.match(name.rsplit("/", 1)[-1].lower().rsplit(".", 1)[0].replace(" ", "_"))
+        match = _GAME_NAME.match(name.rsplit("/", 1)[-1].lower().rsplit(".", 1)[0].rsplit(" - ", 1)[-1].replace(" ", "_"))
         if match:
             exact[name] = Slot(match[1], max(1, int(match[2] or 1)) if match[1] in _NUMBERED | _LISTED else 1)
     rest = [name for name in names if name not in exact]

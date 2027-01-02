@@ -82,7 +82,7 @@ def test_each_kind_leaves_and_comes_back_untouched(player):
     before = contents(player.addons)
     targets = {
         "Yuma (Kotoko Utsugi)": Target((player.folder(Layer.MODEL),)), "Sprites de Kotoko Utsugi": Target((player.folder(Layer.SPRITES),)),
-        "Contre-interrogatoire kaguya": Target(paths=(kit.MUSIC,)),
+        "Rebuttal Kaguya": Target(paths=(kit.MUSIC,)),
     }
     for name, target in targets.items():
         (saved,) = player.off(target).off
@@ -194,7 +194,7 @@ def test_what_is_restored_waits_in_the_trash(player):
     jobs = {
         "Yuma (Kotoko Utsugi)": restore_job(player.pc.shop, kit.KOTOKO, model=[BASE]),
         "Sprites de Kotoko Utsugi": restore_job(player.pc.shop, kit.KOTOKO, sprites=(BASE, None)),
-        "Contre-interrogatoire kaguya": restore_resources_job(player.pc.shop, [kit.MUSIC]),
+        "Rebuttal Kaguya": restore_resources_job(player.pc.shop, [kit.MUSIC]),
     }
     for name, job in jobs.items():
         done = player.pc.run(job)
@@ -241,7 +241,7 @@ def test_the_trash_keeps_things_for_a_month(player):
     old.write_text(json.dumps({"saved_at": "2026-01-01T10:00:00+01:00"}), encoding="utf-8")
     (folder / "abandon.nouveau").mkdir()
     Trash(player.data).tidy(player.addons)
-    assert len(trash(player)) == 1 and trash(player)[0].startswith("Contre-interrogatoire") and len(list(folder.iterdir())) == 1
+    assert len(trash(player)) == 1 and trash(player)[0].startswith("Rebuttal Kaguya") and len(list(folder.iterdir())) == 1
     # Une fiche abîmée ne condamne pas son contenu
     (left,) = folder.iterdir()
     (left / module.CARD).write_text("{", encoding="utf-8")

@@ -81,13 +81,14 @@ class GameWatcher(QObject):
         self.failed.emit(message)
 
     def _on_read(self, result: tuple[object, Catalog] | None) -> None:
+        changed = result is not None and self.catalog is not result[1]
+        if result is not None:
+            self._ctx.catalog = result  # avant la suite : elle ne relira rien si les fichiers n'ont pas changé
         if self._again:
             self._again = False
             self.refresh()
         if result is None:
             return
-        changed = self._ctx.catalog is None or self._ctx.catalog[1] is not result[1]
-        self._ctx.catalog = result
         if changed or self._lost:  # sinon les pages ouvertes se redessineraient pour rien, et perdraient leur message
             self._lost = False
             self.loaded.emit(result[1])

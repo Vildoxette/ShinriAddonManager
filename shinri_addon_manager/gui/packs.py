@@ -123,13 +123,14 @@ class PackActions(QObject):
         self._bar.run(review_job(self.shop, received), lambda found: self._show(found, heading, collection), self._on_failed)
 
     def _show(self, received: list[Received], heading: Heading | None, collection: tuple[str, str]) -> None:
-        dialog = ReviewDialog(received, heading, self._host)
+        dialog = ReviewDialog(self._ctx, self.shop, received, heading, self._host)
         dialog.recheck.connect(lambda: self._recheck(dialog))
         accepted, chosen = self._run_dialog(dialog), dialog.selection
         dialog.deleteLater()
         if accepted and chosen:
             published = [one.published for one, _items in chosen if one.published]
-            self._bar.run(apply_job(self.shop, chosen, collection), lambda text: self._on_done(text, published), self._on_failed)
+            siblings = [one.published for one in dialog.received if one.published and one.review is not None] if collection[0] else []
+            self._bar.run(apply_job(self.shop, chosen, collection, siblings), lambda text: self._on_done(text, published), self._on_failed)
 
     def _recheck(self, dialog: ReviewDialog) -> None:
         self._bar.run(

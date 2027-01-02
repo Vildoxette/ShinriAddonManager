@@ -152,8 +152,11 @@ class Pc:
 
 @pytest.fixture
 def creator(tmp_path) -> Pc:
+    return furnished(Pc(tmp_path / "auteur"))
+
+
+def furnished(pc: Pc) -> Pc:
     """PC de l'auteur : un modèle, quatre images et deux sons remplacés."""
-    pc = Pc(tmp_path / "auteur")
     pc.model()
     pc.sprites({
         FIRST: pc.own(SPRITES_ADDON, "materials/perso/ct_sprite_1.vtf"),
@@ -250,7 +253,7 @@ def test_removing_a_pack_brings_the_previous_setup_back(creator, tmp_path):
     before = friend.seen()
     review = friend.review(path)
     currents = {i.title: i.current for i in review.items if i.current}
-    assert set(currents) == {"Expression 2", "Contre-interrogatoire kaguya (Musiques › dr 1 › class trial crossdebate)"}
+    assert set(currents) == {"Expression 2", "Rebuttal Kaguya (Musiques › Danganronpa 1 › Débat croisé)"}
     assert "perso.png" in currents["Expression 2"]
     friend.install(path)
     assert friend.seen() != before and friend.review(path).installed.title == "Yuma complet"

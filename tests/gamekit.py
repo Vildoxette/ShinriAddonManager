@@ -49,7 +49,7 @@ def make_mdl(spec: ModelSpec, name: str = "test.mdl") -> bytes:
     head = bytearray(HEADER)
     head[:4] = b"IDST"
     struct.pack_into("<ii", head, 4, 48, spec.checksum)
-    head[12:76] = name.encode().ljust(64, b"\0")
+    head[12:76] = name.encode()[:63].ljust(64, b"\0")
     body, texts = bytearray(), []  # textes : (position absolue du champ, base de l'adresse, texte)
 
     def table(count_at: int, rows: list[bytes]) -> int:
@@ -144,14 +144,27 @@ def make_vtf(width: int, height: int, colour: tuple[int, int, int, int], *, marg
         return inside and person((x - margin + 0.5) / across, (y - margin + 0.5) / down)
 
     rows = [b"".join(ink if seen(x, y) else bytes(4) for x in range(width)) for y in range(height)]
+    return _vtf(width, height, b"".join(rows))
+
+
+def _vtf(width: int, height: int, pixels: bytes, frames: int = 1) -> bytes:
+    """``pixels`` : bleu, vert, rouge, opacité ; une image après l'autre."""
     head = bytearray(80)
     head[:4] = b"VTF\0"
-    struct.pack_into("<iiiHHIHH", head, 4, 7, 2, 80, width, height, 0x2300, 1, 0)
+    struct.pack_into("<iiiHHIHH", head, 4, 7, 2, 80, width, height, 0x2300, frames, 0)
     struct.pack_into("<f", head, 48, 1.0)
     struct.pack_into("<i", head, 52, 12)  # BGRA8888
     struct.pack_into("<Bi", head, 56, 1, -1)
     struct.pack_into("<H", head, 63, 1)
-    return bytes(head) + b"".join(rows)
+    return bytes(head) + pixels
+
+
+def vtf_of(*images) -> bytes:  # noqa: ANN002
+    """Texture faite de cette image, ou animée s'il y en a plusieurs."""
+    from PySide6.QtGui import QImage
+
+    ready = [image.convertToFormat(QImage.Format.Format_ARGB32) for image in images]
+    return _vtf(ready[0].width(), ready[0].height(), b"".join(bytes(one.constBits()) for one in ready), len(ready))
 
 
 VMT = b'"VertexLitGeneric"\n{\n\t"$basetexture" "models/perso/corps"\n\t"$bumpmap" "models/perso/corps_n"\n}\n'
@@ -280,7 +293,6 @@ def png(
     margins: tuple[int, int, int, int] = (0, 0, 0, 0),
 ) -> bytes:
     """Dessin du joueur : un personnage de couleur, sur fond transparent ou blanc, plus d'éventuelles marges vides."""
-    from PySide6.QtCore import QBuffer, QByteArray, QIODevice
     from PySide6.QtGui import QColor, QImage
 
     left, top, right, bottom = margins
@@ -291,6 +303,12 @@ def png(
         for x in range(width // 4, width - width // 4):
             if person((x - width // 4 + 0.5) / across, (y - height // 8 + 0.5) / down):
                 image.setPixelColor(x + left, y + top, ink)
+    return png_of(image, suffix)
+
+
+def png_of(image, suffix: str = "PNG") -> bytes:  # noqa: ANN001
+    from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+
     data = QByteArray()
     buffer = QBuffer(data)
     buffer.open(QIODevice.OpenModeFlag.WriteOnly)
@@ -310,7 +328,8 @@ UI_PACKAGE = "2552662220"
 VOICE = "sound/dro/voice/autogames/dro_monokuma_broadcast_breaktime_1.mp3"
 VOICE_EN = "sound/dro/voice/en/autogames/st_monokuma_broadcast_breaktime_1.mp3"
 MUSIC = "sound/dro/bgm/dr_1/class_trial_crossdebate/rebuttal_kaguya.mp3"
-STEP = "sound/actions/search/search1.wav"
+TICK = "sound/clock/tick.wav"
+SHOT = "sound/weapons/bow/bow_fire.wav"  # bruit d'arme : ce qui le remplace garde sa durée et son volume
 CLICK = "sound/lobby/button_click.ogg"
 HUD = "materials/dro/sprites/hud2/stats/apple_icon.png"
 HUD_UHD = "materials/dro/sprites/hud2_uhd/stats/apple_icon.png"
@@ -338,7 +357,6 @@ def sound(
 
 def plate(width: int, height: int, colour: str, box: tuple[int, int, int, int] | None = None, suffix: str = "PNG") -> bytes:
     """Rectangle de couleur : toute l'image, ou seulement ``box`` (gauche, haut, droite, bas) sur fond transparent."""
-    from PySide6.QtCore import QBuffer, QByteArray, QIODevice
     from PySide6.QtGui import QColor, QImage, QPainter
 
     image = QImage(width, height, QImage.Format.Format_ARGB32)
@@ -347,18 +365,60 @@ def plate(width: int, height: int, colour: str, box: tuple[int, int, int, int] |
         painter = QPainter(image)
         painter.fillRect(box[0], box[1], box[2] - box[0], box[3] - box[1], QColor(colour))
         painter.end()
-    data = QByteArray()
-    buffer = QBuffer(data)
-    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-    image.save(buffer, suffix)
-    return bytes(data.data())
+    return png_of(image, suffix)
+
+
+FIRE = [f"sound/ambient/fire/{name}.wav" for name in ("fire_big_loop1", "fire_med_loop1", "fire_small_loop2", "fire_small1", "firebig")]
+BLAST = [f"sound/weapons/explode{number}.wav" for number in (3, 4, 5)]
+METAL = [f"sound/phx/epicmetal_hard{number}.wav" for number in (1, 2, 3)]  # danse « Pandemonium »
+UNUSED = "sound/ui/buttonclick.wav"
+
+
+def write_vpk(path: Path, files: dict[str, bytes], *, version: int = 2, inside: tuple[str, ...] = (), first: int = 0) -> None:
+    """Archive ``*_dir.vpk`` et son morceau ``_000``. ``inside`` : rangés à la suite de la table. ``first`` : octets de chaque fichier
+    rangés dans la table elle-même."""
+    import zlib
+
+    tree, part, after = bytearray(), bytearray(), bytearray()
+    groups: dict[str, dict[str, list[tuple[str, bytes]]]] = {}
+    for name, data in files.items():
+        folder, _, file = name.rpartition("/")
+        stem, _, suffix = file.rpartition(".")
+        groups.setdefault(suffix, {}).setdefault(folder, []).append((stem, data))
+    for suffix, folders in groups.items():
+        tree += suffix.encode() + b"\0"
+        for folder, entries in folders.items():
+            tree += folder.encode() + b"\0"
+            for stem, data in entries:
+                place, number = (after, 0x7FFF) if f"{folder}/{stem}.{suffix}" in inside else (part, 0)
+                tree += stem.encode() + b"\0" + struct.pack("<IHHIIH", zlib.crc32(data), min(first, len(data)), number, len(place), max(0, len(data) - first), 0xFFFF)
+                tree += data[:first]
+                place += data[first:]
+            tree += b"\0"
+        tree += b"\0"
+    tree += b"\0"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    head = struct.pack("<III", 0x55AA1234, version, len(tree)) + (struct.pack("<IIII", len(after), 0, 0, 0) if version == 2 else b"")
+    path.write_bytes(head + tree + after)
+    path.with_name(path.name.replace("_dir.vpk", "_000.vpk")).write_bytes(part)
+
+
+def install_base_sounds(steam: FakeSteam) -> None:
+    """Archives de Garry's Mod : le feu (en boucle) et les explosions de vFire, une danse, et un son que Shinri Trial n'utilise pas."""
+    from shinri_addon_manager.core.sounds import with_loop
+
+    fire = {path: with_loop(sound(0.5 + n / 10, channels=1, kind="WAV", level=0.05 + n / 20), 0) for n, path in enumerate(FIRE)}
+    blasts = {path: sound(0.3, kind="WAV", level=0.5) for path in (*BLAST, *METAL)}
+    write_vpk(steam.addons.parent.parent / "sourceengine" / "hl2_sound_misc_dir.vpk", fire | blasts | {
+        UNUSED: sound(0.2, channels=1, kind="WAV"), "materials/models/perso/corps.vmt": b"vmt",
+    }, inside=(FIRE[1], METAL[1]), first=40)
 
 
 def install_resources(steam: FakeSteam) -> None:
     """Ajoute des musiques, des sons et des images d'interface au contenu officiel de ce faux jeu."""
     steam.add_gma(SOUNDS_PACKAGE, {
-        VOICE: sound(0.4), VOICE_EN: sound(0.5), MUSIC: sound(1.0), STEP: sound(0.2, channels=1, kind="WAV", rate=22050),
-        CLICK: sound(0.2, kind="OGG", level=0.1),
+        VOICE: sound(0.4), VOICE_EN: sound(0.5), MUSIC: sound(1.0), TICK: sound(0.2, channels=1, kind="WAV", rate=22050),
+        CLICK: sound(0.2, kind="OGG", level=0.1), SHOT: sound(0.2, channels=1, kind="WAV", rate=22050),
     }, title="Sounds @ ST")
     steam.add_gma(UI_PACKAGE, {
         HUD: plate(40, 40, "#30c030", (10, 5, 30, 35)), HUD_UHD: plate(160, 160, "#30c030", (40, 20, 120, 140)),

@@ -203,7 +203,10 @@ class Segmenter:
         while time.monotonic() < end:
             ended = process.poll() is not None
             if path.is_file():
-                return np.fromfile(path, np.uint8)
+                try:
+                    return np.fromfile(path, np.uint8)
+                except PermissionError:  # le calcul vient tout juste de le poser, ou un antivirus le lit encore : on y revient
+                    ended = False
             if ended or (cancel is not None and cancel.cancelled):
                 return None
             time.sleep(0.02)

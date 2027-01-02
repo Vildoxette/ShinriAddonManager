@@ -3,12 +3,16 @@
 Le jeu attend un fichier du même nom que l'original : même format (MP3, OGG ou WAV), même fréquence, et un seul canal
 quand l'original n'en a qu'un (sinon le son ne viendrait plus d'un endroit précis de la salle). Un fichier déjà conforme
 est repris tel quel, sans perte. Les autres sont convertis avec la bibliothèque libre libsndfile.
+
+Un WAV tourne en boucle dans le jeu quand il contient un repère (bloc « cue » ou « smpl »). Le remplacement en reçoit un si l'original
+en a un, et perd les siens sinon : un repère oublié ferait tourner sans fin un son qui doit s'arrêter.
 """
 
 from __future__ import annotations
 
 import io
 import math
+import struct
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import TYPE_CHECKING, Callable
@@ -26,7 +30,8 @@ _FORMATS = {".mp3": ("MP3", "MPEG_LAYER_III"), ".ogg": ("OGG", "VORBIS"), ".wav"
 _BLOCK = 65536  # libsndfile ne supporte pas d'écrire un long OGG d'un seul coup
 _SILENCE = -60.0
 _LOUDEST = 0.97
-MAX_GAIN = 20.0
+MAX_GAIN = 20.0  # dB : au-delà, on n'amplifierait plus que du souffle
+MAX_CUT = 40.0  # dB : un morceau très fort à la place d'un son très discret, comme de petites flammes
 
 
 class UnreadableSoundError(SamError):
@@ -41,10 +46,13 @@ class SoundInfo:
     kind: str  # « MP3 », « OGG »…
     loudness: float  # volume moyen perçu, en dB ; -inf : silence
     peak: float
+    loop: float | None = None  # WAV : instant (s) où il reprend une fois fini ; None : il ne se joue qu'une fois
+    split: bool = False  # le jeu joue un canal de près, et l'autre de loin
 
     @property
     def summary(self) -> str:
-        return f"{duration(self.seconds)} · {self.kind} · {tr('mono') if self.channels == 1 else tr('stéréo')}"
+        kind = f"{duration(self.seconds)} · {self.kind} · {tr('mono') if self.channels == 1 else tr('stéréo')}"
+        return kind if self.loop is None else f"{kind} · {tr('en boucle')}"
 
 
 @dataclass(frozen=True)
@@ -84,9 +92,55 @@ def read_sound(data: bytes) -> Sound:
     if channels > 2:
         samples = np.stack([samples[:, ::2].mean(axis=1), samples[:, 1::2].mean(axis=1)], axis=1)
     samples = np.nan_to_num(samples, copy=False)
+    start = loop_of(data)
     return Sound(samples, SoundInfo(
         rate, samples.shape[1], len(samples) / rate, kind, loudness(samples, rate), float(np.abs(samples).max()),
+        None if start is None else min(start, len(samples) - 1) / rate,
     ))
+
+
+# --------------------------------------------------------------------------- boucles
+
+
+def _chunks(data: bytes) -> list[tuple[bytes, int, int]]:
+    """(nom, début, taille) de chaque bloc d'un WAV. Liste vide si ce n'en est pas un."""
+    found: list[tuple[bytes, int, int]] = []
+    if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        return found
+    at = 20
+    while at <= len(data):
+        size = min(struct.unpack_from("<I", data, at - 4)[0], len(data) - at)
+        found.append((data[at - 8 : at - 4], at, size))
+        at += size + (size & 1) + 8
+    return found
+
+
+def loop_of(data: bytes) -> int | None:
+    """Instant (en échantillons) où le jeu fait reprendre ce WAV une fois fini, lu dans ses repères comme le fait le moteur du jeu.
+    None : il ne se joue qu'une fois."""
+    start = None
+    for name, at, size in _chunks(data):
+        if name == b"cue " and size >= 4:  # le premier repère est le début de la boucle
+            start = struct.unpack_from("<I", data, at + 24)[0] if size >= 28 and struct.unpack_from("<I", data, at)[0] else None
+        elif name == b"smpl" and size >= 60 and struct.unpack_from("<I", data, at + 28)[0]:
+            kind, first = struct.unpack_from("<II", data, at + 40)
+            start = first if kind == 0 else start  # 0 : boucle ordinaire, toujours dans le même sens
+    return start
+
+
+def with_loop(data: bytes, start: int | None) -> bytes:
+    """Ce WAV, le son inchangé, avec un seul repère de boucle à cet instant (en échantillons), ou sans aucun."""
+    chunks = _chunks(data)
+    if not chunks or loop_of(data) == start:
+        return data
+    parts = []
+    for name, at, size in chunks:
+        if name not in (b"cue ", b"smpl"):
+            parts.append(name + struct.pack("<I", size) + data[at : at + size] + b"\0" * (size & 1))
+    if start is not None:
+        parts.append(b"cue " + struct.pack("<III", 28, 1, 1) + struct.pack("<I4sIII", start, b"data", 0, 0, start))
+    body = b"WAVE" + b"".join(parts)
+    return b"RIFF" + struct.pack("<I", len(body)) + body
 
 
 def loudness(samples: "np.ndarray", rate: int) -> float:
@@ -111,7 +165,7 @@ def matching_gain(sound: SoundInfo, original: SoundInfo, margin: float = 0.0) ->
     d'au plus ``margin`` : elles seront retenues à la conversion."""
     if math.isinf(sound.loudness) or math.isinf(original.loudness):
         return 0.0
-    gain = min(MAX_GAIN, max(-MAX_GAIN, original.loudness - sound.loudness))
+    gain = min(MAX_GAIN, max(-MAX_CUT, original.loudness - sound.loudness))
     return max(0.0, min(gain, 20 * math.log10(_LOUDEST / max(sound.peak, 1e-6)) + margin)) if gain > 0 else gain
 
 
@@ -193,7 +247,8 @@ def convert(
                     progress(min(1.0, (start + _BLOCK) / len(samples)))
     except RuntimeError as exc:
         raise UnreadableSoundError(tr("Ce son n'a pas pu être converti pour le jeu."), detail=str(exc)) from exc
-    return buffer.getvalue()
+    data, loop = buffer.getvalue(), sound.info.loop
+    return with_loop(data, min(len(samples) - 1, round(loop * like.rate))) if suffix == ".wav" and loop is not None else data
 
 
 def without_tags(data: bytes) -> bytes:
@@ -211,7 +266,13 @@ def is_ready(data: bytes, sound: SoundInfo, like: SoundInfo, suffix: str) -> boo
         return False
     if suffix == ".ogg":
         return b"\x01vorbis" in data[:200]  # l'extension .ogg peut aussi contenir de l'Opus ou du FLAC
-    return suffix != ".wav" or data[20:22] in (b"\x01\x00",)  # PCM ordinaire
+    return suffix != ".wav" or _plain_wav(data)
+
+
+def _plain_wav(data: bytes) -> bool:
+    """Vrai pour un WAV que le moteur du jeu sait lire : PCM sur 8 ou 16 bits. Il refuse ceux de 24 bits, courants en musique."""
+    shape = next((data[at : at + size] for name, at, size in _chunks(data) if name == b"fmt "), b"")
+    return len(shape) >= 16 and struct.unpack_from("<H", shape)[0] == 1 and struct.unpack_from("<H", shape, 14)[0] in (8, 16)
 
 
 def to_wav(sound: Sound, start: float = 0.0, volume: float = 1.0) -> bytes:

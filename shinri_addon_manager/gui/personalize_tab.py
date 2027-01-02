@@ -12,6 +12,8 @@ from PySide6.QtWidgets import (
 
 from ..core.ambience import NO_BANNER, Banner
 from ..i18n import counted, tr
+from .banner_dialog import BannerDialog
+from .banner_view import Place
 from .context import AppContext
 from .music import SHUFFLE, MusicBox
 from .music_view import MusicButtons, TrackList
@@ -23,7 +25,7 @@ from .widgets import FlowLayout, Segments, hint_label, make_button, scroll_area,
 from .workers import LatestTask
 
 BANNER, LOOK, MUSIC = 0, 1, 2  # onglets
-_LIVE_MS = 90  # les couleurs suivent le choix, sans redessiner à chaque pixel
+_LIVE_MS = 40  # les couleurs suivent la souris, sans redessiner à chaque pixel
 
 
 def look_of(ctx: AppContext) -> Look:
@@ -289,6 +291,9 @@ class PersonalizeTab(QWidget):
         behind.addWidget(self.strength)
         behind.addWidget(self.strength_note)
         behind.addStretch(1)
+        self.reframe = make_button(tr("Cadrer l'image…"), "small", tooltip=tr("Déplacer l'image et changer sa taille, sur l'accueil et derrière les pages"))
+        self.reframe.clicked.connect(self._reframe)
+        behind.addWidget(self.reframe)
         column.addLayout(behind)
         self._on_strength(self.scenery.strength)
         return page
@@ -341,7 +346,24 @@ class PersonalizeTab(QWidget):
         if path in self.tiles:
             self.tiles[path].show_image(info["image"])
 
+    def _reframe(self) -> None:
+        scenery = self.scenery
+        if scenery.picture.isNull():
+            return
+        title = next((tile.text() for path, tile in self.tiles.items() if path == scenery.shown), "")
+        dialog = BannerDialog(
+            scenery.picture, title, self.window().banner_frames(), {place: scenery.view(place) for place in Place}, scenery.strength, self,
+        )
+        if self._run_reframe(dialog):
+            scenery.set_views(dialog.views)
+        dialog.deleteLater()
+
+    def _run_reframe(self, dialog: BannerDialog) -> bool:
+        """Boîte de dialogue (remplacée dans les tests)."""
+        return bool(dialog.exec())
+
     def _show_banner(self) -> None:
+        self.reframe.setEnabled(not self.scenery.picture.isNull())
         if any(banner.path not in self.tiles for banner in self._own_banners()):
             self._list_banners()  # une image du joueur : elle prend place dans la galerie
             return
@@ -405,7 +427,8 @@ class PersonalizeTab(QWidget):
 
     def _try(self, part: str, color: str) -> None:
         self._trying = self._with(part, color)
-        self._live.start()
+        if not self._live.isActive():  # le relancer à chaque mouvement attendrait que la souris s'arrête
+            self._live.start()
 
     def _keep(self, part: str, color: str) -> None:
         self.set_look(self._with(part, color) if color else look_of(self.ctx))
@@ -461,8 +484,7 @@ class PersonalizeTab(QWidget):
         self.tracks = TrackList(self.music)
         column.addWidget(self.tracks, 1)
         column.addWidget(hint_label(tr(
-            "Ces musiques sont lues dans le jeu installé sur ce PC. Elles se taisent toutes seules pendant une partie de Shinri Trial, et quand vous "
-            "écoutez un son dans le logiciel."
+            "Ces musiques sont lues dans le jeu installé sur ce PC. Elles se taisent toutes seules quand vous écoutez un son dans le logiciel."
         )))
         return page
 

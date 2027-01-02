@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
 
 import pytest
 
@@ -148,24 +147,23 @@ def test_problems_are_explained(qapp, github, ready_window, monkeypatch):
     assert "pas encore connue" in UpdateDialog(ready(qapp, ready_window)).details.text()
 
 
-def test_search_at_start_once_a_day(qapp, github, ready_window):
-    updater, settings = ready_window.updater, ready_window.ctx.settings
-    assert pump(qapp, lambda: updater.state == "latest")  # recherche discrète faite au démarrage
-    settings.last_update_check = datetime.now().strftime("%Y-%m-%d")
-    github.asked.clear()
+def test_search_at_each_opening(qapp, github, ready_window):
+    updater, settings, badge = ready_window.updater, ready_window.ctx.settings, ready_window.badge
+    assert pump(qapp, lambda: updater.state == "latest")  # dès la première ouverture
+    assert github.asked == [updates.RELEASES_URL.format("moi/logiciel")]
     updater.check_if_due()
-    settings.last_update_check, settings.check_updates = "2026-01-01", False
-    updater.check_if_due()
-    assert github.asked == [] and updater.state == "latest"
-    settings.check_updates = True
-    updater.check_if_due()
-    assert pump(qapp, lambda: updater.state == "latest") and github.asked == [updates.RELEASES_URL.format("moi/logiciel")]
-    assert settings.last_update_check == datetime.now().strftime("%Y-%m-%d")
-    settings.last_update_check = "2026-01-01"
+    assert updater.state == "latest" and len(github.asked) == 1  # il y a moins d'une heure
     github.publish()
+    updater.memory.checked -= 3700
     updater.check_if_due()
-    assert pump(qapp, lambda: updater.state == "available")
-    assert settings.last_update_check == "2026-01-01"  # remise à plus tard, elle sera proposée au prochain démarrage
+    assert pump(qapp, lambda: updater.state == "available") and badge.button.text() == "Installer la version 9.1.0"
+    updater.check_if_due()
+    assert pump(qapp, lambda: updater.state == "available") and len(github.asked) == 3  # remise à plus tard, elle est proposée à nouveau
+    settings.check_updates = False
+    updater.check_if_due()
+    assert pump(qapp, lambda: updater.state == "idle") and badge.button.text() == "Rechercher une mise à jour"  # le joueur n'en veut pas
+    updater.check()
+    assert pump(qapp, lambda: updater.state == "available")  # sauf s'il la cherche lui-même
 
 
 def test_waiting_changes_are_not_lost_silently(qapp, github, ready_window):

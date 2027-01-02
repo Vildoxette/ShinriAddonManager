@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 from typing import Callable
 
@@ -11,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.placement import Framing, Tweak
+from ..core.sprite_builder import automatic_tweak
 from ..core.sprites import Slot
 from ..i18n import listed, tr
 from .context import AppContext
@@ -20,7 +22,8 @@ from .replace_jobs import Stage
 from .widgets import Segments, hint_label, make_button, section_label, set_tip, text_label
 from .workers import Job, LatestTask
 
-SMALLEST, BIGGEST = 25, 400  # taille du personnage, en % du placement automatique
+SMALLEST, BIGGEST = 2, 1000  # taille du personnage, en % du placement automatique
+_STEPS = 1000  # crans du curseur
 
 
 class FramingDialog(QDialog):
@@ -108,7 +111,8 @@ class FramingDialog(QDialog):
         column.addWidget(section_label(tr("Taille du personnage en jeu") if self._person else tr("Taille de l'image en jeu")))
         self.size_slider = QSlider(Qt.Orientation.Horizontal)
         set_tip(self.size_slider, tr("Taille du personnage. Vous pouvez aussi utiliser la molette sur l'image."))
-        self.size_slider.setRange(SMALLEST, BIGGEST)
+        self.size_slider.setRange(0, _STEPS)
+        self.size_slider.setPageStep(_STEPS // 25)
         self.size_spin = _spin(SMALLEST, BIGGEST, tr(" %"), 1)
         set_tip(self.size_spin, tr("100 % : taille du placement automatique"))
         row = QHBoxLayout()
@@ -153,12 +157,12 @@ class FramingDialog(QDialog):
         self.backdrops = Segments([tr("Neutre"), tr("Clair"), tr("Sombre")], [tr("Fond gris, pour bien voir les bords"), tr("Fond clair, pour repérer ce qui dépasse en sombre"), tr("Fond sombre, comme pendant un procès")])
         column.addWidget(self.backdrops)
         column.addWidget(hint_label(tr("Cadre orange : ce qui est enregistré pour le jeu. Pointillés : yeux, sommet de la tête et pieds de l'original.")))
-        self.size_slider.valueChanged.connect(lambda value: self._change(scale=value / 100))
+        self.size_slider.valueChanged.connect(lambda step: self._change(scale=size_at(step) / 100))
         self.size_spin.valueChanged.connect(lambda value: self._change(scale=value / 100))
         self.x_spin.valueChanged.connect(lambda value: self._change(x=value))
         self.y_spin.valueChanged.connect(lambda value: self._change(y=value))
         self.wide.clicked.connect(lambda on: self._change(wide=on))
-        self.auto.clicked.connect(lambda: self._set(Tweak()))
+        self.auto.clicked.connect(lambda: self._set(self._automatic()))
         self.pack.clicked.connect(self._on_pack)
         self.zoom_slider.valueChanged.connect(lambda value: self.view.set_zoom(value / 100))
         self.zoom_reset.clicked.connect(lambda: self.view.set_zoom(1.0))
@@ -192,6 +196,10 @@ class FramingDialog(QDialog):
     def tweak(self) -> Tweak:
         return self._tweak
 
+    def _automatic(self) -> Tweak:
+        stage = self._stage
+        return automatic_tweak(stage.auto.auto, stage.seen.box) if stage is not None and self._person else Tweak()
+
     def _change(self, **values: float | bool) -> None:
         self._set(replace(self._tweak, **values))  # type: ignore[arg-type]
 
@@ -206,7 +214,7 @@ class FramingDialog(QDialog):
     def _show_tweak(self) -> None:
         tweak = self._tweak
         for widget, value in (
-            (self.size_slider, round(tweak.scale * 100)), (self.size_spin, tweak.scale * 100), (self.x_spin, tweak.x),
+            (self.size_slider, step_of(tweak.scale * 100)), (self.size_spin, tweak.scale * 100), (self.x_spin, tweak.x),
             (self.y_spin, tweak.y),
         ):
             with QSignalBlocker(widget):
@@ -217,7 +225,7 @@ class FramingDialog(QDialog):
             return
         placement = stage.auto.auto.adjusted(tweak)
         self.view.set_placement(placement)
-        self.auto.setEnabled(not tweak.neutral)
+        self.auto.setEnabled(tweak != self._automatic())
         beyond = placement.beyond(stage.seen.box or (0, 0, 0, 0))
         sides = [name for name, by in ((tr("à gauche"), beyond[0]), (tr("à droite"), beyond[2]), (tr("en haut"), beyond[1])) if by > 2]
         self.wide.setVisible(tweak.wide or beyond[0] > 2 or beyond[2] > 2)
@@ -249,6 +257,17 @@ class FramingDialog(QDialog):
         if self._stage is not None:
             self.framing = replace(self._stage.auto, tweak=self._tweak)
             self.accept()
+
+
+def step_of(size: float) -> int:
+    """Cran du curseur pour cette taille (en %). D'un cran à l'autre, elle change toujours dans la même proportion : le curseur est
+    aussi précis pour une taille de 5 % que pour une de 200 %."""
+    return round(_STEPS * math.log(max(size, SMALLEST) / SMALLEST) / math.log(BIGGEST / SMALLEST))
+
+
+def size_at(step: int) -> float:
+    """Taille (en %) à ce cran du curseur."""
+    return 100.0 if step == step_of(100) else SMALLEST * (BIGGEST / SMALLEST) ** (step / _STEPS)
 
 
 def _spin(least: float, most: float, suffix: str, decimals: int) -> QDoubleSpinBox:

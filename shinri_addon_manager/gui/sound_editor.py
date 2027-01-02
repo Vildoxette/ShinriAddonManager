@@ -25,6 +25,7 @@ from .widgets import Banner, clear_layout, hint_label, make_button, scroll_area,
 from .workers import Job, LatestTask
 
 _QUIET, _TICKS = -45.0, 1000
+_SOFTER = 6  # dB : un son qui sert pendant la partie peut être un peu moins fort que l'original, jamais plus
 
 
 def decibels(value: float) -> str:
@@ -142,11 +143,11 @@ class PieceRow(QWidget):
 
 
 class SoundEditor(QDialog):
-    """``edit`` et ``level`` : réglages retenus, une fois la fenêtre validée."""
+    """``edit`` et ``level`` : réglages retenus, une fois la fenêtre validée. ``rule`` : ce son doit rester proche de l'original, et pourquoi."""
 
     def __init__(
         self, ctx: AppContext, title: str, name: str, job: Job, edit: SoundEdit, level: bool, *, player: SoundPlayer | None = None,
-        parent: QWidget | None = None,
+        rule: str = "", parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(tr("Découper et régler le volume"))
@@ -163,9 +164,15 @@ class SoundEditor(QDialog):
         self._loader.failed.connect(lambda text: self.banner.show_message("err", text))
         self._mixer = LatestTask(ctx, self, delay=120)
         self._mixer.done.connect(self._on_mixed)
-        self._mixer.failed.connect(lambda text: self.banner.show_message("err", text))
+        self._mixer.failed.connect(self._on_refused)
         self._build(title)
-        self.level.setChecked(level)
+        self.level.setChecked(level or bool(rule))
+        if rule:
+            self.level.hide()
+            self.slider.setRange(-_SOFTER, 0)
+            set_tip(self.slider, tr("Moins fort vers la gauche, sans jamais dépasser l'original"))
+        self.rule.setText(rule)
+        self.rule.setVisible(bool(rule))
         for box, value in ((self.fade_in, edit.fade_in), (self.fade_out, edit.fade_out)):
             box.setValue(value)
         self.slider.setValue(round(edit.volume))
@@ -251,6 +258,8 @@ class SoundEditor(QDialog):
         box.setContentsMargins(16, 10, 16, 10)
         box.setSpacing(7)
         box.addWidget(section_label(tr("Volume en jeu")))
+        self.rule = hint_label("")
+        box.addWidget(self.rule)
         self.level = QCheckBox(tr("Partir du même volume que l'original"))
         set_tip(self.level, tr("Régler d'abord votre son au même volume que celui du jeu. Le curseur s'ajoute à ce réglage."))
         box.addWidget(self.level)
@@ -375,8 +384,14 @@ class SoundEditor(QDialog):
         if self.bench is not None:
             self._mixer.request(mix_job(self.bench, self.edit, self.level.isChecked()))
 
+    def _on_refused(self, text: str) -> None:
+        self.banner.show_message("err", text)
+        self.ok.setEnabled(False)
+
     def _on_mixed(self, result: tuple[Sound, float]) -> None:
         self.mixed, _gain = result
+        self.banner.hide()
+        self.ok.setEnabled(True)
         original = self.bench.original if self.bench is not None else None
         self.pair.swap(RIGHT, self.mixed)
         self.bars.show_levels(original.info if original is not None else None, self.mixed.info)

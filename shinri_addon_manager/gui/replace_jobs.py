@@ -13,6 +13,7 @@ from PySide6.QtGui import QImage
 
 from ..constants import SHINRI_COLLECTION
 from ..core.accessories import Choices
+from ..core.ambience import tracks
 from ..core.characters import Character, Outfit
 from ..core.config import Settings
 from ..core.content import FolderContent, GmaContent
@@ -33,7 +34,7 @@ from ..core.replacements import (
 )
 from ..core.reporter import CancelToken, Reporter
 from ..core.reserve import Reserve, ReserveEngine, Saved, Target, Trash, displaced
-from ..core.sprite_builder import Preview, Proof, SpriteBuilder, SpriteSource, load_preview, open_picture
+from ..core.sprite_builder import Preview, Proof, Reframed, SpriteBuilder, SpriteSource, load_preview, open_picture
 from ..core.sprites import Group, Slot, SpriteFolder, roles
 from ..core.steam_pages import SteamPages
 from ..core.store import InstallStore
@@ -86,9 +87,11 @@ def catalog_job(shop: Workshop) -> Job:
 
     def job(_reporter: Reporter, cancel: CancelToken) -> tuple[object, Catalog] | None:
         try:
-            return shop.catalog(Reporter(), cancel)
+            found = shop.catalog(Reporter(), cancel)
         except OperationCancelled:
             return None
+        tracks(found[1].game)  # triées ici : la fenêtre n'aura pas à attendre
+        return found
 
     return job
 
@@ -306,6 +309,29 @@ def stage_job(catalog: Catalog, outfit: Outfit, slot: Slot, source: SpriteSource
         if framing is None:
             builder.study([(slot, source)], FULL_SIDE)
         return Stage(original, *builder.stage(slot, source, FULL_SIDE, framing))
+
+    return job
+
+
+def reframe_job(catalog: Catalog, outfit: Outfit, chosen: dict[Slot, tuple[SpriteSource, Framing | None]]) -> Job:
+    """{emplacement: Reframed}. Toutes les images sont mesurées ensemble, sans tenir compte des anciens cadrages."""
+
+    def job(reporter: Reporter, cancel: CancelToken) -> dict[Slot, Reframed]:
+        found: dict[Slot, Reframed] = {}
+        builder = SpriteBuilder(catalog.game, catalog.characters, outfit, cancel=cancel)
+        for index, (slot, (source, _before)) in enumerate(chosen.items()):
+            reporter.progress(0.8 * index / len(chosen), tr("Mesure des personnages..."))
+            builder.study([(slot, source)], CARD_SIDE)
+        for index, (slot, (source, before)) in enumerate(chosen.items()):
+            cancel.raise_if_cancelled()
+            reporter.progress(0.8 + 0.2 * index / len(chosen), tr("Recadrage des images..."))
+            try:
+                again = builder.again(slot, source, before, CARD_SIDE)
+            except (SamError, OSError):
+                continue  # image devenue illisible : son cadrage ne bouge pas
+            if again is not None:
+                found[slot] = again
+        return found
 
     return job
 

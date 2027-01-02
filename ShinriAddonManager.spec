@@ -38,8 +38,8 @@ a = Analysis(
         "tkinter", "pytest", "PIL", "ssl", "_ssl", "_hashlib", "sqlite3", "unittest", "pydoc", "doctest",
         "multiprocessing", "asyncio", "xml", "pkg_resources", "setuptools", "distutils",
         "PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtSvg", "PySide6.QtOpenGL",
-        # NumPy : seul le calcul sur les tableaux est utilisé (détourage des images).
-        "numpy.random", "numpy.fft", "numpy.polynomial", "numpy.f2py", "numpy.testing", "numpy.distutils",
+        # NumPy : seuls le calcul sur les tableaux (images) et celui des fréquences (sons) sont utilisés.
+        "numpy.random", "numpy.polynomial", "numpy.f2py", "numpy.testing", "numpy.distutils",
         "numpy.tests", "numpy._pyinstaller",
         # ONNX Runtime : seul le calcul d'un modèle déjà prêt est utilisé.
         "onnxruntime.quantization", "onnxruntime.tools", "onnxruntime.transformers", "onnxruntime.datasets",

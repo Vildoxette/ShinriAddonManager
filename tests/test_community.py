@@ -29,7 +29,7 @@ from shinri_addon_manager.gui.pack_dialogs import CollectionDialog, ExportDialog
 from shinri_addon_manager.gui.packs import PackActions  # noqa: E402
 
 from . import gamekit as kit  # noqa: E402
-from .community_server import FakeCommunity  # noqa: E402
+from .community_server import TOO_OLD, TOO_OLD_FOR_ALL, FakeCommunity  # noqa: E402
 from .test_gui import dialogs, pump, qapp, ready_window  # noqa: E402,F401
 from .test_gui_resources import Screen  # noqa: E402
 
@@ -222,6 +222,8 @@ def test_interruptions(screen, server, published):
     assert set(screen.active) == {kit.PANEL, kit.MUSIC}
     key = next(k for k in server.files if k[1] == "parties")
     server.files[key] = server.files[key][:-1] + b"?"
+    (received,) = (screen.window.ctx.data_dir / "packs_travail").rglob("*.shinripack")
+    received.write_bytes(server.files[key])  # déjà reçu, mais abîmé depuis : il n'est pas réutilisé
     screen.answers = [choose("installer")]
     tab.open(published)
     screen.settle()
@@ -232,6 +234,26 @@ def test_interruptions(screen, server, published):
     assert "Connexion" in tab.empty.text() and not tab.cards
     assert tab.again.isVisible() and not tab.previous.isVisible() and not tab.next.isVisible()
     server.offline = False
+    tab.again.click()
+    screen.settle()
+    assert published in tab.cards and not tab.again.isVisible() and not tab.empty.isVisible()
+
+
+@pytest.mark.skipif(bool(REAL), reason="réglage du serveur")
+@pytest.mark.parametrize(("version", "shown"), [("1.8.0", TOO_OLD_FOR_ALL), ("1.8.2", TOO_OLD)])
+def test_closed_to_old_versions(screen, server, published, version, shown):
+    """Le serveur n'accepte plus cette version du logiciel : la page le dit en entier, et marche de nouveau ensuite."""
+    tab = screen.window.community_tab
+    server.speaker, server.least = version, "99.0.0"
+    tab.refresh()
+    screen.settle()
+    assert tab.empty.text() == shown and tab.empty.isVisible() and not tab.cards
+    assert tab.empty.height() >= tab.empty.heightForWidth(tab.empty.width())  # aucune ligne n'est cachée
+    assert tab.again.isVisible() and not tab.previous.isVisible() and not tab.next.isVisible()
+    tab.open(published)
+    screen.settle()
+    assert tab.banner.label.text() == shown
+    server.least = version
     tab.again.click()
     screen.settle()
     assert published in tab.cards and not tab.again.isVisible() and not tab.empty.isVisible()

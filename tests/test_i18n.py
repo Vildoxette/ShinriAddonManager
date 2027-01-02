@@ -22,6 +22,8 @@ from shinri_addon_manager.core.sprites import Slot
 from shinri_addon_manager.i18n import LANGUAGES, decimal, form_of, in_french, listed, told_in, tr
 from tools.traductions import TO_DO, fields, load, phrases
 
+from .community_server import TOO_OLD, TOO_OLD_FOR_ALL
+
 ROOT = Path(__file__).resolve().parents[1]
 CYRILLIC = re.compile("[а-яё]", re.IGNORECASE)
 KOTOKO = "character4_5"
@@ -239,8 +241,7 @@ def test_every_answer_of_the_server_is_translated():
     script = (ROOT / "serveur" / "src" / "index.js").read_text(encoding="utf-8")
     raw = re.findall(r'(?:new Refused\(\d+, |error: )(?:"([^"]+)"|`([^`]+)`)', script)
     told = {re.sub(r"\$\{[^}]*\}|\d+", "{0}", a or b) for a, b in raw}
-    for admin in ("Administration fermée", "Trop d'essais", "Clé d'administration"):  # lus par l'administrateur seulement
-        told = {text for text in told if not text.startswith(admin)}
+    told |= set(re.findall(r'^const TOO_OLD = "([^"]+)"', script, re.M))  # version trop ancienne : le même texte sert à deux endroits
     assert told == set(REFUSALS)
     assert refusal("Une collection ne peut pas dépasser 60 packs.") == "Une collection ne peut pas dépasser 60 packs."
     with speaking("en"):
@@ -248,6 +249,21 @@ def test_every_answer_of_the_server_is_translated():
         assert refusal("Donnez un titre d'au moins 3 caractères.") == "Give a title of at least 3 characters."
         assert refusal("Ce pack est vide.") == "This pack is empty." and refusal("Texte inconnu 3") == "Texte inconnu 3"
     assert community.category("modele") == "Modèle 3D"
+
+
+def test_old_versions_are_refused_in_the_three_languages():
+    """Avant la 1.8.1, le logiciel ne sait pas traduire ce refus : il le montre tel quel, et le coupe à 300 caractères."""
+    script = (ROOT / "serveur" / "src" / "index.js").read_text(encoding="utf-8")
+    lines = re.findall(r'"([^"]+)"', re.search(r"^const TOO_OLD_FOR_ALL = \[(.+?)\]", script, re.S | re.M)[1])
+    whole = "\n".join(lines)
+    assert whole == TOO_OLD_FOR_ALL and len(whole) <= 300
+    french, english, russian, address = lines
+    assert CYRILLIC.search(russian) and not CYRILLIC.search(french + english + address)
+    for code, line in (("fr", french), ("en", english), ("ru", russian)):
+        with speaking(code):
+            assert line.startswith(tr("Workshop communautaire")) and tr("Paramètres")[:6] in line  # les noms que le joueur voit dans le logiciel
+            assert refusal(whole) == whole and refusal(TOO_OLD).endswith(address)
+    assert TOO_OLD in REFUSALS
 
 
 # --------------------------------------------------------------------------- vrai démarrage, dans chaque langue

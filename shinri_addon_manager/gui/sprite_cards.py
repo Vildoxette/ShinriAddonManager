@@ -118,6 +118,7 @@ class PairCard(QFrame):
     backdropRequested = Signal()  # revoir la suppression du fond
     backdropKept = Signal(bool)
     framingRequested = Signal()  # régler la taille et la place du personnage
+    copyRequested = Signal()  # enregistrer l'image d'origine
     included = Signal(bool)
     filesDropped = Signal(object)
 
@@ -168,6 +169,11 @@ class PairCard(QFrame):
         links.addWidget(self.review)
         links.addStretch(1)
         layout.addLayout(links)
+        self.copy_original = make_button(tr("Enregistrer l'original"), "link", tooltip=tr(
+            "Copier l'image du jeu sur votre PC, en PNG, à sa vraie taille et avec sa transparence"
+        ))
+        self.copy_original.hide()
+        layout.addWidget(self.copy_original, 0, Qt.AlignmentFlag.AlignLeft)
         backdrop.addWidget(self.keep)
         backdrop.addWidget(self.backdrop_note, 1)
         backdrop.addStretch(1)
@@ -188,6 +194,7 @@ class PairCard(QFrame):
         self.review.clicked.connect(self.backdropRequested)
         self.keep.clicked.connect(self.backdropKept)
         self.framing.clicked.connect(self.framingRequested)
+        self.copy_original.clicked.connect(self.copyRequested)
         self.include.clicked.connect(self.included)
         self.show_photo(None)
 
@@ -349,6 +356,7 @@ class CardArea(QWidget):
     backdropRequested = Signal(object)
     backdropKept = Signal(object, bool)
     framingRequested = Signal(object)
+    copyRequested = Signal(object)
     included = Signal(object, bool)
     filesDropped = Signal(object, object)
 
@@ -395,6 +403,7 @@ class CardArea(QWidget):
         card.backdropRequested.connect(lambda: self.backdropRequested.emit(key))
         card.backdropKept.connect(lambda on: self.backdropKept.emit(key, on))
         card.framingRequested.connect(lambda: self.framingRequested.emit(key))
+        card.copyRequested.connect(lambda: self.copyRequested.emit(key))
         card.included.connect(lambda on: self.included.emit(key, on))
         card.filesDropped.connect(lambda paths: self.filesDropped.emit(key, paths))
         card.set_look(self._look.height_wanted, self._look.faces)

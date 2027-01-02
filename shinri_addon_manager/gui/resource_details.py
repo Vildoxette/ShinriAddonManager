@@ -6,6 +6,8 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QGuiApplication
 from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QSizePolicy, QSpinBox, QStackedWidget, QVBoxLayout, QWidget
 
+from ..core.base_sounds import drawn_with
+from ..core.fair_play import BIGGEST, SMALLEST, condition, watched
 from ..core.resource_builder import Fit
 from ..core.resources import Resource
 from ..core.sounds import Sound
@@ -20,11 +22,13 @@ from .widgets import Segments, clear_layout, hint_label, make_button, rule, scro
 
 FITS = [Fit.AUTO, Fit.FILL, Fit.WHOLE, Fit.STRETCH]
 WIDTH = 430
-_SAME_SIZE = tr("Agrandir ou réduire cet objet pour qu'il occupe la même place que celui du jeu. Décoché : il garde la taille choisie par son auteur.")
+_SAME_SIZE = tr("Agrandir ou réduire cet objet pour qu'il occupe la même place que celui du jeu. Décoché : il garde la taille choisie par son auteur, si elle en est proche.")
 
 
 def version_name(path: str, note: str, main: str) -> str:
-    """« Version UHD · 3840 × 2160 », « Voix anglaise »…"""
+    """« Version UHD · 3840 × 2160 », « Voix anglaise », « Explosion 2 »…"""
+    if drawn_with(path):
+        return Resource.of(path).title
     if "/voice/en/" in path:
         return tr("Voix anglaise")
     if "/voice/" in path:
@@ -51,6 +55,7 @@ class ResourceDetails(QFrame):
     sizeChanged = Signal(float)  # objet 3D : par rapport à l'original ; 0 : celle de son auteur
     editWanted = Signal()  # découper un son, reprendre une image ou régler la taille d'un objet déjà en place
     versionToggled = Signal(str, bool)
+    copyWanted = Signal()  # enregistrer l'original sur le PC
     undoWanted = Signal()
     restoreWanted = Signal()
     shareWanted = Signal()
@@ -114,6 +119,8 @@ class ResourceDetails(QFrame):
         column.addWidget(self.warning)
         self.versions_card = SwitchCard(switches)
         column.addWidget(self.versions_card)
+        self.rule = hint_label("")  # ce qui sert pendant la partie ne change pas comme on veut
+        column.addWidget(self.rule)
         pick = QHBoxLayout()
         pick.setSpacing(8)
         self.pick = make_button(tr("Choisir un fichier"), "accent", tooltip=tr("Prendre un son ou une image de votre PC. Vous pouvez aussi le glisser ici."))
@@ -155,10 +162,10 @@ class ResourceDetails(QFrame):
         self.same_size = QCheckBox(tr("À la taille de l'original"))
         set_tip(self.same_size, _SAME_SIZE)
         self.percent = QSpinBox()
-        self.percent.setRange(10, 1000)
+        self.percent.setRange(round(100 * SMALLEST), round(100 * BIGGEST))
         self.percent.setSingleStep(5)
         self.percent.setSuffix(" %")
-        set_tip(self.percent, tr("Taille par rapport à l'original : 100 % pour la même, 150 % pour moitié plus grand"))
+        set_tip(self.percent, tr("Taille par rapport à l'original, de 75 à 150 %. Au-delà, elle pourrait donner un avantage sur les autres joueurs."))
         sizes.addWidget(self.same_size)
         sizes.addWidget(self.percent)
         sizes.addStretch(1)
@@ -184,10 +191,15 @@ class ResourceDetails(QFrame):
         foot = QHBoxLayout()
         self.path = hint_label("")
         copy = make_button(tr("Copier"), "link", tooltip=tr("Copier le chemin du fichier dans le jeu"))
+        self.copy_original = make_button(tr("Enregistrer l'original"), "link", tooltip=tr(
+            "Copier le fichier du jeu sur votre PC : une image en PNG, à sa vraie taille et avec sa transparence, ou un son tel quel"
+        ))
+        self.copy_original.clicked.connect(self.copyWanted)
         copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(self.resource.path if self.resource else ""))
         foot.addWidget(self.path, 1)
         foot.addWidget(copy, 0, Qt.AlignmentFlag.AlignTop)
         column.addLayout(foot)
+        column.addWidget(self.copy_original, 0, Qt.AlignmentFlag.AlignLeft)
         actions = QHBoxLayout()
         self.undo = make_button(tr("Annuler cette modification"), "small", tooltip=tr("Oublier ce fichier : rien n'a encore changé en jeu"))
         self.restore = make_button(tr("Restaurer l'original"), "small", tooltip=tr("Effacer votre modification : le jeu retrouve son fichier d'origine"))
@@ -229,6 +241,9 @@ class ResourceDetails(QFrame):
         self.title.setText(resource.title)
         self.place.setText(f"{resource.kind.label} · {resource.place}" if resource.place != resource.kind.label else resource.place)
         self.path.setText(breakable(resource.path))
+        self.rule.setText(condition(resource.path))
+        self.rule.setVisible(bool(self.rule.text()))
+        self.copy_original.setVisible(resource.sound or resource.picture)
         self.views.setCurrentIndex(0 if resource.drawn else 1 if resource.sound else 2)
         self.views.setFixedHeight(260 if resource.drawn else 250 if resource.sound else 40)
         self.pair.set_pair(None, None, (tr("Lecture…"), ""))
@@ -238,6 +253,8 @@ class ResourceDetails(QFrame):
         self.versions = {}
         if versions:
             self._versions.addWidget(section_label(tr("Remplacer aussi")))
+            if drawn_with(resource.path):
+                self._versions.addWidget(hint_label(tr("Le jeu joue l'un de ces sons au hasard : remplacez-les tous pour ne plus entendre l'original.")))
             for version in versions:
                 box = QCheckBox(version_name(version.path, "", resource.path))
                 set_tip(box, tr("Remplacer aussi cette version du fichier :\n{0}", version.path))
@@ -300,11 +317,13 @@ class ResourceDetails(QFrame):
             self.cut.setVisible(not ready)
             if not ready:
                 self.fits.select(FITS.index(draft.fit))
-        self.level.setVisible(resource.sound and draft is not None)
+        free = not watched(resource.path)  # sinon, son volume ou sa taille sont imposés
+        self.level.setVisible(resource.sound and free and draft is not None)
         self.level.setChecked(draft.level if draft is not None else True)
         self.level.setText(tr("Même volume que l'original") if draft is None or not draft.edit.volume else tr("Partir du même volume que l'original"))
         self._show_size(draft, rendered)
-        self.edit.setVisible(resource.sound and draft is not None or bool(active) and (resource.sound or draft is None and (resource.picture or resource.solid)))
+        again = resource.sound or draft is None and (resource.picture or resource.solid and free)
+        self.edit.setVisible(resource.sound and draft is not None or bool(active) and again)
         self.edit.setText(
             tr("Découper et régler le volume") if resource.sound else tr("Reprendre cette image") if resource.picture else tr("Régler sa taille")
         )
@@ -326,7 +345,7 @@ class ResourceDetails(QFrame):
 
     def _show_size(self, draft: ResourceDraft | None, rendered: Rendered | None) -> None:
         """Taille de l'objet 3D choisi. Pendant qu'on le prépare, les réglages gardent leur valeur."""
-        solid = self.resource is not None and self.resource.solid and draft is not None
+        solid = self.resource is not None and self.resource.solid and draft is not None and not watched(self.resource.path)
         self.size_box.setVisible(solid)
         if not solid or rendered is None:
             return

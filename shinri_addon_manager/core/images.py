@@ -102,6 +102,34 @@ def has_transparency(image: QImage) -> bool:
     return hidden * 100 >= len(alpha)
 
 
+def solidity(image: QImage) -> float:
+    """Part de l'image qui cache ce qu'il y a derrière : 1 si elle est pleine."""
+    import numpy as np
+
+    return float(np.frombuffer(to_rgba(image), np.uint8)[3::4].mean()) / 255 if image.hasAlphaChannel() else 1.0
+
+
+def clearer(new: QImage, old: QImage) -> bool:
+    """Vrai si l'on voit nettement mieux à travers ``new``."""
+    return solidity(new) < solidity(old) - 0.1
+
+
+def painted_over(image: QImage, under: QImage) -> QImage:
+    """``image`` peinte sur ``under`` : là où elle est transparente, on voit ``under``. Le résultat n'est donc jamais plus transparent qu'elle."""
+    import numpy as np
+
+    width, height = image.width(), image.height()
+    below = under.scaled(width, height, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+    top, low = (np.frombuffer(to_rgba(one), np.uint8).reshape(-1, 4) for one in (image, below))
+    mixed, step = np.empty_like(top), 1 << 20  # par morceaux : une texture de 4096 points de côté prendrait un demi-gigaoctet
+    for start in range(0, len(top), step):
+        part = slice(start, start + step)
+        share = top[part, 3:].astype(np.float32) / 255
+        mixed[part, :3] = top[part, :3] * share + low[part, :3] * (1 - share) + 0.5
+        mixed[part, 3:] = 255 * share + low[part, 3:] * (1 - share) + 0.5
+    return from_rgba(width, height, mixed.tobytes())
+
+
 def without_dust(image: QImage) -> QImage:
     """Retire les points isolés, invisibles à l'œil nu. En procès, le jeu règle la hauteur de sa caméra sur le premier
     point visible de l'image : une poussière au-dessus de la tête suffirait à décaler le personnage à l'écran."""
@@ -203,9 +231,9 @@ def head_box(image: QImage) -> Box:
     return x, y, x + side, y + side
 
 
-def head_icon(image: QImage, size: tuple[int, int]) -> QImage:
-    """Petite icône carrée centrée sur le visage, pour le menu des expressions."""
-    left, top, right, bottom = head_box(image)
+def head_icon(image: QImage, size: tuple[int, int], box: Box | None = None) -> QImage:
+    """Petite icône carrée centrée sur le visage (``box``), pour le menu des expressions."""
+    left, top, right, bottom = box or head_box(image)
     out = QImage(size[0], size[1], _PREMULTIPLIED)
     out.fill(0)
     shown = min(size)

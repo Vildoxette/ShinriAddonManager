@@ -12,7 +12,7 @@ from typing import Any, Mapping
 from ..i18n import SOURCE, in_french, language, phrase, tr
 from .characters import shown_person
 from .errors import NetworkError, SamError
-from .packs import MODEL, SPRITE, Dependency, Pack
+from .packs import MODEL, SPRITE, Dependency, Pack, PackItem
 from .resource_names import reread
 from .resources import Kind, Resource, kind_of
 from .safefs import atomic_write_text
@@ -52,6 +52,12 @@ REFUSALS = (
     phrase("Un aperçu doit être une image JPG."), phrase("Il manque une partie du pack : recommencez la publication."),
     phrase("Cette fiche ne vous appartient pas."), phrase("Adresse inconnue."), phrase("Action impossible."),
     phrase("Le Workshop communautaire a rencontré un problème. Réessayez plus tard."),
+    phrase("Clé d'administration incorrecte."), phrase("Trop d'essais avec une mauvaise clé. Réessayez demain."),
+    phrase("Administration fermée : choisissez d'abord votre propre ADMIN_KEY ({0} caractères au moins) dans les réglages Cloudflare."),
+    phrase(
+        "Votre version de Shinri Addon Manager est trop ancienne pour le Workshop communautaire. Mettez le logiciel à jour : "
+        "dans Paramètres, ou sur github.com/Vildoxette/ShinriAddonManager/releases/latest"
+    ),
 )
 
 
@@ -149,6 +155,49 @@ class Sheet:
         )
 
 
+@dataclass(frozen=True)
+class Complaint:
+    """Un signalement."""
+
+    reason: str
+    note: str
+    created_at: str
+
+
+@dataclass(frozen=True)
+class Case:
+    """Une publication, telle que la voit l'administrateur."""
+
+    card: Card
+    description: str = ""
+    complaints: tuple[Complaint, ...] = ()
+
+
+@dataclass(frozen=True)
+class Board:
+    """Tout le Workshop, pour son administrateur."""
+
+    cases: tuple[Case, ...] = ()
+    used: int = 0  # place prise par les fichiers, en octets
+    most: int = 0
+
+    @classmethod
+    def load(cls, data: Mapping[str, Any]) -> "Board":
+        complaints: dict[str, list[Complaint]] = {}
+        for one in data.get("reports") or []:
+            if isinstance(one, dict):
+                texts = (str(one.get(key) or "")[:most] for key, most in (("reason", 40), ("note", 1000), ("created_at", 40)))
+                complaints.setdefault(str(one.get("pack")), []).append(Complaint(*texts))
+        cases = []
+        for raw in data.get("packs") or []:
+            try:
+                card = Card.load(raw)
+            except (KeyError, TypeError, ValueError, AttributeError):
+                continue
+            cases.append(Case(card, str(raw.get("description") or "")[:400], tuple(complaints.get(card.id, ()))))
+        return cls(tuple(cases), int(data.get("used") or 0), int(data.get("most") or 0))
+
+
 def _reread(group: str, title: str) -> tuple[str, str]:
     """(groupe, titre) d'un élément de la fiche, dans la langue du joueur : les fiches sont publiées en français."""
     if language() == SOURCE:
@@ -190,6 +239,17 @@ def answer(text: str) -> dict[str, Any]:
     return data
 
 
+def kind_key(item: PackItem) -> str:
+    """Rubrique de cet élément, telle que le serveur la connaît."""
+    if item.kind == MODEL:
+        return "modele"
+    if item.kind == SPRITE:
+        slot = Slot.parse(item.slot)
+        return "interruption" if slot is not None and slot.kind == "ct_argue" else "sprites"
+    kind = kind_of(item.path)
+    return (Kind.ITEMS if kind is Kind.PROPS else kind).value  # le serveur n'a qu'une rubrique pour les objets
+
+
 def described(pack: Pack, size: int, sha256: str, previews: int) -> dict[str, Any]:
     """Description d'un pack à publier, en français quelle que soit la langue du joueur."""
     with in_french():
@@ -199,15 +259,13 @@ def described(pack: Pack, size: int, sha256: str, previews: int) -> dict[str, An
 def _described(pack: Pack, size: int, sha256: str, previews: int) -> dict[str, Any]:
     kinds, people, items = [], [], []
     for item in pack.items:
-        slot = Slot.parse(item.slot)
+        slot, kind = Slot.parse(item.slot), kind_key(item)
         if item.kind == MODEL:
-            kind, title = "modele", tr("Modèle 3D : {0}", item.source.label)
+            title = tr("Modèle 3D : {0}", item.source.label)
         elif item.kind == SPRITE:
-            kind = "interruption" if slot is not None and slot.kind == "ct_argue" else "sprites"
             title = slot.label if slot is not None else item.slot
         else:
-            kind, resource = kind_of(item.path), Resource.of(item.path)
-            kind = (Kind.ITEMS if kind is Kind.PROPS else kind).value  # le serveur n'a qu'une rubrique pour les objets
+            resource = Resource.of(item.path)
             title = f"{resource.title} ({resource.place})" if resource.place else resource.title
         kinds.append(kind)
         people += [item.character_name] if item.character_name else []

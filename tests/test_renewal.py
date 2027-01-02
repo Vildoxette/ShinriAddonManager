@@ -241,10 +241,10 @@ def test_an_object_keeps_its_size(fan):
     tab = fan.window.resources_tab
     fan.window.tabs.setCurrentWidget(tab)
     assert pump(fan.app, lambda: tab.index is not None and tab.index.source(board) is not None)
-    path = fan.steam.add_gma("778", crate(sofa, (4, 200, 40), checksum=501), title="Déco")
+    path = fan.steam.add_gma("778", crate(sofa, (4, 200, 100), checksum=501), title="Déco")
     source = ResourceSource((GmaContent(path), f"{sofa}.mdl"), Origin("Déco", "778", f"{sofa}.mdl"))
     fan.run(apply_job(Workshop.of(fan.ctx), tab.index, [ResourceOrder(board, source, size=1.5)]))
-    path = fan.steam.add_gma("778", crate(sofa, (4, 300, 40), checksum=502), title="Déco")
+    path = fan.steam.add_gma("778", crate(sofa, (4, 300, 150), checksum=502), title="Déco")
     os.utime(path, (path.stat().st_mtime + 60,) * 2)  # une minute plus tard : c'est à sa date que l'on voit un fichier de même taille changer
     assert fan.notice()
     fan.press("renew")

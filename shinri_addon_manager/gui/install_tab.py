@@ -977,6 +977,10 @@ class InstallTab(QWidget):
         tone = "err" if wrong else ("warn" if missing or stopped else "ok")
         failed = [tr("{0} : {1}", r.title or r.workshop_id, r.message) for r in results if r.status is InstallStatus.ERROR]
         lines = [text] + [tr("Échec — {0}", line) for line in failed[:3]]
+        trimmed = [r.title for r in results if r.ok and r.trimmed]
+        if trimmed:
+            lines.append(tr("Installés sans les fichiers qui pourraient donner un avantage sur les autres joueurs : {0}.", join_names(trimmed, limit=3)))
+            tone = "warn" if tone == "ok" else tone
         return tone, lines + self._extras_problems(extras)
 
     @staticmethod

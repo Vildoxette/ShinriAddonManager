@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 import struct
 import zlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable, Iterable, Iterator
 
 from ..i18n import tr
@@ -31,6 +31,13 @@ _TEXTURES = {
 }
 _MATERIALS = {"include", "$fallbackmaterial", "$bottommaterial", "$crackmaterial"}
 _BUILT_IN = re.compile(r"^(?:_rt_|env_cubemap$|editor/|dev/|engine/|\[|\d|$)")
+_OVER_WALLS = "$ignorez"
+_IS_ON = re.compile(r"\s*[-+]?0*[1-9]")  # un réglage vaut « oui » dès qu'il n'est pas nul
+_SOLID = re.compile(  # les autres (verre, eau, fil de fer…) laissent voir au travers, et le jeu dessine en fil de fer ceux qu'il ne connaît pas
+    r"(?:vertexlitgeneric|lightmappedgeneric|unlitgeneric|worldvertextransition|worldtwotextureblend|lightmapped_4wayblend|multiblend|eyerefract|eyes"
+    r"|teeth|patch)(?:_\w+)?$"
+)
+_FAINT = 0.9  # opacité en dessous de laquelle on voit ce qu'il y a derrière
 
 
 @dataclass(frozen=True)
@@ -70,6 +77,66 @@ def parse_vmt(text: str) -> tuple[str, list[VmtValue]]:
     return shader, values
 
 
+# --------------------------------------------------------------------------- ce qu'une matière laisse voir
+
+
+@dataclass(frozen=True)
+class Look:
+    over_walls: bool = False  # dessinée par-dessus tout : on la voit à travers les murs
+    clear: bool = False  # on voit au travers, quelle que soit sa texture
+    holed: bool = False  # on voit au travers là où sa texture est transparente
+    glows: bool = False  # se voit dans le noir
+    added: bool = False  # sa lumière s'ajoute à ce qu'il y a derrière : noire, on ne la voit plus
+
+
+def _faint(value: str) -> bool:
+    try:
+        return float(value) < _FAINT
+    except ValueError:
+        return False
+
+
+def look_of(text: str, read: Callable[[str], bytes | None] | None = None, *, doubt: bool = False, depth: int = 0) -> Look:
+    """``read`` : lit la matière que celle-ci reprend (« patch »). ``doubt`` : ce qu'il faut croire de celle que l'on ne peut pas lire."""
+    shader, values = parse_vmt(text)
+    on = lambda *keys: any(item.key in keys and _IS_ON.match(item.value) for item in values)  # noqa: E731
+    faint = any(item.key == "$alpha" and _faint(item.value) or item.value.lower() == "$alpha" for item in values)  # réglée, ou animée
+    unusual = bool(shader) and not _SOLID.match(shader)
+    look = Look(
+        on(_OVER_WALLS), faint or unusual or on("$additive", "$no_draw"), on("$translucent", "$alphatest"),
+        shader.startswith("unlit") or on("$selfillum", "$emissiveblendenabled"), on("$additive"),
+    )
+    included = next((item.value for item in values if item.key == "include"), "") if shader == "patch" else ""
+    if not included:
+        return look
+    data = read(normalize(included)) if read is not None and depth < 3 else None
+    if data is None:
+        return replace(look, clear=look.clear or doubt)
+    other = look_of(data.decode("latin-1"), read, doubt=doubt, depth=depth + 1)
+    return Look(*(mine or theirs for mine, theirs in zip(vars(look).values(), vars(other).values())))
+
+
+def behind_walls(data: bytes) -> bytes | None:
+    """Cette matière, cachée par les murs comme les autres. None : elle l'est déjà."""
+    text = data.decode("latin-1")
+    out, position = [], 0
+    for item in parse_vmt(text)[1]:
+        if item.key == _OVER_WALLS and _IS_ON.match(item.value):
+            out += [text[position : item.start], "0"]
+            position = item.end
+    return "".join([*out, text[position:]]).encode("latin-1") if out else None
+
+
+def places_of(model: Model, name: str) -> list[str]:
+    """Où le jeu cherche cette matière d'un modèle, dans l'ordre."""
+    clean = normalize(name).strip("/").removesuffix(".vmt")
+    folders = [normalize(folder).strip("/") for folder in model.material_dirs] or [""]
+    return ["/".join(part for part in ("materials", folder, clean) if part) + ".vmt" for folder in folders]
+
+
+# --------------------------------------------------------------------------- copie pour un modèle
+
+
 def _short(name: str) -> str:
     """Nom court et unique : le jeu ne sait pas ouvrir un fichier dont le chemin complet dépasse 260 caractères."""
     return f"{zlib.crc32(name.encode('utf-8', 'replace')):08x}_{name.rsplit('/', 1)[-1][-32:].lstrip(' .')}"
@@ -95,16 +162,28 @@ class MaterialSet:
 
 
 class MaterialCollector:
-    """Suit les références d'un modèle : matériaux, textures, matériaux inclus par d'autres."""
+    """Suit les références d'un modèle : matériaux, textures, matériaux inclus par d'autres. La copie est toujours cachée par les murs, même
+    si l'original se dessine par-dessus : voir les autres joueurs au travers serait tricher. ``original`` : où lire un fichier du jeu."""
 
-    def __init__(self, sources: Iterable[Content], in_game: Callable[[str], bool], folder: str) -> None:
+    def __init__(
+        self, sources: Iterable[Content], in_game: Callable[[str], bool], folder: str, original: Callable[[str], Content | None] | None = None
+    ) -> None:
         self._sources = list(sources)
         self._in_game = in_game
+        self._original = original
         self.result = MaterialSet(folder)
         self._included: dict[str, str] = {}
 
     def _find(self, path: str) -> Content | None:
         return next((source for source in self._sources if path in source), None)
+
+    def _find_material(self, path: str) -> Content | None:
+        """Celui du jeu sert tel quel, sauf s'il se voit à travers les murs : il en faut alors une copie."""
+        source = self._find(path)
+        if source is None and self._original is not None and (given := self._original(path)) is not None:
+            if given.size(path) <= MAX_VMT and look_of(given.read(path).decode("latin-1")).over_walls:
+                return given
+        return source
 
     def add_model(self, model: Model) -> None:
         folders = [normalize(folder).strip("/") for folder in model.material_dirs] or [""]
@@ -112,7 +191,7 @@ class MaterialCollector:
             clean = normalize(name).strip("/").removesuffix(".vmt")
             for folder in folders:
                 path = "/".join(part for part in ("materials", folder, clean) if part) + ".vmt"
-                source = self._find(path)
+                source = self._find_material(path)
                 if source is not None:
                     self.result.files[f"materials/{self.result.material_dir}{clean}.vmt"] = self._rewrite(source, path)
                     break
@@ -130,7 +209,10 @@ class MaterialCollector:
         shader, values = parse_vmt(text)
         out, position = [], 0
         for item in values:
-            new = self._material(item) if item.key in _MATERIALS else self._texture(item, shader)
+            if item.key == _OVER_WALLS:
+                new = "0"
+            else:
+                new = self._material(item) if item.key in _MATERIALS else self._texture(item, shader)
             if new is not None:
                 out += [text[position : item.start], new]
                 position = item.end
@@ -156,7 +238,7 @@ class MaterialCollector:
         full = item.key == "include"  # « include » s'écrit avec materials/ et .vmt, les autres sans
         name = normalize(item.value).strip("/").removesuffix(".vmt")
         path = f"{name}.vmt" if full else f"materials/{name}.vmt"
-        source = self._find(path)
+        source = self._find_material(path)
         if source is None:
             if full and not self._in_game(path):
                 self.result.missing_materials.append(item.value)

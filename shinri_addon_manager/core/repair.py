@@ -8,15 +8,17 @@ dans l'ordre suffit, sans l'addon d'origine ni connexion.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable, Mapping
 
 from .bodyparts import in_order
 from .engine_check import refusal
 from .errors import SamError
 from .folder_swap import FolderSwap, Payload, payload_size
+from .materials import behind_walls
+from .overrides import RECORD_FILE as RESOURCES_FILE, ResourceRecord, active_resources
 from .replacements import RECORD_FILE, Layer, Replacement, active_replacements
 from .reporter import CancelToken
 
@@ -89,6 +91,69 @@ def repair(addons_dir: Path, broken: Iterable[Replacement], cancel: CancelToken 
     for replacement in found.left:
         log.warning("Modèle refusé par le jeu, non réparé : %s (%s)", replacement.folder, found.problem or "fichier abîmé")
     return found
+
+
+def hide_behind_walls(addons_dir: Path, cancel: CancelToken | None = None) -> int:
+    """Corrige les matières posées par une ancienne version et qui se voient à travers les murs : ce serait tricher (``fair_play.py``).
+    Retourne le nombre de dossiers corrigés."""
+
+    def fixed(_record: Replacement | ResourceRecord, files: Mapping[str, Path]) -> dict[str, bytes] | None:
+        found = {rel: behind_walls(path.read_bytes()) for rel, path in files.items() if rel.endswith(".vmt")}
+        return {rel: data for rel, data in found.items() if data is not None} or None
+
+    return _rework(addons_dir, [*active_replacements(addons_dir), *active_resources(addons_dir)], fixed, cancel)
+
+
+def sort_out(
+    addons_dir: Path, check: Callable[[Iterable[str], Path], tuple[set[str], dict[str, bytes]]], cancel: CancelToken | None = None
+) -> list[str]:
+    """Compare à l'original ce qu'une ancienne version a posé, et note ce qui donnerait un avantage (``ResourceChange.fair``). ``check`` rend,
+    parmi ces fichiers de ce dossier, ceux que l'on refuse, et les sons gardés une fois ajustés. Retourne ces derniers."""
+    changed: list[str] = []
+
+    def checked(record: Replacement | ResourceRecord, files: Mapping[str, Path]) -> dict[str, bytes] | None:
+        assert isinstance(record, ResourceRecord)
+        todo = [change for change in record.changes if change.fair is None]
+        if not todo:
+            return None
+        out, adjusted = check([rel for change in todo for rel in change.files if rel in files], addons_dir / record.folder)
+        record.changes = [replace(c, fair=out.isdisjoint(c.files)) if c.fair is None else c for c in record.changes]
+        changed.extend(sorted(adjusted))
+        return adjusted
+
+    return changed if _rework(addons_dir, active_resources(addons_dir), checked, cancel) else []
+
+
+def _rework(
+    addons_dir: Path, records: Iterable[Replacement | ResourceRecord],
+    change: Callable[[Replacement | ResourceRecord, Mapping[str, Path]], dict[str, bytes] | None], cancel: CancelToken | None,
+) -> int:
+    """Refait les dossiers où ``change`` corrige quelque chose, tous ou aucun. Il reçoit la fiche d'un dossier et ses fichiers, et rend ceux à
+    remplacer (None : rien ne change)."""
+    swap, fixed = FolderSwap(addons_dir, cancel), 0
+    try:
+        for record in records:
+            places = {rel: addons_dir.joinpath(record.folder, *rel.split("/")) for rel, _size in record.files}
+            here = {rel: path for rel, path in places.items() if path.is_file()}
+            new = change(record, here)
+            if new is None:
+                continue
+            files: dict[str, Payload] = {**here, **new}
+            record.files = [(rel, payload_size(files[rel]) if rel in files else size) for rel, size in record.files]
+            swap.replace(record.folder, record.managed)
+            swap.add(record.folder, {**files, RESOURCES_FILE if isinstance(record, ResourceRecord) else RECORD_FILE: record.to_bytes()})
+            fixed += 1
+        if fixed:
+            swap.commit()
+            log.info("Règle commune : %d dossier(s) revus.", fixed)
+    except (SamError, OSError) as exc:  # le jeu les tient ouverts, ou il est introuvable : ce sera au prochain démarrage
+        swap.abort()
+        log.warning("Dossiers non revus : %s", exc)
+        return 0
+    except BaseException:
+        swap.abort()
+        raise
+    return fixed
 
 
 def _repaired(addons_dir: Path, replacement: Replacement) -> dict[str, Payload] | None:

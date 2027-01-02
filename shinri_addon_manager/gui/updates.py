@@ -4,20 +4,20 @@ from __future__ import annotations
 
 import logging
 import sys
-from datetime import datetime
+import time
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QObject, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QTextDocument
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QProgressBar, QTextBrowser, QVBoxLayout, QWidget
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QGuiApplication, QTextDocument
+from PySide6.QtWidgets import QDialog, QHBoxLayout, QLineEdit, QProgressBar, QTextBrowser, QVBoxLayout, QWidget
 
 from ..constants import APP_NAME, APP_VERSION
 from ..core.errors import NetworkError
 from ..core.reporter import CancelToken, Reporter
 from ..core.updates import (
-    PAGE_URL, RELEASES_URL, Form, Package, Release, UpdateError, check_package, current_form, explain, newest,
-    parse_releases, replace_portable, start_installer, update_repository,
+    GONE, PAGE_URL, RELEASES_URL, WARNED, Form, Package, Release, UpdateError, UpdateMemory, check_package, current_form, direct_link, explain,
+    newest, parse_releases, replace_portable, start_installer, update_repository,
 )
 from ..i18n import decimal, tr
 from .context import AppContext
@@ -29,19 +29,27 @@ from .workers import Job, JobWorker, LatestTask, start_job
 log = logging.getLogger("sam.updates")
 
 NO_ADDRESS = tr("L'adresse des mises à jour n'est pas encore connue de cette version : elle se saisit dans les Paramètres.")
+REQUIRED, UNCHECKED = "version obligatoire", "trop longtemps sans vérifier"  # raisons de bloquer le logiciel
+_HOUR = 3600
+_WHILE_OPEN = 6 * _HOUR  # entre deux recherches, quand le logiciel reste ouvert
+_RETRY, _RETRY_LOCKED = 1800, 120  # après un échec, en secondes
 
 
-def check_job(repository: str, tests: bool) -> Job:
-    """Cherche une version plus récente. Résultat : Release, None, ou la raison de l'échec (texte)."""
+class _Gone(str):
+    """Raison de l'échec quand GitHub a bien répondu, mais que le dépôt n'existe plus."""
 
-    def job(_reporter: Reporter, cancel: CancelToken) -> Release | None | str:
+
+def check_job(repository: str) -> Job:
+    """Demande les versions publiées. Résultat : leur liste, ou la raison de l'échec (texte)."""
+
+    def job(_reporter: Reporter, cancel: CancelToken) -> list[Release] | str:
         url = RELEASES_URL.format(repository)
         answer = fetch_pages([url], cancel)[url]
         if isinstance(answer, NetworkError):
             log.info("Recherche de mise à jour impossible : %s %s", answer.message, answer.detail or "")
-            return explain(answer)
+            return _Gone(explain(answer)) if answer.status in GONE else explain(answer)
         try:
-            return newest(parse_releases(answer), tests=tests)
+            return parse_releases(answer)
         except UpdateError as exc:
             return exc.message
 
@@ -84,13 +92,21 @@ class Updater(QObject):
     def __init__(self, ctx: AppContext, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._ctx = ctx
-        self.release: Release | None = None
-        self.state = "idle"  # idle, checking, latest, available, failed
+        self.memory = UpdateMemory(ctx.data_dir / "versions.json")
+        self.release: Release | None = self.memory.required
+        self.state = "available" if self.release else "idle"  # idle, checking, latest, available, failed
         self.problem = ""
         self.form = current_form()
+        self._stuck = False  # la dernière recherche a échoué, et la précédente réponse est trop ancienne
+        self._asked = True  # le joueur a demandé cette recherche
+        self._tried = 0.0  # dernière recherche, réussie ou non
         self._finder = LatestTask(ctx, self)
         self._finder.done.connect(self._on_found)
         self._finder.failed.connect(self._on_found)
+        self._clock = QTimer(self)
+        self._clock.setInterval(60_000)
+        self._clock.timeout.connect(self._on_minute)
+        self._clock.start()
 
     @property
     def repository(self) -> str:
@@ -100,34 +116,73 @@ class Updater(QObject):
     def page(self) -> str:
         return (self.release.page if self.release else "") or (PAGE_URL.format(self.repository) if self.repository else "")
 
+    @property
+    def link(self) -> str:
+        """Adresse de l'installateur, pour le télécharger soi-même."""
+        return direct_link(self.repository, self.release)
+
+    @property
+    def lock(self) -> str:
+        """Pourquoi seul l'écran de mise à jour doit marcher ; « » quand rien ne bloque. Le code source ne peut pas se remplacer lui-même :
+        il n'est jamais bloqué."""
+        if self.form is Form.SOURCE or not self.repository:
+            return ""
+        return REQUIRED if self.memory.required is not None else UNCHECKED if self._stuck else ""
+
+    @property
+    def soon_locked(self) -> bool:
+        """Les recherches échouent depuis plusieurs jours : il faut prévenir avant de bloquer."""
+        failing = self.state == "failed" and self.memory.age() > WARNED
+        return failing and not self.lock and self.form is not Form.SOURCE and bool(self.repository)
+
     def check(self) -> None:
+        self._look(asked=True)
+
+    def _look(self, *, asked: bool) -> None:
         if not self.repository:
             self._set("failed", NO_ADDRESS)
             return
+        self._asked, self._tried = asked, time.time()
         self._set("checking")
-        self._finder.request(check_job(self.repository, self._ctx.settings.test_versions))
+        self._finder.request(check_job(self.repository))
 
     def check_if_due(self) -> None:
-        """Au démarrage : une recherche discrète par jour, si le joueur ne l'a pas désactivée."""
-        settings = self._ctx.settings
-        today = datetime.now().strftime("%Y-%m-%d")
-        if settings.check_updates and self.repository and settings.last_update_check != today:
-            self.check()
+        """À l'ouverture : une version obligatoire doit se savoir vite. Une heure au moins sépare deux recherches, sauf si une nouvelle
+        version attend déjà : elle est alors proposée à nouveau."""
+        memory = self.memory
+        if self.repository and (memory.offered or not memory.heard or memory.age() >= _HOUR):
+            self._look(asked=False)
+
+    def _on_minute(self) -> None:
+        """Le logiciel peut rester ouvert plusieurs jours."""
+        wait = _RETRY_LOCKED if self._stuck else _RETRY
+        if self.repository and not self._finder.running and self.memory.age() >= _WHILE_OPEN and abs(time.time() - self._tried) >= wait:
+            self._look(asked=False)
 
     def _set(self, state: str, problem: str = "") -> None:
         self.state, self.problem = state, problem
         self.changed.emit()
 
-    def _on_found(self, result: Release | None | str) -> None:
+    def _on_found(self, result: list[Release] | str) -> None:
         if isinstance(result, str):
-            self.release = None
+            if isinstance(result, _Gone):  # plus rien ne peut être obligatoire : sinon, un dépôt supprimé bloquerait tout le monde pour toujours
+                self.memory.note([])
+                self._stuck = False
+            self._stuck = self._stuck or self.memory.expired()
+            self.release = self.memory.required
             self._set("failed", result)
             return
-        if result is None:  # sinon, on cherche encore au prochain démarrage : la nouvelle version reste proposée
-            self._ctx.remember(last_update_check=datetime.now().strftime("%Y-%m-%d"))
-        self.release = result
-        log.info("Mise à jour : %s", f"version {result.label} disponible" if result else f"la version {APP_VERSION} est la dernière")
-        self._set("available" if result else "latest")
+        self._stuck = False
+        self.memory.note(result)
+        settings, needed = self._ctx.settings, self.memory.required
+        found = self.release = needed or newest(result, tests=settings.test_versions)
+        what = f"version {found.label} {'obligatoire' if needed else 'disponible'}" if found else f"la version {APP_VERSION} est la dernière"
+        log.info("Mise à jour : %s", what)
+        if found is not None and needed is None and not self._asked and not settings.check_updates:
+            self.release = None  # le joueur ne veut pas qu'on lui propose les autres
+            self._set("idle")
+            return
+        self._set("available" if found else "latest")
 
     def package(self) -> Package | None:
         return self.release.package(self.form) if self.release and self.form is not Form.SOURCE else None
@@ -142,6 +197,44 @@ class Updater(QObject):
             self._ctx, install_job(self.release, package, self.form, self._ctx.data_dir / "maj"), self,
             on_progress=on_progress, on_done=lambda _result: self.restarting.emit(), on_failed=on_failed,
         )
+
+
+class DirectLink(QWidget):
+    """Adresse de l'installateur, à ouvrir ou à copier quand le logiciel n'arrive pas à le télécharger lui-même."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(6)
+        root.addWidget(hint_label(tr("Vous pouvez télécharger l'installateur vous-même, puis le lancer par-dessus : rien n'est perdu.")))
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.address = QLineEdit()
+        self.address.setReadOnly(True)
+        self.address.setFocusPolicy(Qt.FocusPolicy.ClickFocus)  # sinon, elle se sélectionne dès qu'un bouton voisin disparaît
+        self.address.setAccessibleName(tr("Lien direct de l'installateur"))
+        set_tip(self.address, tr("Lien direct de l'installateur, à ouvrir dans un navigateur"))
+        self.copy = make_button(tr("Copier le lien"), "small", tooltip=tr("Pour l'ouvrir ailleurs, ou l'envoyer à quelqu'un"))
+        self.open = make_button(tr("Télécharger dans le navigateur"), "small", tooltip=tr("Ouvrir ce lien : le téléchargement commence dans votre navigateur"))
+        row.addWidget(self.address, 1)
+        row.addWidget(self.copy)
+        row.addWidget(self.open)
+        root.addLayout(row)
+        self.copy.clicked.connect(self._on_copy)
+        self.open.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(self.address.text())))
+        self.hide()
+
+    def set_link(self, link: str) -> None:
+        """« » : rien à montrer."""
+        self.address.setText(link)
+        self.address.setCursorPosition(0)
+        self.copy.setText(tr("Copier le lien"))
+        self.setVisible(bool(link))
+
+    def _on_copy(self) -> None:
+        QGuiApplication.clipboard().setText(self.address.text())
+        self.copy.setText(tr("Lien copié"))
 
 
 class UpdateDialog(QDialog):
@@ -164,11 +257,12 @@ class UpdateDialog(QDialog):
         self.notes.anchorClicked.connect(self._open_link)
         self.notes.setMinimumHeight(220)
         self.warning = text_label("", "warning")
+        self.link = DirectLink()
         self.progress = QProgressBar()
         self.progress.setRange(0, 1000)
         self.progress.setTextVisible(False)
         self.step = hint_label("", wrap=False)
-        for widget in (self.headline, self.details, self.notes, self.warning, self.progress, self.step):
+        for widget in (self.headline, self.details, self.notes, self.warning, self.link, self.progress, self.step):
             root.addWidget(widget)
         buttons = QHBoxLayout()
         self.page_button = make_button(tr("Ouvrir la page de téléchargement"), "flat", tooltip=tr("Ouvrir la page GitHub du logiciel, pour télécharger cette version vous-même"))
@@ -198,6 +292,8 @@ class UpdateDialog(QDialog):
                 release.notes or tr("*L'auteur n'a pas décrit les nouveautés.*"), QTextDocument.MarkdownFeature.MarkdownNoHTML
             )
             details += tr(" Vos réglages, vos addons et vos remplacements seront conservés.")
+            if updater.lock:
+                warnings.append(tr("Mise à jour obligatoire : le reste du logiciel ne marchera plus sans elle."))
             if release.test:
                 warnings.append(tr("Version d'essai : elle n'est pas encore proposée aux autres joueurs."))
             if updater.form is Form.SOURCE:
@@ -219,6 +315,7 @@ class UpdateDialog(QDialog):
         self.details.setText(details)
         self.warning.setText("\n".join(f"⚠  {text}" for text in warnings))
         self.warning.setVisible(bool(warnings))
+        self.link.set_link("")
         self.notes.setVisible(found)
         self.progress.hide()
         self.step.hide()
@@ -241,6 +338,7 @@ class UpdateDialog(QDialog):
             self._on_failed(tr("Une autre opération est en cours : attendez qu'elle se termine."))
             return
         self.warning.hide()
+        self.link.set_link("")
         self.install_button.setEnabled(False)
         self.close_button.setText(tr("Annuler"))
         self.progress.setValue(0)
@@ -265,6 +363,7 @@ class UpdateDialog(QDialog):
         if not cancelled:
             self.warning.setText(tr("⚠  {0}\nVotre version actuelle n'a pas été modifiée : elle fonctionne toujours.", message))
             self.warning.show()
+            self.link.set_link(self._updater.link)
             self.adjustSize()
 
     def _on_close(self) -> None:

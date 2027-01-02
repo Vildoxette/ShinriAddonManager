@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Collection as Collection_, Iterable
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QIcon, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QDialog, QFileDialog, QHBoxLayout, QLineEdit, QPlainTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
@@ -18,6 +18,7 @@ from ..core.bundles import Bundle
 from ..core.community import MAX_MEMBERS, Collection
 from ..core.errors import SamError
 from ..core.pack_engine import Exportable, Review, ReviewItem
+from ..core.pack_sample import kinds_of
 from ..core.packs import MAX_AUTHOR, MAX_TITLE, MODEL, RESOURCE, SPRITE, SUFFIX, Dependency, Pack, PackItem, new_id, open_pack
 from ..core.priority import join_names
 from ..core.resources import kind_of
@@ -29,6 +30,8 @@ from .links import open_workshop_pages
 from .pack_jobs import (
     Export, ExportList, PackShop, Parcel, Received, bundle_job, code_job, cover, encoded, export_job, exportable_job, preview_from_file,
 )
+from .pack_preview import PackPreview
+from .pictures import NEUTRAL, fill_pane
 from .replace_widgets import JobBar
 from .resource_list import icon_of
 from .theme import COLORS, picture_icon, set_property
@@ -80,6 +83,30 @@ class CheckTree(QTreeWidget):
         self.blockSignals(False)
         self.changed.emit()
 
+    @property
+    def current(self) -> object:
+        """Valeur de la ligne choisie. None : aucune, ou le nom d'un groupe."""
+        item = self.currentItem()
+        return item.data(0, _ITEM) if item is not None else None
+
+    def values(self) -> list:
+        """Éléments que l'on peut regarder, dans l'ordre de la liste."""
+        return [item.data(0, _ITEM) for item in self._items() if not item.isDisabled()]
+
+    def go(self, value: object) -> None:
+        for item in self._items():
+            if item.data(0, _ITEM) is value:
+                self.setCurrentItem(item)
+                self.scrollToItem(item)
+
+    def picture(self, value: object, image: QImage) -> None:
+        """Remplace l'icône de cet élément par sa vignette."""
+        self.blockSignals(True)
+        for item in self._items():
+            if item.data(0, _ITEM) is value:
+                item.setIcon(0, _framed(image))
+        self.blockSignals(False)
+
     def _items(self) -> list[QTreeWidgetItem]:
         return [self.topLevelItem(g).child(n) for g in range(self.topLevelItemCount()) for n in range(self.topLevelItem(g).childCount())]
 
@@ -102,12 +129,16 @@ def _icon(kind: str, path: str = "") -> QIcon:
 
 
 def _framed(image: QImage) -> QIcon:
-    """Vignette au centre d'un carré : les titres restent alignés, quelle que soit la forme de l'image."""
-    side = 68
+    """Vignette au centre d'un carré : les titres restent alignés, quelle que soit la forme de l'image. Le fond est neutre : une
+    icône noire s'y voit aussi bien qu'une blanche."""
+    side, edge = 92, 4
     square = QPixmap(side, side)
     square.fill(Qt.GlobalColor.transparent)
-    small = image.scaled(side, side, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+    room = side - 2 * edge
+    small = image.scaled(room, room, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
     painter = QPainter(square)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    fill_pane(painter, QRectF(0, 0, side, side), NEUTRAL, 10)
     painter.drawImage((side - small.width()) // 2, (side - small.height()) // 2, small)
     painter.end()
     return QIcon(square)
@@ -420,7 +451,7 @@ class ExportDialog(QDialog):
             label = text_label(pack.title)
             label.setToolTip(str(path))
             row.addWidget(label, 1)
-            drop = make_button(tr("Retirer"), "link", tooltip=tr("Ne pas envoyer cette image avec le pack"))
+            drop = make_button(tr("Retirer"), "link", tooltip=tr("Ne pas mettre ce pack dans la collection"))
             drop.setAutoDefault(False)
             drop.clicked.connect(lambda _on=False, number=number: self._drop_file(number))
             row.addWidget(drop)
@@ -548,30 +579,38 @@ class Heading:
     cover: QImage | None = None
 
 
+_BRIEF = 240  # caractères d'une description, au-dessus de la liste
+
+
 class ReviewDialog(QDialog):
-    """Contenu d'un pack reçu, ou de tous ceux d'une collection. ``selection`` : ce qu'il faut appliquer, une fois la fenêtre
-    validée."""
+    """Contenu d'un pack reçu, ou de tous ceux d'une collection : chaque élément se regarde et s'écoute, avant et après.
+    ``selection`` : ce qu'il faut appliquer, une fois la fenêtre validée."""
 
     recheck = Signal()
 
-    def __init__(self, received: list[Received], heading: Heading | None = None, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, ctx: AppContext, packs: PackShop, received: list[Received], heading: Heading | None = None, parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
         self.received, self._heading = received, heading
         self.setWindowTitle(tr("Contenu de la collection") if heading is not None else tr("Contenu du pack"))
-        self.resize(900, 720)
+        self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
+        host = parent.window().size() if parent is not None else QSize(1160, 800)
+        self.resize(max(960, round(host.width() * 0.92)), max(520, round(host.height() * 0.94)))
         root = QVBoxLayout(self)
-        root.setContentsMargins(22, 18, 22, 18)
-        root.setSpacing(12)
+        root.setContentsMargins(20, 14, 20, 14)
+        root.setSpacing(10)
         head = QHBoxLayout()
-        head.setSpacing(18)
-        self.cover = Thumb(214, 120)
+        head.setSpacing(16)
+        self.cover = Thumb(160, 90)
         head.addWidget(self.cover, 0, Qt.AlignmentFlag.AlignTop)
         names = QVBoxLayout()
-        names.setSpacing(4)
-        self.title = text_label("", "page")
+        names.setSpacing(2)
+        self.title = text_label("", "title")
         self.author = hint_label("")
         self.description = text_label("")
-        for label in (self.title, self.author, self.description):
+        self.changes = text_label("", "headline")
+        for label in (self.title, self.author, self.description, self.changes):
             names.addWidget(label)
         names.addStretch(1)
         head.addLayout(names, 1)
@@ -583,9 +622,23 @@ class ReviewDialog(QDialog):
         self._needs.setContentsMargins(0, 0, 0, 0)
         self._needs.setSpacing(6)
         root.addWidget(self.needs)
-        root.addWidget(section_label(tr("Que voulez-vous appliquer ?")))
+        body = QHBoxLayout()
+        body.setSpacing(16)
+        choose = QVBoxLayout()
+        choose.setSpacing(6)
+        choose.addWidget(section_label(tr("Que voulez-vous appliquer ?")))
         self.tree = CheckTree()
-        root.addWidget(self.tree, 1)
+        self.tree.setIconSize(QSize(46, 46))
+        self.tree.setMinimumWidth(280)
+        choose.addWidget(self.tree, 1)
+        body.addLayout(choose, 4)
+        look = QVBoxLayout()
+        look.setSpacing(6)
+        look.addWidget(section_label(tr("Aperçu : rien n'est encore installé")))
+        self.preview = PackPreview(ctx, packs.sampler())
+        look.addWidget(self.preview, 1)
+        body.addLayout(look, 7)
+        root.addLayout(body, 1)
         foot = QHBoxLayout()
         self.count = hint_label("")
         foot.addWidget(self.count, 1)
@@ -598,7 +651,38 @@ class ReviewDialog(QDialog):
         cancel.clicked.connect(self.reject)
         self.ok.clicked.connect(self.accept)
         self.tree.changed.connect(self._refresh)
+        self.tree.currentItemChanged.connect(lambda _now, _before: self._show_current())
+        self.preview.stepped.connect(self.step)
+        self.preview.thumbed.connect(self._on_thumb)
         self.show_received(received)
+
+    # ------------------------------------------------------------------ regarder
+
+    def step(self, by: int) -> None:
+        """Élément suivant (1) ou précédent (−1)."""
+        values = self.tree.values()
+        index = next((n for n, value in enumerate(values) if value is self.tree.current), -1) + by
+        if 0 <= index < len(values):
+            self.tree.go(values[index])
+
+    def _show_current(self) -> None:
+        value, values = self.tree.current, self.tree.values()
+        rank = next((n for n, one in enumerate(values) if one is value), None)
+        if rank is None:
+            if value is None and values and self.preview.drawn is not None:
+                return  # le nom d'un groupe : ce qu'on regardait reste affiché
+            self.preview.show_nothing(tr("Choisissez un élément dans la liste pour le voir ou l'écouter."))
+            return
+        ahead = [(id(one), (one[0].review.opened, one[1].item)) for one in values[rank : rank + 2]]
+        item: ReviewItem = value[1]
+        self.preview.show_element(id(value), tr("{0} : {1}", item.group, item.title), (rank + 1, len(values)), ahead)
+
+    def _on_thumb(self, key: object, image: QImage) -> None:
+        for value in self.tree.values():
+            if id(value) == key:
+                self.tree.picture(value, image)
+
+    # ------------------------------------------------------------------ contenu
 
     @property
     def reviews(self) -> list[Review]:
@@ -619,9 +703,19 @@ class ReviewDialog(QDialog):
                 if item.ready and not rival:
                     taken |= {target: one.title for target in _targets(item)}
                 group = item.group if self._heading is None else one.title if alone else f"{one.title} › {item.group}"
+                here = one.review.installed
+                refused = item.refused and item.ready and here is not None and one.version > here.version
                 note = self._note(item) + (tr(" · déjà fourni par « {0} »", rival) if rival else "")
-                rows.append((group, item.title, note, _icon(item.item.kind, item.item.path), (one, item), not item.note and not rival, item.ready))
+                note += tr(" · vous ne l'aviez pas gardé") if refused else ""
+                checked = not item.note and not rival and not refused
+                rows.append((group, item.title, note, _icon(item.item.kind, item.item.path), (one, item), checked, item.ready))
         self.tree.fill(rows)
+        values = self.tree.values()
+        self.preview.set_elements({id(value): (value[0].review.opened, value[1].item) for value in values})
+        if values:
+            self.tree.go(values[0])
+        else:
+            self._show_current()
 
     def _show_heading(self, reviews: list[Review]) -> None:
         total = sum(len(review.items) for review in reviews)
@@ -640,8 +734,13 @@ class ReviewDialog(QDialog):
             elements = tr("{0} packs, {1}", len(reviews), elements)
         self.title.setText(heading.title)
         self.author.setText(f"{tr('Par {0} · ', heading.author) if heading.author else ''}{elements}")
-        self.description.setText(heading.description[:600])
-        self.description.setVisible(bool(heading.description))
+        brief = " ".join(heading.description.split())
+        self.description.setText(brief if len(brief) <= _BRIEF else brief[:_BRIEF].rstrip() + "…")
+        set_tip(self.description, heading.description[:1500])
+        self.description.setVisible(bool(brief))
+        kinds = kinds_of(item.item for review in reviews for item in review.items)
+        self.changes.setText(tr("Ce qui change : {0}", " · ".join(tr("{0} ({1})", name, count) for name, count in kinds.items())))
+        self.changes.setVisible(bool(kinds))
         shown = heading.cover is not None and not heading.cover.isNull()
         self.cover.show_image(heading.cover if shown else None)
         self.cover.setVisible(shown)
@@ -681,8 +780,14 @@ class ReviewDialog(QDialog):
         if item.missing:
             return tr("Il manque l'addon ") + listed([tr("« {0} »", d.title) for d in item.missing])
         source = item.item.source
-        where = tr("de l'addon « {0} »", source.label) if source.workshop_id else tr("« {0} »", source.label)
-        return " · ".join(t for t in (where, item.note, tr("remplacera votre réglage : {0}", item.current) if item.current else "") if t)
+        where = tr("« {0} » (Workshop)", source.label) if source.workshop_id else tr("« {0} »", source.label)
+        if item.current:
+            what = tr("Remplace votre réglage {0} par {1}", item.current, where)
+        elif item.placed:
+            what = tr("Déjà en place avec ce pack : {0}", where)
+        else:
+            what = where if item.note else tr("Remplace l'original par {0}", where)
+        return " · ".join(t for t in (what, item.note) if t)
 
     def _show_needs(self, missing: list[Dependency]) -> None:
         clear_layout(self._needs)

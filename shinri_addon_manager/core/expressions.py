@@ -19,6 +19,7 @@ import struct
 from dataclasses import dataclass, field
 from typing import Iterable, Sequence
 
+from ..i18n import tr
 from .engine_check import refusal
 from .mdl import InvalidModelError
 
@@ -167,7 +168,7 @@ def read_tables(mdl: bytes) -> Tables:
             found.rules.append((target, [struct.unpack_from("<iI", mdl, at + first + 8 * n) for n in range(count)]))
         return found
     except (struct.error, ValueError) as exc:
-        raise InvalidModelError("Expressions du visage illisibles.") from exc
+        raise InvalidModelError(tr("Expressions du visage illisibles.")) from exc
 
 
 def names(mdl: bytes) -> list[str]:

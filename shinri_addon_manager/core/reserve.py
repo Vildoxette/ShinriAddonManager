@@ -22,9 +22,10 @@ from typing import Collection, Iterable, Iterator
 
 from ..i18n import tr
 from .errors import InstallError
+from .fair_play import refusal
 from .folder_swap import FolderSwap
 from .overlay import OverlayEngine
-from .overrides import ResourceChange, ResourcePlan, ResourceRecord, folder_of, named, together
+from .overrides import ResourceChange, ResourceEngine, ResourcePlan, ResourceRecord, folder_of, named, resource_changes, together
 from .pack_store import Folder, Snapshot, as_folder, put_folder, write_state
 from .priority import join_names
 from .replacements import ModelPlan, Origin, Replacement, SpriteChange, SpritePlan, without
@@ -102,6 +103,11 @@ class Saved:
         if self.sprites is not None:
             return tr("Sprites de {0}", self.sprites.character)
         return named(self.resource.path) if self.resource is not None else ""
+
+    @property
+    def refused(self) -> bool:
+        """Un fichier que l'on ne remplace plus : il ne reviendra pas en jeu."""
+        return self.character is None and all(change.refused for change in self.resources)
 
     @property
     def places(self) -> set[tuple[str, str]]:
@@ -357,6 +363,9 @@ class ReserveEngine(OverlayEngine):
         chosen = [saved for saved in place.all() if saved.id in wanted]
         if not chosen:
             raise InstallError(tr("Cette modification n'est plus enregistrée."))
+        chosen, asked = [saved for saved in chosen if not saved.refused], chosen
+        if not chosen:
+            raise InstallError(refusal(asked[0].resources[0].path))
         now = Snapshot.of(self.addons_dir)
         final: dict[str, Folder | None] = {}
         out: list[dict[str, Folder]] = []
@@ -372,7 +381,7 @@ class ReserveEngine(OverlayEngine):
         """Tout ce qui peut revenir sans rien remplacer : le plus récent d'abord, quand deux visent la même place."""
         busy, chosen = _places(Snapshot.of(self.addons_dir)), []
         for saved in self.reserve.all():
-            if not busy & saved.places:
+            if not saved.refused and not busy & saved.places:
                 busy |= saved.places
                 chosen.append(saved.id)
         if not chosen:
@@ -432,6 +441,18 @@ class ReserveEngine(OverlayEngine):
         self._report_kept(kept)
         self.reserve.tidy(self.addons_dir)
         return saved
+
+
+def withdraw_blocked(addons_dir: Path, data_dir: Path, reporter: Reporter | None = None, cancel: CancelToken | None = None) -> list[str]:
+    """Retire du jeu ce que l'on ne remplace plus, posé par une ancienne version : l'original revient, et le fichier du joueur reste un mois
+    dans la corbeille. Retourne leurs noms."""
+    gone = [change for change in resource_changes(addons_dir).values() if change.refused]
+    if not gone:
+        return []
+    groups = together(gone)
+    with ReserveEngine(addons_dir, Reserve(data_dir), (), reporter, cancel).keeping([Target(paths=tuple(c.path for c in g)) for g in groups], Trash(data_dir)):
+        ResourceEngine(addons_dir, reporter, cancel).restore([change.path for change in gone])
+    return [named(group[0].path) for group in groups]
 
 
 def _split_resources(folder: Folder | None, paths: set[str]) -> tuple[Folder | None, Folder | None]:

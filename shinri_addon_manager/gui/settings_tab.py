@@ -76,6 +76,7 @@ class SettingsTab(QWidget):
     textSizeChosen = Signal(int)
     restartWanted = Signal()
     problemReported = Signal()
+    adminWanted = Signal()  # administration du Workshop communautaire
 
     def __init__(self, ctx: AppContext, updater: Updater, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -113,6 +114,7 @@ class SettingsTab(QWidget):
         card.addSpacing(6)
         card.addWidget(self.text_size)
         self._build_updates(self._card(root, tr("Mises à jour du logiciel")))
+        self._build_packs(self._card(root, tr("Mises à jour des packs installés")))
         self._build_paths(self._card(
             root, tr("Dossiers de Steam et du jeu"),
             tr(
@@ -237,6 +239,9 @@ class SettingsTab(QWidget):
         self.community_edit.editingFinished.connect(self._on_community)
         community.addWidget(hint_label(tr("Workshop communautaire : adresse d'essai"), wrap=False))
         community.addWidget(self.community_edit, 1)
+        self.btn_admin = make_button(tr("Administration du Workshop"), "link", tooltip=tr("Réservé à la personne qui gère le Workshop communautaire : signalements, packs à masquer ou à supprimer"))
+        self.btn_admin.clicked.connect(self.adminWanted)
+        community.addWidget(self.btn_admin)
         card.addLayout(community)
         card.addWidget(hint_label(tr("{0} — version {1}", APP_NAME, APP_VERSION)))
 
@@ -278,6 +283,7 @@ class SettingsTab(QWidget):
     def showEvent(self, event) -> None:  # noqa: N802, ANN001
         super().showEvent(event)
         self._show_precise()  # il a pu être installé depuis la fenêtre de détourage
+        self._show_packs()  # de même, « Automatiquement » se coche aussi dans le bandeau
 
     def _build_updates(self, root: QVBoxLayout) -> None:
         """Version installée, recherche d'une nouvelle version, et préférences (enregistrées tout de suite)."""
@@ -291,8 +297,8 @@ class SettingsTab(QWidget):
         row.addWidget(self.btn_update)
         row.addWidget(self.update_state, 1)
         root.addLayout(row)
-        self.chk_updates = QCheckBox(tr("Rechercher une mise à jour au démarrage, une fois par jour"))
-        set_tip(self.chk_updates, tr("Vous serez prévenu en bas à gauche. Rien ne s'installe sans votre accord."))
+        self.chk_updates = QCheckBox(tr("Me proposer les nouvelles versions dès l'ouverture"))
+        set_tip(self.chk_updates, tr("Vous serez prévenu en bas à gauche. Rien ne s'installe sans votre accord. Si la case est décochée, seules les mises à jour obligatoires se montrent."))
         self.chk_tests = QCheckBox(tr("Recevoir aussi les versions d'essai, avant leur sortie pour tout le monde"))
         set_tip(self.chk_tests, tr("Pour les curieux : ces versions peuvent encore avoir des défauts"))
         root.addWidget(self.chk_updates)
@@ -308,12 +314,38 @@ class SettingsTab(QWidget):
         line.addWidget(self.repository_edit, 1)
         root.addWidget(self.repository_row)
         self.repository_row.setVisible(not UPDATE_REPOSITORY)
-        root.addWidget(hint_label(tr("Le logiciel demande à GitHub la liste des versions publiées. Il n'envoie rien sur vous ni sur vos fichiers.")))
+        root.addWidget(hint_label(tr(
+            "Le logiciel demande à GitHub la liste des versions publiées. Il n'envoie rien sur vous ni sur vos fichiers. Une mise à jour peut "
+            "être obligatoire : il regarde donc à chaque ouverture, et se bloque après 7 jours sans avoir pu vérifier."
+        )))
         self.btn_update.clicked.connect(self.updateRequested)
         self.chk_updates.clicked.connect(lambda on: self.ctx.remember(check_updates=on))
         self.chk_tests.clicked.connect(self._on_tests)
         self.repository_edit.editingFinished.connect(self._on_repository)
         self.updater.changed.connect(self._show_update_state)
+
+    def _build_packs(self, root: QVBoxLayout) -> None:
+        self.chk_packs = QCheckBox(tr("Me prévenir à l'ouverture quand un pack du Workshop communautaire a une nouvelle version"))
+        set_tip(self.chk_packs, tr("Seuls les packs installés sur ce PC sont concernés"))
+        self.chk_packs_auto = QCheckBox(tr("Les mettre à jour automatiquement"))
+        set_tip(self.chk_packs_auto, tr("Les nouvelles versions sont mises en place à l'ouverture du logiciel, sans demander"))
+        root.addWidget(self.chk_packs)
+        root.addWidget(self.chk_packs_auto)
+        root.addWidget(hint_label(tr(
+            "Ce que vous avez changé, désactivé ou retiré vous-même ne bouge pas. Le logiciel demande au Workshop communautaire la "
+            "version de ces packs : il n'envoie rien d'autre que leurs numéros."
+        )))
+        self.chk_packs.clicked.connect(self._on_packs)
+        self.chk_packs_auto.clicked.connect(lambda on: self.ctx.remember(packs_auto=on))
+
+    def _on_packs(self, on: bool) -> None:
+        self.ctx.remember(check_packs=on)
+        self._show_packs()
+
+    def _show_packs(self) -> None:
+        self.chk_packs.setChecked(self.ctx.settings.check_packs)
+        self.chk_packs_auto.setChecked(self.ctx.settings.packs_auto)
+        self.chk_packs_auto.setEnabled(self.ctx.settings.check_packs)
 
     def _on_tests(self, on: bool) -> None:
         self.ctx.remember(test_versions=on)
@@ -357,6 +389,7 @@ class SettingsTab(QWidget):
         self.chk_fallback.setChecked(self.ctx.settings.builtin_extractor_fallback)
         self.chk_updates.setChecked(self.ctx.settings.check_updates)
         self.chk_tests.setChecked(self.ctx.settings.test_versions)
+        self._show_packs()
         self.repository_edit.setText(self.ctx.settings.update_repository)
         self.community_edit.setText(self.ctx.settings.community_url)
         self.language.refresh()

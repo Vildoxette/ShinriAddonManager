@@ -17,6 +17,7 @@ from typing import Iterable
 
 from .folder_swap import FolderSwap, Payload, _link_or_copy, payload_size
 from .overrides import RECORD_FILE as RESOURCES_FILE, ResourceChange, ResourceRecord, active_resources
+from .packs import MODEL, RESOURCE, SPRITE
 from .replacements import RECORD_FILE, Layer, Replacement, SpriteChange, active_replacements
 from .safefs import atomic_write_text, long_path
 
@@ -38,12 +39,16 @@ class InstalledPack:
     removed: bool = False  # retiré, mais encore utile pour revenir en arrière sur un autre pack
     collection: str = ""  # numéro de la collection avec laquelle il a été installé
     collection_title: str = ""
+    offered: list[str] = field(default_factory=list)  # tout ce que proposait cette version, même refusé : voir ``places``
+    siblings: list[str] = field(default_factory=list)  # packs de cette collection déjà proposés au joueur
 
     @classmethod
     def load(cls, data: dict) -> "InstalledPack":
+        lists = (data.get(k) for k in ("offered", "siblings"))
         return cls(
             *(str(data.get(k) or "") for k in ("id", "title", "author", "applied_at", "published")),
             int(data.get("version") or 0), bool(data.get("removed")), *(str(data.get(k) or "") for k in ("collection", "collection_title")),
+            *([v for v in found if isinstance(v, str)] if isinstance(found, list) else [] for found in lists),
         )
 
 
@@ -123,6 +128,21 @@ class Snapshot:
         return {name for c in changes for name in (c.kept, c.raw)} - {""}
 
 
+def spot(kind: str, *names: str) -> str:
+    """Une place dans le jeu : « sprite|2_1|base|ct_sprite:3 »."""
+    return "|".join((kind, *names))
+
+
+def places(state: Snapshot) -> dict[str, str]:
+    """{place dans le jeu: pack qui l'occupe}. « » : un réglage du joueur."""
+    found = {spot(MODEL, s.record.character_id, s.record.outfit_id): s.record.pack for s in state.models.values()}
+    for s in state.sprites.values():
+        found |= {spot(SPRITE, s.record.character_id, s.record.outfit_id, c.slot.key): c.pack for c in s.record.sprites if not c.follows}
+    for s in state.resources.values():
+        found |= {spot(RESOURCE, c.path): c.pack for c in s.record.changes}
+    return found
+
+
 class PackStore:
     def __init__(self, data_dir: Path) -> None:
         self.folder = Path(data_dir) / FOLDER
@@ -156,6 +176,22 @@ class PackStore:
 
     def used_images(self) -> set[str]:
         return {name for pack in self._known() for name in self.before(pack.id).images()}
+
+    def acknowledge(self, pack_id: str, version: int, offered: Iterable[str]) -> None:
+        """Cette version n'a rien à changer sur ce PC : inutile de la proposer encore."""
+        pack = self.get(pack_id)
+        if pack is not None:
+            pack.version, pack.offered = version, sorted(offered)
+            self._save(pack)
+
+    def meet(self, collection: str, members: Iterable[str], *, more: bool = False) -> None:
+        """Retient les packs de cette collection que le joueur connaît déjà : ceux que son auteur ajoutera lui seront proposés.
+        ``more`` : en plus de ceux déjà retenus."""
+        members = list(members)
+        for pack in self.installed():
+            if collection and pack.collection == collection and (more or not pack.siblings):
+                pack.siblings = list(dict.fromkeys([*pack.siblings, *members]))
+                self._save(pack)
 
     # ------------------------------------------------------------------ état d'avant
 
@@ -200,8 +236,17 @@ def _list_files(record: Replacement | ResourceRecord, sizes: dict[str, int]) -> 
     record.files = sorted((dict(lost) | sizes).items())
 
 
+def _allowed(folder: Folder | None) -> Folder | None:
+    """Sans ce que l'on ne remplace plus : un état gardé par une ancienne version peut en contenir."""
+    if folder is None or not isinstance(folder.record, ResourceRecord) or not any(c.refused for c in folder.record.changes):
+        return folder
+    changes = [c for c in folder.record.changes if not c.refused]
+    return Folder(ResourceRecord(folder.record.folder, changes), {rel: folder.files[rel] for c in changes for rel in c.files if rel in folder.files})
+
+
 def put_folder(swap: FolderSwap, now: Snapshot, name: str, folder: Folder | None) -> None:
     """Prépare ce dossier à la place de celui qui s'y trouve. None, ou vide : il disparaît."""
+    folder = _allowed(folder)
     current = now.folder(name)
     swap.replace(name, current.record.managed if current is not None else ())
     if folder is None or not folder.files:

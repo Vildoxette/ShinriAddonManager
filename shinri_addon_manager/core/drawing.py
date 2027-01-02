@@ -21,8 +21,8 @@ from ..i18n import tr
 from .bodyparts import _read_model, _read_runs, _read_triangles
 from .content import normalize
 from .errors import SamError
-from .images import from_rgba
-from .materials import parse_vmt
+from .images import from_rgba, to_rgba
+from .materials import look_of, parse_vmt
 from .mdl import InvalidModelError, Model, parse_model
 from .models import GEOMETRY, MESHES
 from .vtf import decode_file
@@ -37,6 +37,7 @@ _MOST = 400_000  # triangles : au-delà, l'image demanderait trop de temps
 _BATCH = 3_000_000  # points calculés à la fois
 _PLAIN = (176, 172, 170, 255)  # matière sans texture lisible
 _SHARP = 0.5  # transparence à partir de laquelle on voit à travers
+_OUTLINE = 96  # côté de l'image, en points : assez pour comparer ce que cachent deux objets
 _VERTEX = np.dtype([("skip", "V16"), ("place", "<f4", 3), ("normal", "<f4", 3), ("spot", "<f4", 2)])
 _CORNER = np.dtype([("skip", "V4"), ("number", "<u2"), ("rest", "V3")])
 _BUST = 0.52  # part du corps montrée dans une petite image
@@ -192,6 +193,10 @@ def read_shape(mdl: bytes, vvd: bytes, vtx: bytes) -> Shape:
 class _Paint:
     pixels: np.ndarray  # (hauteur, largeur, RVBA)
     holed: bool = False  # sa transparence se voit dans le jeu
+    clear: bool = False  # on voit au travers, quelle que soit la texture
+
+
+_NOTHING = _Paint(np.zeros((1, 1, 4), np.uint8), True)
 
 
 def _paint(model: Model, number: int, read: Read, side: int) -> _Paint | None:
@@ -207,7 +212,8 @@ def _paint(model: Model, number: int, read: Read, side: int) -> _Paint | None:
 
 
 def _texture(vmt: bytes, read: Read, side: int, depth: int = 0) -> _Paint | None:
-    _shader, values = parse_vmt(vmt.decode("latin-1"))
+    text = vmt.decode("latin-1")
+    _shader, values = parse_vmt(text)
     known = {item.key: item.value for item in reversed(values)}
     base = known.get("$basetexture") or known.get("$iris")
     if not base:
@@ -221,8 +227,8 @@ def _texture(vmt: bytes, read: Read, side: int, depth: int = 0) -> _Paint | None
     except SamError as exc:
         log.debug("Texture illisible : %s (%s)", base, exc.message)
         return None
-    on = lambda key: known.get(key, "0").strip() not in ("", "0")  # noqa: E731
-    return _Paint(np.frombuffer(pixels, dtype=np.uint8).reshape(height, width, 4), on("$alphatest") or on("$translucent"))
+    look = look_of(text, read)
+    return _Paint(np.frombuffer(pixels, dtype=np.uint8).reshape(height, width, 4), look.holed, look.clear)
 
 
 # --------------------------------------------------------------------------- dessin
@@ -386,6 +392,34 @@ def _render(
     pixels[point[front], 3] = 255
     image = from_rgba(wide, tall, pixels.tobytes())
     return image.scaled(width, height, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation) if smooth > 1 else image
+
+
+def middle_of(shape: Shape) -> np.ndarray:
+    corners = shape.places.reshape(-1, 3)
+    return (corners.min(0) + corners.max(0)) / 2
+
+
+def outlines(shape: Shape, read: Read, extent: float, middle: np.ndarray | None = None) -> tuple[list[np.ndarray], float]:
+    """(ce que cet objet cache, vu de face puis de côté ; surface d'un point, en unités du jeu au carré). Chaque vue est une petite image, vraie là
+    où l'on ne voit pas au travers : une matière transparente ne cache rien. ``extent`` : le plus grand côté à y faire tenir. ``middle`` : point du
+    modèle à mettre au centre, pour comparer deux objets à la même place."""
+    if not shape.places.size:
+        return [np.zeros((_OUTLINE, _OUTLINE), bool)] * 2, 0.0
+    middle = middle_of(shape) if middle is None else middle
+    scale, half = (_OUTLINE - 2) / max(extent, 1e-6), _OUTLINE / 2
+    paints: dict[int, _Paint | None] = {}
+
+    def paint(number: int) -> _Paint | None:
+        if number not in paints:
+            found = _paint(shape.model, number, read, 64)
+            paints[number] = _NOTHING if found is not None and found.clear else found
+        return paints[number]
+
+    views = []
+    for turn in (0.0, 90.0):
+        image = _render(shape, paint, _OUTLINE, _OUTLINE, View(turn, 0.0).matrix, middle, scale, (half, half), 1)
+        views.append(np.frombuffer(to_rgba(image), np.uint8)[3::4].reshape(_OUTLINE, _OUTLINE) > 0)
+    return views, 1 / scale**2
 
 
 def draw(shape: Shape, read: Read, side: int, *, like: tuple[float, float, float] | None = None) -> QImage:

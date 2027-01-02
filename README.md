@@ -10,7 +10,7 @@ Puis partagez vos créations avec les autres joueurs.
 **[Télécharger la dernière version](https://github.com/Vildoxette/ShinriAddonManager/releases/latest)** (Windows 10 et 11, 64 bits)
 &nbsp; ![Dernière version](https://img.shields.io/github/v/release/Vildoxette/ShinriAddonManager?label=derni%C3%A8re%20version&color=d91f36)
 
-Cette page décrit la version 1.8.0. Le logiciel existe en français, en anglais et en russe.
+Cette page décrit la version 1.8.2. Le logiciel existe en français, en anglais et en russe.
 
 ![Accueil](docs/apercu-accueil.png)
 
@@ -25,6 +25,9 @@ Cette page décrit la version 1.8.0. Le logiciel existe en français, en anglais
 - **revenir à l'original** en un clic, élément par élément, et **se raviser** : ce que vous retirez reste 30 jours dans une corbeille ;
 - **l'habiller à votre goût** : bannière de fond, couleurs, et les musiques du jeu ;
 - **se mettre à jour** depuis l'application, sans retélécharger l'installateur.
+
+> ⚠ **N'utilisez pas ce logiciel pour tricher.** Modifier le jeu pour prendre l'avantage sur les autres joueurs, par exemple avec un son
+> amplifié, peut vous valoir une sanction dans Shinri Trial.
 
 *Fait par Vildox. Outil communautaire non officiel, sans lien avec Valve, Facepunch ou Spike Chunsoft. Son développement a été
 entièrement réalisé avec Claude, une IA.*
@@ -63,7 +66,7 @@ rappelle comment s'en servir, en trois étapes.
 | **Workshop communautaire** | Les packs et les collections des autres joueurs, et les vôtres |
 | *Le logiciel* | |
 | **Personnaliser** | Image de fond, couleurs, musique |
-| **Paramètres** | Langue, taille du texte, mises à jour, dossiers, suppression du fond, journal, signaler un problème |
+| **Paramètres** | Langue, taille du texte, mises à jour du logiciel et des packs, dossiers, suppression du fond, journal, signaler un problème |
 
 ## Installer un addon ou une collection
 
@@ -109,13 +112,19 @@ expressions du visage, et le jeu les refusait. Mettez le logiciel à jour : il l
 Choisissez une image de votre PC, glissez-en plusieurs d'un coup, ou prenez un pack du Workshop avec **Importer un pack**.
 
 - **Taille et place.** Le vide autour du personnage est ignoré : le logiciel repère le visage, les yeux et les épaules, et place
-  votre personnage comme l'original. Un grand chapeau ou une cape ne le font pas rétrécir. L'aperçu montre exactement l'image que
-  le jeu affichera. Des sprites posés avec la version 1.5.0 ou une plus ancienne ? L'accueil et **Mes modifications** proposent de
-  les **recadrer automatiquement**.
+  votre personnage comme l'original. Un grand chapeau ou une cape ne le font pas rétrécir. Pour une mascotte, ou un personnage sans
+  visage humain, il compare les silhouettes entières. Si votre personnage est plus large que le cadre du jeu, le cadre est élargi plutôt
+  que de couper un bras ou une cape. L'aperçu montre exactement l'image que le jeu affichera.
+- **Des sprites trop gros ou coupés**, posés avec une version plus ancienne ? **Tout recadrer automatiquement** redonne d'un coup à toutes
+  les expressions la taille et la place de l'original. Le logiciel demande avant de toucher à celles que vous avez réglées vous-même, et
+  **Revenir au cadrage d'avant** annule tout.
 - **Ajuster.** Si le placement ne convient pas, ouvrez le cadrage : comparez avec l'original *côte à côte* ou *superposé*, déplacez
-  le personnage à la souris ou au pixel près avec les flèches, changez la **Taille du personnage en jeu**. Le **Zoom de l'aperçu** ne
-  change que ce que vous voyez. **Revenir au placement automatique** annule vos réglages, et **Appliquer ce réglage aux expressions
-  sélectionnées** les recopie.
+  le personnage à la souris ou au pixel près avec les flèches, changez la **Taille du personnage en jeu** (de 2 à 1000 %). Le **Zoom de
+  l'aperçu** ne change que ce que vous voyez. **Revenir au placement automatique** annule vos réglages, et **Appliquer ce réglage aux
+  expressions sélectionnées** les recopie.
+- **Retoucher l'original.** **Enregistrer l'original** copie l'image du jeu sur votre PC, en PNG, à sa vraie taille et avec sa
+  transparence ; **Enregistrer tous les originaux…** fait de même pour toute la tenue. Si vous ne changez que ses couleurs, l'image
+  remise garde exactement la même place et la même taille.
 - **Visuel d'interruption.** C'est l'image en biais qui traverse l'écran quand le personnage interrompt un débat. Certains
   personnages en ont plusieurs par tenue, et le jeu en montre un à chaque fois : en choisir une les remplace tous, et la fiche
   signale ceux qui restent d'origine.
@@ -135,7 +144,19 @@ La page **Sons, images, objets** liste ce que Shinri Trial charge vraiment sur v
 
 - **Images** : l'original et le remplacement côte à côte, aux dimensions attendues par le jeu.
 - **Sons** : écoutez l'original et le remplacement au même endroit du morceau. MP3, OGG, WAV et FLAC sont acceptés, convertis au
-  format attendu, et mis au même volume si vous le souhaitez.
+  format attendu, et mis au même volume si vous le souhaitez. Un son qui tourne en boucle dans le jeu tourne aussi en boucle une fois
+  remplacé.
+- **Pas de triche** : vous pouvez mettre quelque chose de très différent, sauf si cela donnait un avantage sur les autres joueurs. Le
+  logiciel compare votre fichier à celui du jeu :
+  - un **son** entendu pendant la partie (arme, pas, porte, feu…) garde la durée et le volume de l'original, et ne peut pas être muet ;
+  - une **image** qui sert pendant la partie (fumée, image qui couvre l'écran, lampe, empreinte…) ne peut être ni vide, ni trouée, ni plus
+    voyante ;
+  - un **objet 3D** garde à peu près la taille de l'original, et cache au moins la moitié de ce qu'il cachait ; une porte, tout ;
+  - les pièges et les clés en 3D, les matières et les particules ne se remplacent pas.
+
+  Un pack ou un addon du Workshop suit la même règle : ses sons sont ajustés, et ce qui aiderait à tricher n'est pas installé. Musiques, voix
+  de Monokuma, danses, procès, menus, icônes et sang restent libres.
+- **Enregistrer l'original** copie une image ou un son du jeu sur votre PC, et **Enregistrer ces originaux…** tous ceux de la liste.
 - **Découper et régler le volume** : gardez un ou plusieurs morceaux de votre fichier, dans l'ordre de votre choix, avec des fondus ;
   comparez le volume à celui de l'original, à l'oreille et en chiffres. Votre fichier n'est jamais modifié, et le découpage se
   reprend plus tard.
@@ -153,7 +174,7 @@ La page **Sons, images, objets** liste ce que Shinri Trial charge vraiment sur v
 
 **Quand le jeu se met à jour**, la liste suit : au démarrage, le logiciel relit sur Steam la liste des paquets officiels de Shinri Trial,
 et ce qu'une nouvelle carte apporte apparaît sans attendre une nouvelle version du logiciel. Une nouveauté porte d'abord le nom de son
-fichier.
+fichier. Les danses gardent leur titre d'origine dans toutes les langues.
 
 ## Activer, désactiver, garder pour plus tard
 
@@ -187,12 +208,16 @@ musiques et images ensemble. Un pack peut être partagé de trois façons :
   les vôtres, sur votre PC, ne changent pas. Les fichiers des addons Steam, eux, ne sont pas recopiés : le
   pack retient leur lien, et votre ami s'y abonne. Un modèle 3D ou un objet qui vient d'un dossier de votre PC ne se partage pas.
 - **Pour l'ouvrir** : double-cliquez dessus, glissez-le dans le logiciel, ou **Envoyer et recevoir** → **Ouvrir un fichier reçu**. Vous
-  voyez ce qu'il contient, les addons qui manquent et vos réglages qu'il remplacerait, et vous choisissez ce que vous appliquez.
+  voyez ce qu'il contient, les addons qui manquent et vos réglages qu'il remplacerait, et vous choisissez ce que vous appliquez. Chaque
+  image s'affiche en grand, avant et après ; les sons s'écoutent, et les personnages se tournent en 3D. Rien n'est encore installé.
 - **Le retirer** vous rend la configuration d'avant, même si vous en avez installé d'autres depuis.
 
 ### Workshop communautaire
 
-- **Chercher** par mot, par personnage ou par catégorie, ouvrir une fiche, **Installer**. Aucun compte à créer.
+- **Chercher** par mot, par personnage ou par catégorie, ouvrir une fiche, **Installer**. Aucun compte à créer. **Tout voir avant
+  d'installer** télécharge le pack et montre en détail ce qu'il change.
+- **Quand un auteur met son pack à jour**, le logiciel vous prévient à l'ouverture si vous l'avez installé : **Tout mettre à jour** le fait
+  d'un clic, **Automatiquement** le fera désormais sans demander. Ce que vous avez changé, désactivé ou retiré vous-même ne bouge pas.
 - **Une collection** réunit plusieurs packs, les vôtres et ceux des autres : **Tout installer** fait tout d'un coup, et chacun
   s'enlève séparément ou tous ensemble.
 - **Publier** un seul élément, un pack complet, ou une collection dont chaque personnage et chaque catégorie a sa propre fiche. Une
@@ -220,24 +245,28 @@ prioritaire** le fait passer devant tous les autres. Fermez le jeu avant de chan
 ## Personnaliser le logiciel
 
 - **Image de fond** : le menu de Shinri Trial, n'importe quelle bannière du jeu, une image à vous, ou aucune. Elle s'affiche en grand à
-  l'accueil et discrètement derrière les pages (réglable) ;
+  l'accueil et discrètement derrière les pages (réglable). **Cadrer l'image…** la déplace et change sa taille, avec un aperçu ;
 - **couleurs** : huit ensembles tout prêts, ou les vôtres. Les nuances sont ajustées pour que tout reste lisible ;
 - **musique** : une OST du jeu en boucle, « Wonderful Dead 001 » au départ. Choisissez-en une autre, laissez le hasard faire, réglez le
-  volume ou coupez-la, en bas à gauche. Elle se tait pendant une partie et quand vous écoutez un son.
+  volume ou coupez-la, en bas à gauche. Elle se tait quand vous écoutez un son.
 
 Ces images et ces musiques sont lues dans le jeu installé sur votre PC : le logiciel n'en contient aucune.
 
 ## Mises à jour du logiciel
 
-Une fois par jour au plus, le logiciel demande à GitHub s'il existe une version plus récente (désactivable dans *Paramètres*). Il
-affiche son numéro et ses nouveautés ; **Mettre à jour et redémarrer** fait le reste. Le fichier est vérifié avant d'être installé,
-et la version actuelle est conservée si quoi que ce soit échoue. Réglages, addons, remplacements, packs et sauvegardes ne sont pas
-touchés.
+À l'ouverture, le logiciel demande à GitHub s'il existe une version plus récente. Il affiche son numéro et ses nouveautés ; **Mettre à
+jour et redémarrer** fait le reste. Le fichier est vérifié avant d'être installé, et la version actuelle est conservée si quoi que ce
+soit échoue. Réglages, addons, remplacements, packs et sauvegardes ne sont pas touchés. Ces propositions se coupent dans *Paramètres*.
+
+**Une mise à jour peut être obligatoire**, par exemple pour corriger un défaut grave. Le logiciel ne montre alors que l'écran de mise à
+jour, et s'en souvient sans Internet ; ce qui est en place dans le jeu y reste. Il se bloque aussi après 7 jours sans avoir pu joindre
+GitHub, et prévient deux jours avant. Si le téléchargement échoue, il donne le lien direct de l'installateur.
 
 ## Vie privée et signature
 
 Le logiciel n'envoie rien sur vous : ni compte, ni publicité, ni statistiques. Il lit des pages publiques de GitHub et de Steam, comme un
-navigateur, et le Workshop communautaire quand vous vous en servez. Le détail, et la façon dont l'installateur est fabriqué, sont dans la
+navigateur, et le Workshop communautaire quand vous vous en servez. Si vous avez installé un de ses packs, il lui demande aussi, à
+l'ouverture, s'il en existe une nouvelle version (désactivable). Le détail, et la façon dont l'installateur est fabriqué, sont dans la
 [Code signing policy](docs/CODE_SIGNING.md) (en anglais).
 
 ## Dépannage
@@ -260,14 +289,15 @@ navigateur, et le Workshop communautaire quand vous vous en servez. Le détail, 
 **En jeu, sur un vrai PC** : les sprites de procès remplacés avec la version 1.4.0 s'affichent ; un modèle 3D à accessoires s'affiche, et
 son chapeau et sa cape se retirent depuis l'inventaire (version 1.7.1).
 
-**Reste à confirmer en jeu** : la taille et la place des sprites de la version 1.6 pendant un procès, le visuel d'interruption, les
-emotes sur un modèle remplacé, et la prise en compte des musiques, sons, images et objets 3D remplacés. Le placement a été écrit d'après
-les scripts du jeu (panneau de hauteur fixe, seuil de transparence), et les fichiers visés sont ceux que ces scripts chargent.
+**Reste à confirmer en jeu** : la taille et la place des sprites de la version 1.8.2 pendant un procès, surtout ceux dont le cadre a été
+élargi, le visuel d'interruption, les emotes sur un modèle remplacé, et la prise en compte des musiques, sons (boucles comprises),
+images et objets 3D remplacés. Le placement a été écrit d'après les scripts du jeu (panneau de hauteur fixe, seuil de
+transparence), et les fichiers visés sont ceux que ces scripts chargent.
 
 **Vérifié dans le logiciel** : installation, remplacements, packs, collections et mises à jour, avec les `.exe` dans un
 environnement Windows simulé (Wine), sur de vrais addons et de vrais sprites. Un pack ouvert sur un second PC simulé donne
-le même résultat. Une panne de disque provoquée à chaque étape a toujours rendu l'état précédent. Le détail est dans
-[docs/TECHNIQUE.md](docs/TECHNIQUE.md).
+le même résultat. Une panne de disque provoquée à chaque étape a toujours rendu l'état précédent. La version 1.8.2 a été essayée sur un
+vrai PC Windows 11. Le détail est dans [docs/TECHNIQUE.md](docs/TECHNIQUE.md).
 
 Le logiciel ne peut pas vérifier qu'un addon est compatible avec Shinri Trial : au premier essai, installez-en un que vous
 connaissez.

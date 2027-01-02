@@ -9,8 +9,9 @@ from PySide6.QtWidgets import QAbstractButton, QButtonGroup, QFrame, QHBoxLayout
 from ..constants import APP_NAME
 from ..i18n import tr
 from ..resources import resource_path
+from .banner_view import Framed, Place, View
 from .context import AppContext
-from .theme import COLORS, picture_icon, set_icon
+from .theme import COLORS, picture_icon, rest, set_icon, wake
 from .widgets import Segments, TextLabel, hint_label, make_button, set_tip, text_label
 
 WIDTH = 240
@@ -93,14 +94,14 @@ class Backdrop(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._picture = QPixmap()
-        self._fitted = QPixmap()  # à la taille de la fenêtre
+        self._framed = Framed(Place.PAGES)
         self._strength = 0.0
         self.bare = False  # l'accueil montre déjà cette image en grand
 
-    def set_picture(self, picture: QPixmap, strength: int) -> None:
+    def set_picture(self, picture: QPixmap, strength: int, view: View = View()) -> None:
         """``strength`` : présence de l'image, en pour cent."""
-        self._picture, self._fitted, self._strength = picture, QPixmap(), strength / 100
+        self._framed.set(picture, view)
+        self._strength = strength / 100
         self.update()
 
     def set_bare(self, bare: bool) -> None:
@@ -108,17 +109,11 @@ class Backdrop(QWidget):
         self.update()
 
     def paintEvent(self, _event: QPaintEvent) -> None:  # noqa: N802
-        if self.bare or self._picture.isNull() or not self._strength:
+        if self.bare or self._framed.picture.isNull() or not self._strength:
             return
-        ratio = self.devicePixelRatioF()
-        wanted = self.size() * ratio
-        if self._fitted.size() != wanted:
-            fitted = self._picture.scaled(wanted, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
-            left, top = (fitted.width() - wanted.width()) // 2, (fitted.height() - wanted.height()) // 3
-            self._fitted = fitted.copy(left, top, wanted.width(), wanted.height())
         painter = QPainter(self)
         painter.setOpacity(self._strength)
-        painter.drawPixmap(self.rect(), self._fitted)
+        painter.drawPixmap(0, 0, self._framed.at(self.size(), self.devicePixelRatioF()))
 
 
 class Pages(QWidget):
@@ -220,6 +215,7 @@ class Pages(QWidget):
         self._names.append(name)
         index = len(self._buttons) - 1
         self._last.setdefault(button, index)
+        rest(page)
         self._stack.addWidget(page)
         if self._stack.currentIndex() == index:
             button.setChecked(True)
@@ -258,6 +254,7 @@ class Pages(QWidget):
     def _on_changed(self, index: int) -> None:
         if not 0 <= index < len(self._buttons):
             return  # première page, pas encore inscrite
+        wake(self._stack.widget(index))
         button = self._buttons[index]
         button.setChecked(True)
         self._last[button] = index

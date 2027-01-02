@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -27,6 +28,7 @@ from ..core.errors import NetworkError, OperationCancelled, SamError
 from ..core.packs import Pack
 from ..core.reporter import CancelToken, Reporter
 from ..core.safefs import atomic_write_bytes
+from ..core.updates import file_hash
 from ..i18n import decimal, tr
 from .net import _request, _status, _use_system_proxy, fetch_pages
 from .pack_jobs import Parcel, Part
@@ -38,6 +40,7 @@ log = logging.getLogger("sam.community")
 ADDRESS_FILE = "https://raw.githubusercontent.com/{}/main/communaute.json"
 PUBLICATIONS = "publications"  # description de ce que le joueur a publié, pour préparer sa prochaine mise à jour
 _QUIET = 30.0  # secondes sans nouvelles
+_ASKED = 100  # publications demandées à la fois : la limite du serveur
 _ANSWER = 4 * 1024 * 1024
 NOT_OPEN = tr("Le Workshop communautaire n'est pas encore ouvert.")
 
@@ -96,10 +99,12 @@ def exchange(
 @dataclass(frozen=True)
 class CommunityApi:
     address: str
-    key: str = ""  # clé d'auteur
+    key: str = field(default="", repr=False)  # clé d'auteur
+    admin: str = field(default="", repr=False)  # clé d'administration : seulement pour ce que demande l'administrateur
 
     def _headers(self, signed: bool) -> dict[str, str]:
-        return {"x-auteur": self.key} if signed and self.key else {}
+        found = {"x-auteur": self.key} if signed and self.key else {}
+        return found | ({"authorization": f"Bearer {self.admin}"} if self.admin else {})
 
     def call(
         self, method: str, path: str, body: dict | bytes | None = None, *, signed: bool = False, cancel: CancelToken | None = None,
@@ -227,6 +232,44 @@ def sheet_job(api: CommunityApi, pack_id: str) -> Job:
     return job
 
 
+def latest_versions(api: CommunityApi, ids: Iterable[str], cancel: CancelToken | None = None) -> tuple[dict[str, Card], dict[str, tuple[str, ...]]]:
+    """(fiches actuelles de ces publications, packs de celles qui sont des collections). Une publication retirée n'y est pas."""
+    wanted = [i for i in dict.fromkeys(ids) if re.fullmatch(r"[0-9a-f]{32}", i)]
+    cards: dict[str, Card] = {}
+    members: dict[str, tuple[str, ...]] = {}
+    for start in range(0, len(wanted), _ASKED):
+        try:
+            data = api.call("GET", "versions?ids=" + ",".join(wanted[start : start + _ASKED]), cancel=cancel)
+        except CommunityError as exc:
+            if exc.status != 404:
+                raise
+            return _one_by_one(api, wanted[:_ASKED], cancel)  # serveur pas encore à jour
+        for raw in data.get("packs") or []:
+            try:
+                card = Card.load(raw)
+            except (KeyError, TypeError, ValueError, AttributeError):
+                continue
+            cards[card.id] = card
+            if card.collection:
+                members[card.id] = tuple(str(m) for m in raw.get("members") or [])
+    return cards, members
+
+
+def _one_by_one(api: CommunityApi, ids: list[str], cancel: CancelToken | None) -> tuple[dict[str, Card], dict[str, tuple[str, ...]]]:
+    cards, members = {}, {}
+    for pack_id in ids:
+        try:
+            sheet = _sheet(api, pack_id, cancel)
+        except CommunityError as exc:
+            if exc.status != 404:
+                raise
+            continue
+        cards[pack_id] = sheet.card
+        if sheet.card.collection:
+            members[pack_id] = tuple(card.id for card in sheet.members)
+    return cards, members
+
+
 def _sheet(api: CommunityApi, pack_id: str, cancel: CancelToken | None = None) -> Sheet:
     try:
         return Sheet.load(api.call("GET", f"packs/{pack_id}", signed=True, cancel=cancel))
@@ -272,11 +315,13 @@ def download_job(api: CommunityApi, sheet: Sheet, folder: Path) -> Job:
 
 
 def _fetch(api: CommunityApi, sheet: Sheet, folder: Path, reporter: Reporter, cancel: CancelToken) -> Path:
-    """Télécharge un pack et vérifie son empreinte."""
+    """Télécharge un pack et vérifie son empreinte. Déjà reçu, et intact : il n'est pas redemandé au serveur."""
     card, total = sheet.card, sheet.card.size
     folder.mkdir(parents=True, exist_ok=True)
-    handle, name = tempfile.mkstemp(prefix=f"{card.id}_", suffix=".partiel", dir=folder)
     target, check, done = folder / f"{card.id}.shinripack", hashlib.sha256(), 0
+    if target.is_file() and target.stat().st_size == total and file_hash(target) == sheet.sha256:
+        return target
+    handle, name = tempfile.mkstemp(prefix=f"{card.id}_", suffix=".partiel", dir=folder)
 
     def show(received: int) -> None:
         amount = decimal(tr("{0:.1f} Mo sur {1:.1f} Mo", (done + received) / 1e6, max(total / 1e6, 0.1)))

@@ -29,15 +29,20 @@ that can change the code or approve a signature use two-factor authentication.
 ## Privacy
 
 This program will not transfer any information to other networked systems unless specifically requested by the user or the person
-installing or operating it. It has no account, no advertising, no statistics and no crash report sent by itself.
+installing or operating it, with one exception that can be turned off: when packs of the Community Workshop are installed, their numbers
+are sent to it when the app opens, to know whether they have a new version. It has no account, no advertising, no statistics and no crash
+report sent by itself.
 
 It reads public pages, like a web browser would. The sites below therefore see the IP address of the PC, and nothing else about you:
 
 | Site | When | Can be turned off |
 |---|---|---|
-| GitHub | Is there a newer version? At most once a day. Where is the Community Workshop? When you open a page that uses it | The first one, in *Settings* |
+| GitHub | Is there a newer version? When the app opens (at most once an hour), then every 6 hours while it stays open. Where is the Community Workshop? When the app opens if you installed one of its packs, or when you open a page that uses it | No: a version can be mandatory. *Settings* only turns off the offers of the other ones |
 | Steam | Title and required items of your addons, list of the official packages of Shinri Trial | Required items, in *Settings* |
-| Community Workshop | When you open it, or a page that offers to publish in it (**My changes**, **Send and receive**) | No |
+| Community Workshop | When you open it, or a page that offers to publish in it (**My changes**, **Send and receive**). When the app opens, only if you installed packs from it: is there a new version of them? Only their numbers are sent | The check when the app opens, in *Settings* |
+
+Without an answer from GitHub for 7 days, the app stops working until it can check again. Nothing else is sent, and nothing changes in the
+game.
 
 **What you publish in the Community Workshop** is what you chose to send: the pack, its title, its description and the name you typed. A
 secret key made on your PC proves that a publication is yours; the server only keeps its fingerprint. IP addresses are not stored: a

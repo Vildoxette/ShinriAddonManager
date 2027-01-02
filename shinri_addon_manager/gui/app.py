@@ -18,6 +18,7 @@ from ..core.updates import AFTER_UPDATE, RESTARTED, UPDATE_FAILED
 from ..i18n import language, tr
 from ..resources import resource_path
 from .context import AppContext
+from .freezes import FreezeWatch
 from .main_window import MainWindow
 from .personalize_tab import look_of
 from .single import PackInbox, asked_pack, hand_over
@@ -25,6 +26,14 @@ from .text_size import apply_text_size, wanted_size
 from .theme import apply_look, apply_theme
 
 log = logging.getLogger("sam")
+
+_TURN = 0.0005  # secondes
+
+
+def share_time() -> None:
+    """La fenêtre passe avant les lectures en arrière-plan. Par défaut, Python laisse 5 ms de suite à chaque tâche, et Windows arrondit à
+    15 : la fenêtre attendait autant à chacune de ses petites actions, et se figeait plusieurs secondes pendant une longue lecture."""
+    sys.setswitchinterval(_TURN)
 
 
 class ErrorWindow:
@@ -102,6 +111,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{APP_NAME} {APP_VERSION}")
         return 0
 
+    share_time()
     data_dir = app_data_dir()
     setup_logging(data_dir)
     apply_text_size(wanted_size(data_dir / "settings.json"))
@@ -147,7 +157,10 @@ def main(argv: list[str] | None = None) -> int:
     elif crash:
         window.announce_crash(crash)
     window.show()
+    freezes = FreezeWatch(window)
+    freezes.start()
     code = app.exec()
+    freezes.stop()
     inbox.close()
     watch.stop()
     lock.unlock()

@@ -6,6 +6,7 @@ import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Iterable
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QRectF
 from PySide6.QtGui import QColor, QImage, QPainter
@@ -16,6 +17,7 @@ from ..core.errors import OperationCancelled, SamError
 from ..core.images import read_image, shrink
 from ..core.kept_images import FOLDER as IMAGES, KeptImages
 from ..core.pack_engine import Exportable, PackEngine, Review
+from ..core.pack_sample import Sampler
 from ..core.pack_store import InstalledPack, PackStore
 from ..core.packs import SUFFIX, Pack, PackItem, PackWriter, open_pack
 from ..core.reporter import CancelToken, Reporter
@@ -57,6 +59,10 @@ class PackShop:
 
         data = shop.store.data_dir
         return PackEngine(engine, index, PackStore(data), KeptImages(data / IMAGES), opener=opener, downloaded=downloaded)
+
+    def sampler(self) -> Sampler:
+        """De quoi montrer le contenu d'un pack reçu, avant de l'installer."""
+        return Sampler(lambda cancel: self.engine(Reporter(), cancel))
 
 
 @dataclass
@@ -229,9 +235,10 @@ def review_job(packs: PackShop, received: list[Received]) -> Job:
 Chosen = tuple[Received, list[PackItem]]
 
 
-def apply_job(packs: PackShop, chosen: list[Chosen], collection: tuple[str, str] = ("", "")) -> Job:
+def apply_job(packs: PackShop, chosen: list[Chosen], collection: tuple[str, str] = ("", ""), siblings: Iterable[str] = ()) -> Job:
     """Applique ces packs l'un après l'autre. Chacun réussit entièrement ou ne change rien, et n'empêche pas les suivants.
-    Résultat : le bilan, en toutes lettres."""
+    ``siblings`` : tous les packs de la collection, même ceux que le joueur n'a pas pris. Résultat : le bilan, en toutes lettres."""
+    siblings = list(siblings)
 
     def job(reporter: Reporter, cancel: CancelToken) -> str:
         done, failed = [], []
@@ -239,7 +246,9 @@ def apply_job(packs: PackShop, chosen: list[Chosen], collection: tuple[str, str]
             assert one.review is not None
             part = reporter if len(chosen) == 1 else Part(reporter, number / len(chosen), 1 / len(chosen), f"{number + 1}/{len(chosen)} · {one.title}")
             try:
-                message = packs.engine(part, cancel).apply(one.review.opened, items, published=one.published, version=one.version, collection=collection)
+                message = packs.engine(part, cancel).apply(
+                    one.review.opened, items, published=one.published, version=one.version, collection=collection, siblings=siblings,
+                )
                 if len(chosen) == 1:
                     return message
                 done.append(one.title)

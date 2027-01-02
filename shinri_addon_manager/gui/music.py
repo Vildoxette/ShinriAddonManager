@@ -1,6 +1,6 @@
 """Musique d'ambiance : une OST du jeu, en boucle et en douceur, pendant qu'on utilise le logiciel.
 
-Elle s'efface dès qu'on écoute un son dans le logiciel, quand la fenêtre est réduite et pendant une partie de Shinri Trial.
+Elle s'efface dès qu'on écoute un son dans le logiciel, et quand la fenêtre est réduite.
 """
 
 from __future__ import annotations
@@ -9,17 +9,14 @@ import io
 import logging
 import random
 import threading
-from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from ..core.ambience import DEFAULT_TRACK, Track, known_package, remember_package, spoken, track_for, tracks
 from ..core.content import Content, GmaContent
-from ..core.environment import normalize_addons_dir
 from ..core.errors import SamError
 from ..core.game_files import Catalog
-from ..core.running import is_open
 from ..i18n import tr
 from .audio_out import Output, system_output
 from .context import AppContext
@@ -32,10 +29,9 @@ SHUFFLE = "hasard"  # une autre musique à chaque fin de morceau
 _BLOCK = 0.12  # secondes par morceau envoyé
 _FADE = 0.7  # secondes pour passer du silence au volume voulu
 _CALM_MS = 900  # silence gardé après l'écoute d'un son : on en écoute souvent plusieurs de suite
-_LOOK = 4.0  # secondes entre deux regards vers Shinri Trial
 
 # Raisons de se taire un moment
-LISTENING, HIDDEN, GAME = "écoute", "réduite", "partie"
+LISTENING, HIDDEN, LOCKED = "écoute", "réduite", "mise à jour obligatoire"
 
 Load = Callable[[], bytes]
 
@@ -149,33 +145,11 @@ def _block(file, gain: float, goal: float, loops: bool) -> tuple[bytes, float, b
     return (np.clip(samples * ramp, -1, 1) * 32767).astype("<i2").tobytes(), reached, ended
 
 
-class Lookout(threading.Thread):
-    """Guette Shinri Trial : pendant une partie, le logiciel se tait."""
-
-    def __init__(self, folder: Callable[[], Path | None], seen: Callable[[bool], None]) -> None:
-        super().__init__(name="guet", daemon=True)
-        self._folder, self._seen, self._over = folder, seen, threading.Event()
-
-    def run(self) -> None:
-        before = False
-        while True:
-            now = is_open(self._folder())
-            if now != before:
-                before = now
-                self._seen(now)
-            if self._over.wait(_LOOK):
-                return
-
-    def finish(self) -> None:
-        self._over.set()
-
-
 class MusicBox(QObject):
     """La musique vue par l'interface : choix, volume, marche et arrêt."""
 
     changed = Signal()  # musique, lecture ou volume
     _heard = Signal(str, str)  # nouvelles du lecteur, depuis son thread
-    _gameSeen = Signal(bool)
 
     def __init__(
         self, ctx: AppContext, game: GameWatcher, parent: QObject | None = None, *, output: Callable[[], Output] = system_output,
@@ -195,8 +169,6 @@ class MusicBox(QObject):
         self._calm.setInterval(_CALM_MS)
         self._calm.timeout.connect(lambda: self.hush(LISTENING, False))
         self._heard.connect(self._on_heard)
-        self._gameSeen.connect(self._on_game_seen)
-        self._lookout: Lookout | None = None
         listening.changed.connect(self._on_listening)
         game.loaded.connect(self._on_game)
         if game.catalog is not None:
@@ -232,8 +204,6 @@ class MusicBox(QObject):
             return self.problem
         if not self.on:
             return tr("Musique en pause")
-        if GAME in self._quiet:
-            return tr("En pause pendant la partie")
         return self.track.title if self.volume else tr("Son coupé : {0}", self.track.title)
 
     def set_on(self, on: bool) -> None:
@@ -261,7 +231,7 @@ class MusicBox(QObject):
         self._apply()
 
     def hush(self, reason: str, on: bool = True) -> None:
-        """Se tait tant qu'une raison demeure : écoute d'un son, fenêtre réduite, partie en cours."""
+        """Se tait tant qu'une raison demeure : écoute d'un son, fenêtre réduite."""
         before = set(self._quiet)
         (self._quiet.add if on else self._quiet.discard)(reason)
         if before != self._quiet:
@@ -270,8 +240,6 @@ class MusicBox(QObject):
     def close(self) -> None:
         self._closed = True
         deck, self._deck = self._deck, None
-        if self._lookout is not None:
-            self._lookout.finish()
         if deck is not None:
             deck.finish()
             deck.join(2)
@@ -324,21 +292,11 @@ class MusicBox(QObject):
         if level and self._deck is None and not self._closed:
             self._deck = Deck(self._output, self._heard.emit)
             self._deck.start()
-            self._lookout = Lookout(self._game_folder, self._gameSeen.emit)
-            self._lookout.start()
         if self._deck is not None:
             self._deck.loops = not self.shuffled
             known = track is not None and source is not None
             self._deck.ask(track.path if known else "", (lambda: source.read(track.path)) if known else None, level)
         self.changed.emit()
-
-    def _game_folder(self) -> Path | None:
-        """Dossier du programme de Shinri Trial (celui qui contient « garrysmod »)."""
-        addons = normalize_addons_dir(self._ctx.settings.shinri_addons_dir)
-        return addons.parent.parent if addons is not None else None
-
-    def _on_game_seen(self, on: bool) -> None:
-        self.hush(GAME, on)
 
     def _on_listening(self, on: bool) -> None:
         if on:

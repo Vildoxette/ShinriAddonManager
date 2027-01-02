@@ -15,6 +15,7 @@ from ..core.environment import normalize_addons_dir
 from ..core.errors import SamError
 from ..core.game_files import Catalog, GameFiles
 from ..core.reporter import CancelToken, Reporter
+from .banner_view import Place, View
 from .context import AppContext
 from .game import GameWatcher
 from .workers import Job, LatestTask
@@ -23,7 +24,8 @@ log = logging.getLogger("sam.gui")
 
 STRONGEST = 40  # présence maximale derrière les pages, en pour cent : au-delà, les textes se lisent mal
 TILE = (188, 106)  # vignettes, en pixels
-_WIDEST = 1920
+_WIDEST, _MOST = 1920, 1920 * 1200  # une bannière, très longue mais basse, garde toute sa finesse
+_VIEWS = 200  # cadrages retenus
 
 
 def of_the_game(path: str) -> bool:
@@ -54,8 +56,9 @@ def picture_job(path: str, game: GameFiles | None, garrysmod: Path | None, data_
                 log.info("Image de fond illisible : %s (%s)", wanted, exc)
                 continue
             if not image.isNull():
-                wide = min(_WIDEST, image.width())
-                return wanted, image if wide == image.width() else image.scaledToWidth(wide, Qt.TransformationMode.SmoothTransformation)
+                if image.width() * image.height() > _MOST:
+                    image = image.scaledToWidth(min(_WIDEST, image.width()), Qt.TransformationMode.SmoothTransformation)
+                return wanted, image
         return "", QImage()
 
     return job
@@ -126,6 +129,20 @@ class Scenery(QObject):
 
     def set_strength(self, strength: int) -> None:
         self._ctx.remember(soon=True, backdrop=strength)
+        self.changed.emit()
+
+    def view(self, place: Place) -> View:
+        """Cadrage choisi par le joueur pour l'image affichée."""
+        return View.read(self._ctx.settings.banner_views.get(f"{place.value}|{self.shown}"))
+
+    def set_views(self, views: dict[Place, View]) -> None:
+        kept = dict(self._ctx.settings.banner_views)
+        for place, view in views.items():
+            key = f"{place.value}|{self.shown}"
+            kept.pop(key, None)
+            if view != View():
+                kept[key] = view.saved()
+        self._ctx.remember(banner_views=dict(list(kept.items())[-_VIEWS:]))
         self.changed.emit()
 
     def set_shuffled(self, on: bool) -> None:

@@ -66,6 +66,17 @@ def test_a_hard_crash_is_found_at_the_next_start(tmp_path, logs):
     assert not list(logs.iterdir())
 
 
+def test_only_the_faulty_thread_is_written_down(tmp_path, logs, monkeypatch):
+    """Lire les autres pendant qu'ils tournent arrêtait net le logiciel, pour une simple alerte de Windows sans gravité."""
+    asked = []
+    monkeypatch.setattr(diagnostics.faulthandler, "enable", lambda _file, **options: asked.append(options))
+    monkeypatch.setattr(diagnostics.faulthandler, "disable", lambda: None)
+    watch = CrashWatch(tmp_path)
+    watch.start()
+    watch.stop()
+    assert asked == [{"all_threads": False}]
+
+
 def test_a_computer_turned_off_is_not_a_crash(tmp_path, logs):
     CrashWatch(tmp_path).start()  # jamais arrêté : coupure de courant
     watch = CrashWatch(tmp_path)
